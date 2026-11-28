@@ -154,23 +154,25 @@ class ReEig(nn.Module):
             )
         self.autograd_ = autograd
 
-    def _get_threshold(self, X: torch.Tensor) -> torch.Tensor:
+    def _get_threshold(self, X: torch.Tensor) -> float | torch.Tensor:
         """Get the threshold for eigenvalue clamping.
 
         Parameters
         ----------
         X : torch.Tensor
-            Input tensor (used for dtype).
+            Input tensor (used for dtype and device).
 
         Returns
         -------
-        torch.Tensor
+        float or torch.Tensor
             The threshold value.
         """
         if self._use_dynamic_threshold:
-            threshold_value = get_epsilon(X.dtype, "eigval_clamp")
-            return torch.tensor(threshold_value, device=X.device, dtype=X.dtype)
-        return self.threshold_.to(device=X.device, dtype=X.dtype)
+            return get_epsilon(X.dtype, "eigval_clamp")
+        if self.threshold_.device != X.device and self.threshold_.device.type == "cpu":
+            return float(self.threshold_.item())
+        target_dtype = X.real.dtype if X.is_complex() else X.dtype
+        return self.threshold_.to(device=X.device, dtype=target_dtype)
 
     def forward(self, X: torch.Tensor) -> torch.Tensor:
         """Forward pass of the ReEig layer.

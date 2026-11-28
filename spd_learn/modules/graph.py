@@ -145,7 +145,6 @@ class TimeFrequencyCovariances(nn.Module):
         if check_values and not torch.isfinite(input).all():
             raise ValueError("signals must be finite")
         eye = torch.eye(input.shape[-2], device=input.device, dtype=input.dtype)
-        alpha = torch.tensor(self.shrinkage, device=input.device, dtype=input.dtype)
         for band, start, stop in self.segments:
             if band >= input.shape[1] or stop > input.shape[-1]:
                 raise ValueError("segment lies outside the signal")
@@ -170,7 +169,7 @@ class TimeFrequencyCovariances(nn.Module):
                 )
             covs = covariance(windows) if self.center else real_covariance(windows)
             covs = (
-                shrinkage_covariance(covs, alpha, input.shape[-2], eye)
+                shrinkage_covariance(covs, self.shrinkage, input.shape[-2], eye)
                 + self.ridge * eye
             )
             for j, i in enumerate(indexes):

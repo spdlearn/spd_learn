@@ -1,5 +1,6 @@
 # Copyright (c) 2024-now SPD Learn Developers
 # SPDX-License-Identifier: BSD-3-Clause
+import numbers
 import warnings
 
 from math import sqrt
@@ -397,7 +398,8 @@ class matrix_power(Function):
     exponent : float or torch.Tensor
         Exponent broadcastable to the eigenvalues, with shape `(..., n)`.
         Use shape `(..., 1)` for one exponent per matrix. Python scalars
-        are cast internally to a 0-d tensor.
+        are used directly, without creating a device tensor, to avoid a
+        host-to-device copy.
 
     Returns
     -------
@@ -432,14 +434,23 @@ class matrix_power(Function):
 
     @staticmethod
     def forward(ctx, X, exponent):
-        exponent = torch.as_tensor(exponent, dtype=X.dtype, device=X.device)
+        if isinstance(exponent, numbers.Real):
+            exponent = float(exponent)
+            ctx.exponent = exponent
+            exponent_tensor = None
+        else:
+            exponent = torch.as_tensor(exponent, dtype=X.dtype, device=X.device)
+            ctx.exponent = None
+            exponent_tensor = exponent
+
         output, s, U, s_modified = modeig_forward(X, matrix_power.applied_fct, exponent)
-        ctx.save_for_backward(s, U, s_modified, exponent)
+        ctx.save_for_backward(s, U, s_modified, exponent_tensor)
         return output
 
     @staticmethod
     def backward(ctx, grad_output):
-        s, U, s_modified, exponent = ctx.saved_tensors
+        s, U, s_modified, exponent_tensor = ctx.saved_tensors
+        exponent = exponent_tensor if exponent_tensor is not None else ctx.exponent
 
         needs_grad_X, needs_grad_exponent = ctx.needs_input_grad
         grad_eigenbasis = (

@@ -379,7 +379,7 @@ def get_epsilon_tensor(
     tensor(0.0012)
     """
     eps_value = get_epsilon(dtype, name, config=config)
-    return torch.tensor(eps_value, dtype=dtype, device=device)
+    return torch.full((), eps_value, dtype=dtype, device=device)
 
 
 def safe_clamp_eigenvalues(
