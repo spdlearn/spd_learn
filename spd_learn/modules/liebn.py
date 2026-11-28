@@ -353,9 +353,10 @@ class SPDBatchNormLie(nn.Module):
 
     def _frechet_mean(self, X_def):
         """Fréchet mean in the deformed space."""
+        X_flat = X_def.reshape(-1, self.num_features, self.num_features)
         if self.metric == "AIM":
-            return ensure_sym(frechet_mean(X_def, max_iter=self.n_iter))
-        return X_def.detach().mean(dim=0, keepdim=True)
+            return ensure_sym(frechet_mean(X_flat, max_iter=self.n_iter))
+        return X_flat.detach().mean(dim=0, keepdim=True)
 
     def _scale(self, X, var):
         """Variance normalization in the Lie algebra."""
@@ -371,16 +372,16 @@ class SPDBatchNormLie(nn.Module):
     def _update_running_stats(self, batch_mean, batch_var):
         with torch.no_grad():
             if self.metric == "AIM":
-                self.running_mean = airm_geodesic(
-                    self.running_mean, batch_mean, self.momentum
-                )
+                new_mean = airm_geodesic(self.running_mean, batch_mean, self.momentum)
+                self.running_mean.copy_(new_mean.detach())
             else:
-                self.running_mean = (
-                    1 - self.momentum
-                ) * self.running_mean + self.momentum * batch_mean
-            self.running_var = (
-                1 - self.momentum
-            ) * self.running_var + self.momentum * batch_var
+                self.running_mean.lerp_(
+                    batch_mean.detach().to(dtype=self.running_mean.dtype),
+                    self.momentum,
+                )
+            self.running_var.lerp_(
+                batch_var.detach().to(dtype=self.running_var.dtype), self.momentum
+            )
 
     def forward(self, X):
         X_def = self._deform(X)
@@ -389,7 +390,7 @@ class SPDBatchNormLie(nn.Module):
         if self.training:
             batch_mean = self._frechet_mean(X_def)
             X_centered = self._translate(X_def, batch_mean, inverse=True)
-            if X.shape[0] > 1:
+            if X_def[..., 0, 0].numel() > 1:
                 batch_var = lie_group_variance(
                     X_centered.detach(),
                     self.metric,
