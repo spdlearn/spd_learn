@@ -257,7 +257,7 @@ class TestNumericalConfig:
 
         assert config.eigval_clamp_scale > 0
         assert config.batchnorm_var_eps > 0
-        assert config.warn_on_clamp is True
+        assert config.warn_on_clamp is False
         assert config.strict_spd_check is False
 
     def test_clear_cache(self):
@@ -422,6 +422,11 @@ def test_matrix_log_cpu_clamping_warning(requires_grad):
     from spd_learn.functional import matrix_log
 
     x = torch.diag(torch.tensor([0.0, 1.0])).requires_grad_(requires_grad)
+    # Clamping warnings are opt-in by default (warn_on_clamp=False).
+    with warnings.catch_warnings(record=True) as caught:
+        result = matrix_log.apply(x)
+    assert not caught
+    assert torch.isfinite(result).all()
     with (
         NumericalContext(warn_on_clamp=True),
         pytest.warns(UserWarning, match="clamping"),
@@ -443,6 +448,12 @@ def test_matrix_log_cuda_warning_policy(cuda_device):
     from spd_learn.functional import matrix_log
 
     x = torch.diag(torch.tensor([0.0, 1.0], device=cuda_device)).requires_grad_()
+    # Default config (warn_on_clamp=False) must not warn or sync even for detached inputs.
+    with warnings.catch_warnings(record=True) as caught:
+        with profile(activities=[ProfilerActivity.CPU]) as events:
+            matrix_log.apply(x.detach())
+    assert not caught
+    assert "aten::is_nonzero" not in {event.key for event in events.key_averages()}
     with NumericalContext(warn_on_clamp=True):
         with warnings.catch_warnings(record=True) as caught:
             with profile(activities=[ProfilerActivity.CPU]) as events:

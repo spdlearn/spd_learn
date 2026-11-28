@@ -91,8 +91,11 @@ class NumericalConfig:
         Default: 1e5 (yields ~1e-2 for float32).
     warn_on_clamp : bool
         Whether to emit warnings when eigenvalues are clamped.
-        Default: True. Matrix-log warnings are skipped for non-CPU inputs
-        (except detached CUDA inputs) to avoid host synchronization.
+        Default: False (opt-in via ``NumericalContext(warn_on_clamp=True)`` to
+        avoid host synchronization during inference and CUDA graph capture).
+        When enabled, matrix-log warnings are still skipped for non-CPU inputs
+        (except detached CUDA inputs) to avoid host synchronization during
+        training.
     strict_spd_check : bool
         Whether to perform strict SPD checks (slower but safer).
         Default: False.
@@ -124,7 +127,7 @@ class NumericalConfig:
     trace_norm_eps: float = 1e-6
 
     # Behavior flags
-    warn_on_clamp: bool = True
+    warn_on_clamp: bool = False
     strict_spd_check: bool = False
 
     # Cache for computed thresholds per dtype

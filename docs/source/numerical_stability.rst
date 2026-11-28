@@ -238,8 +238,8 @@ numerical stability thresholds:
    # Modify a threshold
    numerical_config.eigval_clamp_scale = 1e5  # More conservative clamping
 
-   # Disable warnings
-   numerical_config.warn_on_clamp = False
+   # Enable clamping warnings for debugging
+   numerical_config.warn_on_clamp = True
 
 
 Configuration Parameters
@@ -277,15 +277,18 @@ Configuration Parameters
      - 1e-5
      - Epsilon for dropout diagonal entries (absolute)
    * - :attr:`~spd_learn.functional.NumericalConfig.warn_on_clamp`
-     - True
-     - Emit warnings when eigenvalues are clamped
+     - False
+     - Emit warnings when eigenvalues are clamped (opt-in diagnostic)
 
-``matrix_log`` skips clamping warnings for CUDA inputs requiring gradients,
-because checking a device scalar would synchronize every training step. CPU
-inputs and CUDA inputs without gradient requirements retain the warning. To
-diagnose clamping during CUDA training, evaluate ``matrix_log.apply(X.detach())``
-with ``warn_on_clamp=True`` outside the timed training loop. This policy also
-applies under ``torch.no_grad()`` when the input still has ``requires_grad=True``.
+Clamping warnings are disabled by default (``warn_on_clamp=False``) so
+training, inference, and CUDA graph capture do not trigger host
+synchronization. When enabled via ``NumericalContext(warn_on_clamp=True)``,
+``matrix_log`` still skips clamping warnings for CUDA inputs requiring
+gradients; CPU inputs and CUDA inputs without gradient requirements emit the
+warning. To diagnose clamping during CUDA training, evaluate
+``matrix_log.apply(X.detach())`` with ``warn_on_clamp=True`` outside the timed
+training loop. This policy also applies under ``torch.no_grad()`` when the
+input still has ``requires_grad=True``.
 
 **How thresholds are computed:**
 
