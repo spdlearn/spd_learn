@@ -55,6 +55,7 @@ more details.
 
 import torch
 
+from ..backend import _eigvalsh
 from ..core import (
     matrix_exp,
     matrix_inv_sqrt,
@@ -123,7 +124,7 @@ def airm_distance(A, B):
     # Kept in spd_learn (not delegated): clamps eigenvalues for stability on
     # ill-conditioned inputs, which pyriemann's distance_riemann does not.
     Ainvsqrt = matrix_inv_sqrt.apply(A)
-    eigenvalues = torch.linalg.eigvalsh(Ainvsqrt @ B @ Ainvsqrt)
+    eigenvalues = _eigvalsh(Ainvsqrt @ B @ Ainvsqrt)
     threshold = get_epsilon(eigenvalues.dtype, "eigval_log")
     return eigenvalues.clamp(min=threshold).log().square().sum(dim=-1).sqrt()
 

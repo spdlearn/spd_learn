@@ -19,6 +19,7 @@ from ..functional.autograd import (
     matrix_exp_func,
     matrix_log_func,
 )
+from ..functional.backend import _try_backend
 from ..functional.numerical import get_epsilon
 
 
@@ -148,31 +149,47 @@ class ReEig(nn.Module):
             self.register_buffer(
                 "threshold_", torch.tensor(0.0, device=device, dtype=dtype)
             )
+            self._threshold_value = 0.0
         else:
-            self.register_buffer(
-                "threshold_", torch.tensor(threshold, device=device, dtype=dtype)
+            if isinstance(threshold, torch.Tensor):
+                threshold_buf = (
+                    threshold.detach().to(device=device, dtype=dtype).clone()
+                )
+            else:
+                threshold_buf = torch.tensor(threshold, device=device, dtype=dtype)
+            self.register_buffer("threshold_", threshold_buf)
+            self._threshold_value = (
+                float(threshold)
+                if threshold_buf.device.type == "meta"
+                else float(threshold_buf.item())
             )
+        self.register_load_state_dict_post_hook(_cache_threshold_value)
         self.autograd_ = autograd
 
-    def _get_threshold(self, X: torch.Tensor) -> float | torch.Tensor:
-        """Get the threshold for eigenvalue clamping.
+    def _apply(self, fn, recurse=True):
+        out = super()._apply(fn, recurse=recurse)
+        if not self._use_dynamic_threshold and self.threshold_.device.type != "meta":
+            self._threshold_value = float(self.threshold_.item())
+        return out
 
-        Parameters
-        ----------
-        X : torch.Tensor
-            Input tensor (used for dtype and device).
+    def _get_threshold(self, X: torch.Tensor) -> torch.Tensor:
+        """Get the threshold as a tensor on ``X``'s device and dtype.
 
-        Returns
-        -------
-        float or torch.Tensor
-            The threshold value.
+        Retained for backwards compatibility; :meth:`forward` uses
+        :meth:`_get_threshold_value` to avoid device allocations and host syncs.
         """
-        if self._use_dynamic_threshold:
-            return get_epsilon(X.dtype, "eigval_clamp")
-        if self.threshold_.device != X.device and self.threshold_.device.type == "cpu":
-            return float(self.threshold_.item())
         target_dtype = X.real.dtype if X.is_complex() else X.dtype
+        if self._use_dynamic_threshold:
+            threshold_value = get_epsilon(target_dtype, "eigval_clamp")
+            return torch.tensor(threshold_value, device=X.device, dtype=target_dtype)
         return self.threshold_.to(device=X.device, dtype=target_dtype)
+
+    def _get_threshold_value(self, X: torch.Tensor) -> float:
+        """Return the scalar threshold without allocating or syncing on CUDA."""
+        if self._use_dynamic_threshold:
+            target_dtype = X.real.dtype if X.is_complex() else X.dtype
+            return float(get_epsilon(target_dtype, "eigval_clamp"))
+        return self._threshold_value
 
     def forward(self, X: torch.Tensor) -> torch.Tensor:
         """Forward pass of the ReEig layer.
@@ -187,7 +204,7 @@ class ReEig(nn.Module):
         torch.Tensor
             The output matrix with rectified eigenvalues.
         """
-        threshold = self._get_threshold(X)
+        threshold = self._get_threshold_value(X)
         if self.autograd_:
             return clamp_eigvals_func(X, threshold)
         return clamp_eigvals.apply(X, threshold)
@@ -327,15 +344,20 @@ class LogEig(nn.Module):
         torch.Tensor
             The vectorized output in the tangent space.
         """
-        if self._use_autograd:
-            X_log = matrix_log_func(X, clamp_min)
+        if not self._use_autograd and self.upper and clamp_min is None:
+            X_log = _try_backend("matrix_log_upper", X, preserve_norm=True, upper=True)
+            if X_log is NotImplemented:
+                X_log = sym_to_upper(matrix_log.apply(X))
         else:
-            X_log = matrix_log.apply(X, clamp_min)
+            if self._use_autograd:
+                X_log = matrix_log_func(X, clamp_min)
+            else:
+                X_log = matrix_log.apply(X, clamp_min)
 
-        if self.upper:
-            X_log = sym_to_upper(X_log)
-        elif self.flatten:
-            X_log = X_log.flatten(start_dim=-2)
+            if self.upper:
+                X_log = sym_to_upper(X_log)
+            elif self.flatten:
+                X_log = X_log.flatten(start_dim=-2)
 
         return X_log.to(device=self.device)
 
@@ -474,3 +496,12 @@ class ExpEig(nn.Module):
 def _cache_autograd_backend(module, incompatible_keys):
     """Read the checkpoint's backend flag once, outside the forward hot path."""
     module._use_autograd = bool(module.autograd_)
+
+
+def _cache_threshold_value(module, incompatible_keys):
+    """Read the checkpoint's ReEig threshold once, outside the forward hot path."""
+    if module.threshold_.device.type == "meta":
+        return
+    val = float(module.threshold_.item())
+    module._threshold_value = val
+    module._use_dynamic_threshold = val == 0.0

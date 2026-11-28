@@ -11,6 +11,7 @@ from spd_learn.functional import (
     matrix_log,
     sym_to_upper,
 )
+from spd_learn.functional.backend import _eigvalsh
 from spd_learn.modules import (
     BiMap,
     CovLayer,
@@ -321,7 +322,7 @@ class GeodesicCCALoss(nn.Module):
             torch.linspace(0.5, 1.5, m, device=Y1.device, dtype=Y1.dtype) * self.eps
         )
         TT = ensure_sym(T.transpose(-2, -1) @ T + diag_jitter)
-        eigvals = torch.linalg.eigvalsh(TT)
+        eigvals = _eigvalsh(TT)
 
         k = min(self.outdim_size, m)
         topk_eigvals = eigvals[..., -k:]

@@ -111,6 +111,11 @@ from pyriemann.geometry.tangentspace import (
 )
 
 from .autograd import modeig_backward, modeig_forward
+from .backend import (
+    get_spectral_backend,
+    set_spectral_backend,
+    spectral_backend,
+)
 from .batchnorm import (
     frechet_mean,
     karcher_mean_iteration,
@@ -310,6 +315,10 @@ __all__ = [
     # Autograd utilities
     "modeig_backward",
     "modeig_forward",
+    # Spectral backend hooks
+    "get_spectral_backend",
+    "set_spectral_backend",
+    "spectral_backend",
     # Vectorization utilities
     "vec_batch",
     "unvec_batch",

@@ -478,6 +478,8 @@ def test_pooling_agrees_with_published_equal_bin_aggregation():
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
 def test_cuda_parity_and_full_backward(dtype):
+    from spd_learn.functional.numerical import NumericalContext
+
     torch.manual_seed(14)
     cpu = small_model(dtype).eval()
     gpu = copy.deepcopy(cpu).cuda()
@@ -491,3 +493,11 @@ def test_cuda_parity_and_full_backward(dtype):
     for (name, p), q in zip(cpu.named_parameters(), gpu.parameters()):
         assert torch.isfinite(q.grad).all(), name
         torch.testing.assert_close(q.grad.cpu(), p.grad, rtol=2e-3, atol=2e-5)
+
+    # Explicit check_spd=True and strict_spd_check=True enforce SPD validation on CUDA
+    bad_gpu = -torch.eye(3, dtype=dtype, device="cuda")
+    with pytest.raises(ValueError, match="SPD"):
+        spd_to_log_tokens(bad_gpu, check_spd=True)
+    with NumericalContext(strict_spd_check=True):
+        with pytest.raises(ValueError, match="SPD"):
+            spd_to_log_tokens(bad_gpu)

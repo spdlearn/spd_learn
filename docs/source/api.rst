@@ -339,6 +339,19 @@ enabling gradient computation through these potentially complex steps.
    modeig_forward
 
 
+Spectral Backends
+-----------------
+Minimal pluggable backend hooks for optional accelerator packages (such as
+fused CUDA spectral kernels or sync-free eigensolvers).
+
+.. autosummary::
+   :toctree: generated/backend
+
+   set_spectral_backend
+   get_spectral_backend
+   spectral_backend
+
+
 Batch Normalization Operations
 ------------------------------
 Functions for Riemannian batch normalization computations on SPD manifolds.

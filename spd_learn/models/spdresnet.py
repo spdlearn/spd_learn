@@ -7,6 +7,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from spd_learn.functional import covariance, ensure_sym
+from spd_learn.functional.backend import _eigh
 from spd_learn.modules import (
     BiMap,
     CovLayer,
@@ -312,7 +313,7 @@ class SPDResBlock(nn.Module):
         torch.Tensor
             Output SPD tensor of shape `(..., d, d)`.
         """
-        eigvals, eigvecs = torch.linalg.eigh(ensure_sym(X))
+        eigvals, eigvecs = _eigh(ensure_sym(X))
         clamped_eigvals = torch.clamp(eigvals, min=self.eps)
         log_eigvals = torch.log(clamped_eigvals)
 
@@ -427,7 +428,7 @@ class AdaptiveLogEuclidean(nn.Module):
             Deformed tensor of shape `(..., d, d)`. Symmetric tangent matrix if
             ``return_spd=False``, SPD matrix if ``return_spd=True``.
         """
-        eigvals, eigvecs = torch.linalg.eigh(ensure_sym(X))
+        eigvals, eigvecs = _eigh(ensure_sym(X))
         eigvals = torch.clamp(eigvals, min=self.eps)
 
         p = F.softplus(self.p_raw) + 0.1
