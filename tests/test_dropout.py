@@ -58,6 +58,11 @@ def test_spddropout_module_behavior():
     assert_close(out_eval, x)
 
 
+def test_dropout_spd_promotes_integer_input():
+    x = torch.eye(3, dtype=torch.int32)
+    assert_close(dropout_spd(x, p=1.0, epsilon=0.125), torch.eye(3) * 0.125)
+
+
 def test_eegspdnet_respects_requested_spd_dropout_probability():
     model = EEGSPDNet(n_chans=3, n_outputs=2, spd_drop_prob=0.15)
     layers = [layer for layer in model.modules() if isinstance(layer, SPDDropout)]
