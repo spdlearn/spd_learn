@@ -115,11 +115,16 @@ def compute_gabor_wavelet(
             -4 * math.log(2) * tt**2 / h**2
         )
 
-    # Map the per-filter scalars together. vmap retains scalar type promotion
-    # when the time grid and filter parameters use different dtypes.
-    n = min(len(foi_oct), len(fwhm_oct))
-    if n and foi.device == fwhm.device == tt.device:
-        wavelets = torch.vmap(gabor)(foi_oct[:n], fwhm_oct[:n])
+    # Compute the complete bank with one frequency-by-time broadcast. Scalar
+    # iteration retains PyTorch's promotion rules for mixed-dtype parameters.
+    if (
+        tt.ndim == foi_oct.ndim == fwhm_oct.ndim == 1
+        and foi_oct.shape == fwhm_oct.shape
+        and foi_oct.numel() > 0
+        and foi_oct.dtype == fwhm_oct.dtype == tt.dtype
+        and foi_oct.device == fwhm_oct.device == tt.device
+    ):
+        wavelets = gabor(foi_oct[:, None], fwhm_oct[:, None])
     else:
         wavelets = torch.stack([gabor(f, h) for f, h in zip(foi_oct, fwhm_oct)])
     wavelets = wavelets.to(dtype)
