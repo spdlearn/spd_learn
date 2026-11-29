@@ -84,6 +84,11 @@ def modeig_backward(grad_output, s, U, s_modified, derivative, *args):
     For numerical stability, we use an adaptive threshold for detecting
     "equal" eigenvalues that scales with the magnitude of the eigenvalues.
     """
+    grad_eigenbasis = U.mT @ ensure_sym(grad_output) @ U
+    return _modeig_backward(grad_eigenbasis, s, U, s_modified, derivative, *args)
+
+
+def _modeig_backward(grad_eigenbasis, s, U, s_modified, derivative, *args):
     # Compute Loewner matrix with adaptive threshold
     denominator = s.unsqueeze(-1) - s.unsqueeze(-2)
 
@@ -111,9 +116,7 @@ def modeig_backward(grad_output, s, U, s_modified, derivative, *args):
         denominator.masked_fill_(is_eq, 1.0)
         L = torch.where(is_eq, equal_eigenvalue_derivative, numerator / denominator)
 
-    grad_input = U @ (L * (U.mT @ ensure_sym(grad_output) @ U)) @ U.mT
-
-    return grad_input
+    return U @ (L * grad_eigenbasis) @ U.mT
 
 
 def clamp_eigvals_func(X, threshold):

@@ -149,10 +149,11 @@ def airm_geodesic(A, B, t):
         Starting point SPD matrices with shape `(..., n, n)`.
     B : torch.Tensor
         End point SPD matrices with shape `(..., n, n)`.
-    t : float
+    t : float or torch.Tensor
         Interpolation parameter. For `t = 0`, returns `A`.
         For `t = 1`, returns `B`. For `t = 0.5`, returns the geodesic midpoint
-        (Riemannian mean of two matrices).
+        (Riemannian mean of two matrices). Tensor parameters must be
+        broadcastable to the batch shape.
 
     Returns
     -------
@@ -186,14 +187,10 @@ def airm_geodesic(A, B, t):
     ----------
     See :cite:p:`pennec2006riemannian`, :cite:p:`bhatia2007positive` for more details.
     """
-    # A 0-d tensor t broadcasts over batched inputs (pyriemann requires alpha to
-    # match the batch shape); expand it so a scalar t still works on batches.
     A, B = ensure_sym(A), ensure_sym(B)
-    if torch.is_tensor(t) and t.ndim == 0 and A.ndim > 2:
-        t = t.expand(A.shape[:-2])
     A_sqrt, A_invsqrt = matrix_sqrt_inv.apply(A)
     C = ensure_sym(A_invsqrt @ B @ A_invsqrt)
-    exponent = t.unsqueeze(-1) if torch.is_tensor(t) else t
+    exponent = t.unsqueeze(-1) if torch.is_tensor(t) and t.ndim > 0 else t
     return ensure_sym(A_sqrt @ matrix_power.apply(C, exponent) @ A_sqrt)
 
 
