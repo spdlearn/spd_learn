@@ -1,6 +1,8 @@
 # Copyright (c) 2024-now SPD Learn Developers
 # SPDX-License-Identifier: BSD-3-Clause
 
+import math
+
 import pytest
 import torch
 
@@ -60,3 +62,43 @@ def test_wavelet_matches_complex_convolution(
     )
     for actual_grad, expected_grad in zip(actual_grads, expected_grads):
         assert_close(actual_grad, expected_grad, atol=tolerance, rtol=tolerance)
+
+
+@pytest.mark.parametrize(
+    "time_dtype,foi_dtype,width_dtype",
+    [
+        (torch.float32, torch.float32, torch.float32),
+        (torch.float32, torch.float64, torch.float32),
+        (torch.float64, torch.float32, torch.float64),
+        (torch.float64, torch.float64, torch.float64),
+    ],
+)
+@pytest.mark.parametrize("scale", ["oct", "none"])
+def test_gabor_filterbank_matches_individual_filters(
+    time_dtype, foi_dtype, width_dtype, scale
+):
+    tt = torch.linspace(-0.2, 0.2, 67, dtype=time_dtype)[1::2].requires_grad_()
+    foi = torch.tensor([0.5, 1.8, 3.0], dtype=foi_dtype, requires_grad=True)
+    width = torch.tensor([-0.5, -1.1, -1.7], dtype=width_dtype, requires_grad=True)
+    actual = compute_gabor_wavelet(
+        tt, foi, width, sfreq=128, scaling=scale, dtype=torch.complex128
+    )
+    filters = []
+    for f, h in zip(2**foi, 2**width):
+        z = (
+            torch.exp(2j * math.pi * f * tt)
+            * torch.exp(-4 * math.log(2) * tt**2 / h**2)
+        ).to(torch.complex128)
+        z = z / torch.linalg.vector_norm(z)
+        if scale == "oct":
+            z = z * (math.sqrt(2 / 128) * torch.sqrt(math.log(2) * f))
+        filters.append(z)
+    expected = torch.stack(filters)
+    assert_close(actual, expected, atol=1e-7, rtol=2e-6)
+    tangent = torch.complex(
+        tt.detach().expand_as(actual.real).double(), torch.ones_like(actual.real)
+    )
+    ga = torch.autograd.grad(actual, (tt, foi, width), tangent)
+    ge = torch.autograd.grad(expected, (tt, foi, width), tangent)
+    for got, want in zip(ga, ge):
+        assert_close(got, want, atol=3e-5, rtol=3e-5)

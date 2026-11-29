@@ -110,15 +110,24 @@ def compute_gabor_wavelet(
     foi_oct = 2 ** torch.clamp(foi, min_foi_oct, max_foi_oct)
     fwhm_oct = 2 ** torch.clamp(fwhm, min_fwhm_oct, max_fwhm_oct)
 
-    # Compute wavelets
-    wavelets = torch.stack(
-        [
-            torch.exp(2j * math.pi * f * tt)
-            * torch.exp(-4 * math.log(2) * tt**2 / h**2)
-            for f, h in zip(foi_oct, fwhm_oct)
-        ],
-        dim=0,
-    ).to(dtype)
+    def gabor(f, h):
+        return torch.exp(2j * math.pi * f * tt) * torch.exp(
+            -4 * math.log(2) * tt**2 / h**2
+        )
+
+    # Compute the complete bank with one frequency-by-time broadcast. Scalar
+    # iteration retains PyTorch's promotion rules for mixed-dtype parameters.
+    if (
+        tt.ndim == foi_oct.ndim == fwhm_oct.ndim == 1
+        and foi_oct.shape == fwhm_oct.shape
+        and foi_oct.numel() > 0
+        and foi_oct.dtype == fwhm_oct.dtype == tt.dtype
+        and foi_oct.device == fwhm_oct.device == tt.device
+    ):
+        wavelets = gabor(foi_oct[:, None], fwhm_oct[:, None])
+    else:
+        wavelets = torch.stack([gabor(f, h) for f, h in zip(foi_oct, fwhm_oct)])
+    wavelets = wavelets.to(dtype)
 
     # L2 normalize
     wav_norm = wavelets / torch.linalg.norm(wavelets, dim=-1, keepdim=True)
