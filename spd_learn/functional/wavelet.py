@@ -110,15 +110,19 @@ def compute_gabor_wavelet(
     foi_oct = 2 ** torch.clamp(foi, min_foi_oct, max_foi_oct)
     fwhm_oct = 2 ** torch.clamp(fwhm, min_fwhm_oct, max_fwhm_oct)
 
-    # Compute wavelets
-    wavelets = torch.stack(
-        [
-            torch.exp(2j * math.pi * f * tt)
-            * torch.exp(-4 * math.log(2) * tt**2 / h**2)
-            for f, h in zip(foi_oct, fwhm_oct)
-        ],
-        dim=0,
-    ).to(dtype)
+    def gabor(f, h):
+        return torch.exp(2j * math.pi * f * tt) * torch.exp(
+            -4 * math.log(2) * tt**2 / h**2
+        )
+
+    # Map the per-filter scalars together. vmap retains scalar type promotion
+    # when the time grid and filter parameters use different dtypes.
+    n = min(len(foi_oct), len(fwhm_oct))
+    if n and foi.device == fwhm.device == tt.device:
+        wavelets = torch.vmap(gabor)(foi_oct[:n], fwhm_oct[:n])
+    else:
+        wavelets = torch.stack([gabor(f, h) for f, h in zip(foi_oct, fwhm_oct)])
+    wavelets = wavelets.to(dtype)
 
     # L2 normalize
     wav_norm = wavelets / torch.linalg.norm(wavelets, dim=-1, keepdim=True)
