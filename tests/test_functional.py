@@ -171,6 +171,7 @@ def test_matrix_power_batched_exponent_grad():
     assert gradcheck(
         safe_matrix_power, (A.clone().requires_grad_(True), exp_per_sample)
     )
+    assert gradcheck(lambda exponent: safe_matrix_power(A, exponent), (exp_per_sample,))
 
     exp_per_eig = torch.linspace(0.2, 0.8, batch * ndim, dtype=torch.double).reshape(
         batch, ndim
