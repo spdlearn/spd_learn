@@ -105,6 +105,9 @@ class SPDMetaFormer(MAtt):
         Target device for layer parameters and buffers.
     dtype : torch.dtype, optional
         Data type for layer parameters and buffers.
+    fused_spectral : bool, default=False
+        Use one eigendecomposition for each adjacent eigenvalue rectification
+        and logarithm in the mixer and feedforward residual.
 
     References
     ----------
@@ -149,6 +152,8 @@ class SPDMetaFormer(MAtt):
         temp_kernel_length: Optional[int] = None,
         device: Optional[torch.device] = None,
         dtype: Optional[torch.dtype] = None,
+        *,
+        fused_spectral: bool = False,
     ):
         if spatial_filters is not None:
             temporal_out_channels = spatial_filters
@@ -171,6 +176,7 @@ class SPDMetaFormer(MAtt):
             attention_in_features=attention_in_features,
             attention_out_features=attention_out_features,
             covariance_method=covariance_method,
+            fused_spectral=fused_spectral,
         )
 
         self.depth = depth
@@ -206,6 +212,7 @@ class SPDMetaFormer(MAtt):
                     eps=eps,
                     device=device,
                     dtype=dtype,
+                    fused_spectral=fused_spectral,
                 )
                 for _ in range(depth)
             ]
@@ -329,6 +336,8 @@ class SPDMetaFormerBlock(nn.Module):
         Target device for layer parameters.
     dtype : torch.dtype, optional
         Data type for layer parameters.
+    fused_spectral : bool, default=False
+        Fuse the two rectification and logarithm pairs for real SPD tokens.
 
     References
     ----------
@@ -353,6 +362,8 @@ class SPDMetaFormerBlock(nn.Module):
     torch.Size([2, 6, 8, 8])
     """
 
+    fused_spectral: bool = False
+
     def __init__(
         self,
         dim: int,
@@ -360,6 +371,8 @@ class SPDMetaFormerBlock(nn.Module):
         eps: float = 1e-4,
         device: Optional[torch.device] = None,
         dtype: Optional[torch.dtype] = None,
+        *,
+        fused_spectral: bool = False,
     ):
         super().__init__()
         self.dim = dim
@@ -367,6 +380,7 @@ class SPDMetaFormerBlock(nn.Module):
         self.eps = eps
         self.device = device
         self.dtype = dtype
+        self.fused_spectral = fused_spectral
 
         param_dtype = dtype if dtype is not None else torch.float32
 
@@ -385,6 +399,11 @@ class SPDMetaFormerBlock(nn.Module):
             torch.tensor(-2.0, device=device, dtype=param_dtype)
         )
 
+    def _log_rectified(self, X: torch.Tensor) -> torch.Tensor:
+        if self.fused_spectral and type(self.reeig) is ReEig and not X.is_complex():
+            return matrix_log.apply(X, self.reeig._get_threshold(X))
+        return matrix_log.apply(self.reeig(X))
+
     def forward(self, X: torch.Tensor) -> torch.Tensor:
         r"""Forward pass through the SPD MetaFormer block.
 
@@ -399,14 +418,14 @@ class SPDMetaFormerBlock(nn.Module):
             Transformed SPD tokens of shape `(..., P, dim, dim)`.
         """
         # Sub-block 1 — Uniform Fréchet Token Mixer with Geodesic Residual
-        L = matrix_log.apply(self.reeig(X))
+        L = self._log_rectified(X)
         L_bar = mean_euclid(L).unsqueeze(-3).expand_as(L)
         alpha = torch.sigmoid(self.mix_logit).expand(L.shape[:-2])
         U = matrix_exp.apply(geodesic_euclid(L, L_bar, alpha=alpha))
 
         # Sub-block 2 — Shared Spectral Feedforward Map (SPD-FFN) with Geodesic Residual
-        ffn_out = self.reeig(self.bimap2(self.reeig(self.bimap1(U))))
+        ffn_log = self._log_rectified(self.bimap2(self.reeig(self.bimap1(U))))
         beta = torch.sigmoid(self.ffn_logit).expand(U.shape[:-2])
         return matrix_exp.apply(
-            geodesic_euclid(matrix_log.apply(U), matrix_log.apply(ffn_out), alpha=beta)
+            geodesic_euclid(matrix_log.apply(U), ffn_log, alpha=beta)
         )
