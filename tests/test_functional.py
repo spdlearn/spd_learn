@@ -91,6 +91,21 @@ def test_matrix_log_with_floor_gradient_at_repeated_eigenvalues(clamp_min):
         assert gradcheck(clamped_log, x)
 
 
+def test_spectral_backward_accepts_bfloat16_cotangent():
+    from spd_learn.functional import matrix_log, modeig_backward
+
+    eigenvalues = torch.tensor([1.0, 2.0, 3.0])
+    eigenvectors = torch.eye(3)
+    cotangent = torch.tensor(
+        [[0.25, 0.5, -1.0], [2.5, -1.0, 0.25], [1.5, 0.75, 1.0]],
+        dtype=torch.bfloat16,
+    )
+    args = (eigenvalues, eigenvectors, eigenvalues.log(), matrix_log.derivative)
+    expected = modeig_backward(cotangent.float(), *args)
+    actual = modeig_backward(cotangent, *args)
+    torch.testing.assert_close(actual, expected)
+
+
 def test_matrix_exp():
     from spd_learn.functional import ensure_sym, matrix_exp
 

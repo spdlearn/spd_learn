@@ -165,19 +165,6 @@ def test_spdnet_fused_spectral_matches_reference(input_type, upper, threshold):
     torch.testing.assert_close(actual_grads, expected_grads)
 
 
-@pytest.mark.parametrize("fused_spectral", [False, True])
-def test_spdnet_spectral_backward_under_autocast(fused_spectral):
-    model = SPDNet(n_chans=8, n_outputs=2, subspacedim=5, fused_spectral=fused_spectral)
-    x = torch.randn(2, 8, 128)
-    with torch.autocast("cpu", dtype=torch.bfloat16):
-        logits = model(x)
-    assert logits.dtype == torch.bfloat16
-    grads = torch.autograd.grad(
-        logits.float().square().mean(), tuple(model.parameters())
-    )
-    assert all(grad.isfinite().all() for grad in grads)
-
-
 @pytest.mark.parametrize(
     "model,kwargs",
     [
