@@ -785,6 +785,13 @@ Most SPD Learn models follow this general pipeline:
    x = torch.randn(16, 64, 1000)  # (batch, channels, time)
    output = model(x)  # (batch, n_outputs)
 
+Set ``fused_spectral=True`` in SPDNet, PhaseSPDNet, EEGSPDNet, MAtt, RCEEGNet,
+or STaRNet to compute the final adjacent ReEig and LogEig operations with one
+eigendecomposition on real inputs. Existing state dictionaries can be loaded
+with either setting. Values and gradients can differ near the eigenvalue floor.
+SPDMetaFormer uses the same option to fuse two rectification and logarithm
+pairs per block.
+
 
 Log-Euclidean Operations
 ========================

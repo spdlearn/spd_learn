@@ -111,6 +111,30 @@ class TestSPDMetaFormer:
         out = model(x)
         assert out.shape == (2, 2)
 
+    def test_fused_spectral(self):
+        from unittest.mock import patch
+
+        torch.manual_seed(42)
+        config = dict(n_chans=8, n_patches=4, spatial_filters=8, depth=2, eps=0.05)
+        reference = SPDMetaFormer(**config).double()
+        fused = SPDMetaFormer(**config, fused_spectral=True).double()
+        fused.load_state_dict(reference.state_dict(), strict=True)
+        x = torch.randn(2, 8, 256, dtype=torch.float64, requires_grad=True)
+        with patch("torch.linalg.eigh", wraps=torch.linalg.eigh) as eigh:
+            expected = reference(x)
+            expected_calls = eigh.call_count
+            eigh.reset_mock()
+            actual = fused(x)
+            assert eigh.call_count == expected_calls - 2 * fused.depth
+
+        torch.testing.assert_close(actual, expected)
+        cotangent = torch.randn_like(expected)
+        expected_grads = torch.autograd.grad(
+            expected, (x, *reference.parameters()), cotangent
+        )
+        actual_grads = torch.autograd.grad(actual, (x, *fused.parameters()), cotangent)
+        torch.testing.assert_close(actual_grads, expected_grads)
+
     def test_4d_input(self):
         """Test forward pass when input includes explicit singleton channel dimension."""
         model = SPDMetaFormer(n_chans=22, n_outputs=4, n_patches=4, depth=1)

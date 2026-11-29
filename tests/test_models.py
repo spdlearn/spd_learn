@@ -4,7 +4,15 @@
 import pytest
 import torch
 
-from spd_learn.models import Green, PhaseSPDNet, SPDNet
+from spd_learn.models import (
+    EEGSPDNet,
+    Green,
+    MAtt,
+    PhaseSPDNet,
+    RCEEGNet,
+    SPDNet,
+    STaRNet,
+)
 
 
 def test_green_model_initialization_and_forward():
@@ -119,3 +127,81 @@ def test_spdnet_analysis_does_not_freeze_bimap():
         a.diversity(b)
         a(X).sum().backward()
     assert a.bimap.parametrizations.weight.original.grad is not None
+
+
+@pytest.mark.parametrize(
+    "input_type,upper,threshold", [("raw", True, None), ("cov", False, 0.22)]
+)
+def test_spdnet_fused_spectral_matches_reference(input_type, upper, threshold):
+    from unittest.mock import patch
+
+    torch.manual_seed(7)
+    args = dict(
+        n_chans=4, n_outputs=2, subspacedim=3, input_type=input_type, upper=upper
+    )
+    reference = SPDNet(**args, threshold=threshold).double()
+    fused = SPDNet(
+        **args, threshold=None if threshold is None else 1e-4, fused_spectral=True
+    ).double()
+    fused.load_state_dict(reference.state_dict(), strict=True)
+    x = torch.randn(3, 4, 32, dtype=torch.float64)
+    if input_type == "cov":
+        x = x @ x.mT / 100
+    x.requires_grad_()
+
+    with patch("torch.linalg.eigh", wraps=torch.linalg.eigh) as eigh:
+        expected = reference(x)
+        assert eigh.call_count == 2
+        eigh.reset_mock()
+        actual = fused(x)
+        assert eigh.call_count == 1
+
+    torch.testing.assert_close(actual, expected)
+    cotangent = torch.randn_like(expected)
+    expected_grads = torch.autograd.grad(
+        expected, (x, *reference.parameters()), cotangent
+    )
+    actual_grads = torch.autograd.grad(actual, (x, *fused.parameters()), cotangent)
+    torch.testing.assert_close(actual_grads, expected_grads)
+
+
+@pytest.mark.parametrize(
+    "model,kwargs",
+    [
+        (PhaseSPDNet, {"subspacedim": 4, "order": 2}),
+        (EEGSPDNet, {"n_filters": 2, "bimap_sizes": (2, 2)}),
+        (
+            MAtt,
+            {
+                "temporal_out_channels": 8,
+                "attention_in_features": 8,
+                "attention_out_features": 4,
+            },
+        ),
+        (RCEEGNet, {"n_spatial_filters": 8, "reduced_dim": 4}),
+        (STaRNet, {"spatial_expansion_coeff": 16, "bimap_reduced_dimension": 8}),
+    ],
+)
+def test_fused_spectral_model_readouts(model, kwargs):
+    from unittest.mock import patch
+
+    torch.manual_seed(91)
+    config = dict(n_chans=8, n_outputs=2, **kwargs)
+    reference = model(**config).double()
+    fused = model(**config, fused_spectral=True).double()
+    fused.load_state_dict(reference.state_dict(), strict=True)
+    x = torch.randn(2, 8, 256, dtype=torch.float64)
+    with patch("torch.linalg.eigh", wraps=torch.linalg.eigh) as eigh:
+        expected = reference(x)
+        expected_calls = eigh.call_count
+        eigh.reset_mock()
+        actual = fused(x)
+        assert eigh.call_count == expected_calls - 1
+
+    torch.testing.assert_close(actual, expected)
+    cotangent = torch.randn_like(expected)
+    expected_grads = torch.autograd.grad(
+        expected, tuple(reference.parameters()), cotangent
+    )
+    actual_grads = torch.autograd.grad(actual, tuple(fused.parameters()), cotangent)
+    torch.testing.assert_close(actual_grads, expected_grads)

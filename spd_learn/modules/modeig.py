@@ -306,13 +306,19 @@ class LogEig(nn.Module):
         self._use_autograd = bool(autograd)
         self.register_load_state_dict_post_hook(_cache_autograd_backend)
 
-    def forward(self, X: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self, X: torch.Tensor, clamp_min: torch.Tensor | None = None
+    ) -> torch.Tensor:
         """Forward pass of the LogEig layer.
 
         Parameters
         ----------
         X : torch.Tensor
             Input SPD matrix.
+        clamp_min : torch.Tensor, optional
+            Additional scalar eigenvalue floor on the same device as `X`.
+            Set this to apply eigenvalue rectification and the logarithm
+            using one eigendecomposition.
 
         Returns
         -------
@@ -320,9 +326,9 @@ class LogEig(nn.Module):
             The vectorized output in the tangent space.
         """
         if self._use_autograd:
-            X_log = matrix_log_func(X)
+            X_log = matrix_log_func(X, clamp_min)
         else:
-            X_log = matrix_log.apply(X)
+            X_log = matrix_log.apply(X, clamp_min)
 
         if self.upper:
             X_log = sym_to_upper(X_log)
@@ -330,6 +336,28 @@ class LogEig(nn.Module):
             X_log = X_log.flatten(start_dim=-2)
 
         return X_log.to(device=self.device)
+
+
+def _apply_reeig_logeig(X, reeig, logeig):
+    if type(reeig) is ReEig and type(logeig) is LogEig and not X.is_complex():
+        return logeig(X, clamp_min=reeig._get_threshold(X))
+    return logeig(reeig(X))
+
+
+class _ReEigLogEigSequential(nn.Sequential):
+    """Fuse the final pair when the sequence ends in ReEig and LogEig."""
+
+    def forward(self, input):
+        layers = tuple(self)
+        if (
+            len(layers) >= 2
+            and type(layers[-2]) is ReEig
+            and type(layers[-1]) is LogEig
+        ):
+            for layer in layers[:-2]:
+                input = layer(input)
+            return _apply_reeig_logeig(input, layers[-2], layers[-1])
+        return super().forward(input)
 
 
 class ExpEig(nn.Module):

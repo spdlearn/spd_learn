@@ -9,6 +9,8 @@ import torch.nn as nn
 
 from spd_learn.modules import BiMap, CovLayer, LogEig, ReEig, TraceNorm
 
+from ..modules.modeig import _ReEigLogEigSequential
+
 
 class STaRNet(nn.Module):
     r"""Spatio-Temporal Riemannian Network (STaRNet).
@@ -43,6 +45,8 @@ class STaRNet(nn.Module):
     bimap_dims : Sequence[int] or int, optional
         Optional alias for ``bimap_reduced_dimension`` for API consistency
         across SPDNet-family models.
+    fused_spectral : bool, default=False
+        Use one eigendecomposition for the final rectification and logarithm.
 
     Notes
     -----
@@ -62,6 +66,8 @@ class STaRNet(nn.Module):
         temporal_kernel_sizes: Sequence[int] = (25, 65, 125),
         bimap_reduced_dimension: int = 48,
         bimap_dims: Sequence[int] | int | None = None,
+        *,
+        fused_spectral: bool = False,
     ):
         super().__init__()
         self.n_chans = n_chans
@@ -139,7 +145,8 @@ class STaRNet(nn.Module):
         temporal_height = (
             len(temporal_kernel_sizes) * depth_spatial_fusion * depth_temporal_map
         )
-        self.spd_features = nn.Sequential(
+        sequential = _ReEigLogEigSequential if fused_spectral else nn.Sequential
+        self.spd_features = sequential(
             CovLayer(),
             TraceNorm(epsilon=1e-4),
             BiMap(temporal_height, bimap_reduced_dimension),
