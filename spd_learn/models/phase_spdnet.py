@@ -41,6 +41,8 @@ class PhaseSPDNet(nn.Module):
     lag : int, default=1
         The time lag used between consecutive samples in the Phase-Space
         Embedding.
+    fused_spectral : bool, default=False
+        Use one eigendecomposition for rectification and the logarithm in SPDNet.
     """
 
     def __init__(
@@ -53,6 +55,8 @@ class PhaseSPDNet(nn.Module):
         n_outputs=None,
         order=1,
         lag=1,
+        *,
+        fused_spectral=False,
     ):
         super().__init__()
 
@@ -74,6 +78,7 @@ class PhaseSPDNet(nn.Module):
             upper=upper,
             n_chans=int(n_chans * order),
             n_outputs=n_outputs,
+            fused_spectral=fused_spectral,
         )
 
     def forward(self, input):

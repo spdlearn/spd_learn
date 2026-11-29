@@ -24,6 +24,8 @@ from spd_learn.modules import (
     TraceNorm,
 )
 
+from ..modules.modeig import _apply_reeig_logeig
+
 
 class MAtt(nn.Module):
     r"""Manifold Attention Network for EEG Decoding (MAtt).
@@ -72,7 +74,11 @@ class MAtt(nn.Module):
         Output feature dimension for the manifold attention module.
     covariance_method : callable, default=sample_covariance
         The method to use for computing covariance matrices.
+    fused_spectral : bool, default=False
+        Use one eigendecomposition for the final rectification and logarithm.
     """
+
+    fused_spectral: bool = False
 
     def __init__(
         self,
@@ -85,6 +91,8 @@ class MAtt(nn.Module):
         attention_in_features: int = 20,
         attention_out_features: int = 18,
         covariance_method=sample_covariance,
+        *,
+        fused_spectral: bool = False,
     ):
         super().__init__()
 
@@ -96,6 +104,7 @@ class MAtt(nn.Module):
         self.attention_in_features = attention_in_features
         self.attention_out_features = attention_out_features
         self.n_patches = n_patches
+        self.fused_spectral = fused_spectral
 
         self.add_extra_dim = Rearrange("batch chan time -> batch 1 chan time")
 
@@ -160,8 +169,10 @@ class MAtt(nn.Module):
         x = self.squeeze_channel(x)
         x = self.patch_cov_layer(x)
         x = self.manifold_attention(x)
-        x = self.re_eig(x)
-        x = self.tangent(x)
+        if self.fused_spectral:
+            x = _apply_reeig_logeig(x, self.re_eig, self.tangent)
+        else:
+            x = self.tangent(self.re_eig(x))
         x = self.flatten(x)
         x = self.linear(x)
         return x

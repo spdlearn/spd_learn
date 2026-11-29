@@ -8,6 +8,8 @@ import torch.nn as nn
 from spd_learn.functional import trace_normalization
 from spd_learn.modules import BiMap, CovLayer, LogEig, ReEig
 
+from ..modules.modeig import _ReEigLogEigSequential
+
 
 class RCEEGNet(nn.Module):
     """RCEEGNet.
@@ -36,6 +38,8 @@ class RCEEGNet(nn.Module):
     reeig_threshold : float, default=1e-12
         Floor threshold for eigenvalue clamping (epsilon_eig in Section
         III-E of the paper) for numerical stability before matrix logarithm.
+    fused_spectral : bool, default=False
+        Use one eigendecomposition for the final rectification and logarithm.
     """
 
     def __init__(
@@ -47,6 +51,8 @@ class RCEEGNet(nn.Module):
         reg_cov: float = 1e-5,
         reeig_threshold: float = 1e-12,
         bimap_dims: Sequence[int] | int | None = None,
+        *,
+        fused_spectral: bool = False,
     ):
         super().__init__()
         if bimap_dims is not None:
@@ -83,7 +89,8 @@ class RCEEGNet(nn.Module):
         self.reeig_threshold = reeig_threshold
         eff_threshold = max(float(reeig_threshold), 1e-4)
 
-        self.spd_features = nn.Sequential(
+        sequential = _ReEigLogEigSequential if fused_spectral else nn.Sequential
+        self.spd_features = sequential(
             BiMap(n_spatial_filters, reduced_dim, init_method="stiefel"),
             ReEig(threshold=eff_threshold),
             LogEig(),

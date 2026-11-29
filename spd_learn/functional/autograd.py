@@ -84,7 +84,8 @@ def modeig_backward(grad_output, s, U, s_modified, derivative, *args):
     For numerical stability, we use an adaptive threshold for detecting
     "equal" eigenvalues that scales with the magnitude of the eigenvalues.
     """
-    grad_eigenbasis = U.mT @ ensure_sym(grad_output) @ U
+    # Autocast may return a reduced-precision matrix while eigh runs in float32.
+    grad_eigenbasis = U.mT @ ensure_sym(grad_output.to(U.dtype)) @ U
     return _modeig_backward(grad_eigenbasis, s, U, s_modified, derivative, *args)
 
 
@@ -137,13 +138,20 @@ def clamp_eigvals_func(X, threshold):
     return modeig_forward(X, lambda eigvals: eigvals.clamp(min=threshold))[0]
 
 
-def matrix_log_func(X):
+def _matrix_log_threshold(dtype, clamp_min):
+    threshold = get_epsilon(dtype, "eigval_log")
+    return threshold if clamp_min is None else clamp_min.clamp_min(threshold)
+
+
+def matrix_log_func(X, clamp_min=None):
     """Computes the matrix logarithm of a symmetric matrix.
 
     Parameters
     ----------
     X : torch.Tensor
         Symmetric matrix of shape `(..., n, n)`.
+    clamp_min : torch.Tensor, optional
+        Additional scalar eigenvalue floor on the same device as `X`.
 
     Returns
     -------
@@ -155,7 +163,7 @@ def matrix_log_func(X):
     Eigenvalues are clamped to ensure numerical stability when taking
     the logarithm. The threshold is dtype-aware.
     """
-    threshold = get_epsilon(X.dtype, "eigval_log")
+    threshold = _matrix_log_threshold(X.dtype, clamp_min)
     return modeig_forward(X, lambda eigvals: eigvals.clamp(min=threshold).log())[0]
 
 

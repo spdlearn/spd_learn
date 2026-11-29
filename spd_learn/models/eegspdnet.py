@@ -6,6 +6,8 @@ import torch.nn as nn
 
 from spd_learn.modules import BiMap, CovLayer, LogEig, ReEig, SPDDropout, TraceNorm
 
+from ..modules.modeig import _ReEigLogEigSequential
+
 
 class EEGSPDNet(nn.Module):
     r"""EE(G) SPDNet.
@@ -47,7 +49,11 @@ class EEGSPDNet(nn.Module):
         Dropout probability used in the SPDNet layers.
     spd_drop_scaling : bool, default=True
         Whether to use scaling in the SPD dropout.
+    fused_spectral : bool, default=False
+        Use one eigendecomposition for the final rectification and logarithm.
     """
+
+    fused_spectral: bool = False
 
     def __init__(
         self,
@@ -59,6 +65,8 @@ class EEGSPDNet(nn.Module):
         final_layer_drop_prob=0,
         spd_drop_prob=0,
         spd_drop_scaling=True,
+        *,
+        fused_spectral=False,
     ):
         super().__init__()
         self.n_filters = n_filters
@@ -69,6 +77,7 @@ class EEGSPDNet(nn.Module):
         self.spd_drop_prob = spd_drop_prob
         self.filter_time_length = filter_time_length
         self.spd_drop_scaling = spd_drop_scaling
+        self.fused_spectral = fused_spectral
 
         self.conv = nn.Conv1d(
             in_channels=self.n_chans,
@@ -130,8 +139,8 @@ class EEGSPDNet(nn.Module):
         if log:
             layers["logeig"] = LogEig()
 
-        spdnet = nn.Sequential(layers)
-        return spdnet
+        sequential = _ReEigLogEigSequential if self.fused_spectral else nn.Sequential
+        return sequential(layers)
 
 
 def _parse_bimap_sizes(bimap_sizes: tuple, n_chans: int, n_filters: int) -> list[int]:

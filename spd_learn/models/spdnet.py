@@ -8,6 +8,8 @@ import torch.nn as nn
 from spd_learn.functional import covariance, grassmann_distance
 from spd_learn.modules import BiMap, CovLayer, LogEig, ReEig, TraceNorm
 
+from ..modules.modeig import _apply_reeig_logeig
+
 
 class SPDNet(nn.Module):
     """Symmetric Positive Definite Neural Network (SPDNet).
@@ -52,7 +54,13 @@ class SPDNet(nn.Module):
         size of the covariance matrix and the BiMap layer.
     n_outputs : int
         The number of outputs for the final classification layer.
+    fused_spectral : bool, default=False
+        Apply eigenvalue rectification and the logarithm with a single
+        eigendecomposition on real inputs. Floating-point results can differ
+        near the eigenvalue floor.
     """
+
+    fused_spectral: bool = False
 
     def __init__(
         self,
@@ -63,6 +71,8 @@ class SPDNet(nn.Module):
         upper=True,
         n_chans=None,
         n_outputs=None,
+        *,
+        fused_spectral=False,
     ):
         super().__init__()
 
@@ -82,6 +92,7 @@ class SPDNet(nn.Module):
             self.trace_norm = nn.Identity()
 
         self.bimap = BiMap(n_chans, subspacedim)
+        self.fused_spectral = fused_spectral
         self.reeig = ReEig(threshold)
         self.logeig = LogEig(upper=upper)
         self.len_last_layer = (
@@ -107,8 +118,10 @@ class SPDNet(nn.Module):
         X = self.cov(X)
         X = self.trace_norm(X)
         X = self.bimap(X)
-        X = self.reeig(X)
-        X = self.logeig(X)
+        if self.fused_spectral:
+            X = _apply_reeig_logeig(X, self.reeig, self.logeig)
+        else:
+            X = self.logeig(self.reeig(X))
         X = self.classifier(X)
 
         return X

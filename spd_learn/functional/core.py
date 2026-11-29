@@ -8,7 +8,12 @@ import torch
 
 from torch.autograd import Function
 
-from .autograd import _modeig_backward, modeig_backward, modeig_forward
+from .autograd import (
+    _matrix_log_threshold,
+    _modeig_backward,
+    modeig_backward,
+    modeig_forward,
+)
 from .numerical import get_epsilon, numerical_config
 from .utils import ensure_sym
 
@@ -156,6 +161,9 @@ class matrix_log(Function):
     ----------
     X : torch.Tensor
         Symmetric matrix of shape `(..., n, n)`.
+    clamp_min : torch.Tensor, optional
+        Additional scalar eigenvalue floor on the same device as `X`.
+        Gradients are computed for `X`.
 
     Returns
     -------
@@ -179,19 +187,19 @@ class matrix_log(Function):
     """
 
     @staticmethod
-    def applied_fct(s):
-        threshold = get_epsilon(s.dtype, "eigval_log")
+    def applied_fct(s, clamp_min=None):
+        threshold = _matrix_log_threshold(s.dtype, clamp_min)
         return s.clamp(min=threshold).log()
 
     @staticmethod
-    def derivative(s):
-        threshold = get_epsilon(s.dtype, "eigval_log")
+    def derivative(s, clamp_min=None):
+        threshold = _matrix_log_threshold(s.dtype, clamp_min)
         # Zero clamped eigenvalues while letting NaN derivatives propagate.
         return torch.where(s <= threshold, 0.0, s.reciprocal())
 
     @staticmethod
-    def forward(ctx, X):
-        output, s, U, s_modified = modeig_forward(X, matrix_log.applied_fct)
+    def forward(ctx, X, clamp_min=None):
+        output, s, U, s_modified = modeig_forward(X, matrix_log.applied_fct, clamp_min)
         threshold = get_epsilon(s.dtype, "eigval_log")
         # Custom Function.forward runs with grad mode disabled, even during
         # training. Input gradient requirements are available on the context.
@@ -201,6 +209,8 @@ class matrix_log(Function):
             and (s.device.type == "cpu" or (s.is_cuda and not ctx.needs_input_grad[0]))
         ):
             min_eigenvalue = s.min()
+            if clamp_min is not None:
+                min_eigenvalue = min_eigenvalue.clamp_min(clamp_min)
             if threshold > min_eigenvalue:
                 warnings.warn(
                     f"Eigenvalue clamping occurred in matrix_log: threshold "
@@ -208,13 +218,16 @@ class matrix_log(Function):
                     f"This might lead to inaccurate results.",
                     UserWarning,
                 )
-        ctx.save_for_backward(s, U, s_modified)
+        ctx.save_for_backward(s, U, s_modified, clamp_min)
         return output
 
     @staticmethod
     def backward(ctx, grad_output):
-        s, U, s_modified = ctx.saved_tensors
-        return modeig_backward(grad_output, s, U, s_modified, matrix_log.derivative)
+        s, U, s_modified, clamp_min = ctx.saved_tensors
+        grad_X = modeig_backward(
+            grad_output, s, U, s_modified, matrix_log.derivative, clamp_min
+        )
+        return grad_X, None
 
 
 class matrix_exp(Function):
