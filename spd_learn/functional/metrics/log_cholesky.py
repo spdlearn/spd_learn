@@ -168,36 +168,20 @@ class cholesky_log(Function):
         diag_L_clamped = diag_L.clamp(min=threshold)
         grad_diag_L = grad_log_diag / diag_L_clamped
         # Zero gradient where clamping occurred (subgradient of clamp)
-        grad_diag_L = torch.where(
-            diag_L > threshold, grad_diag_L, torch.zeros_like(grad_diag_L)
-        )
+        grad_diag_L = torch.where(diag_L > threshold, grad_diag_L, 0.0)
 
         # Gradient through strictly lower triangular part is identity
         # grad_L is the gradient w.r.t. L (before log_chol transformation)
         grad_L = grad_output.tril(-1)
         grad_L.diagonal(dim1=-2, dim2=-1).copy_(grad_diag_L)
 
-        # Backprop through Cholesky decomposition: X = L @ L.T
-        # We use PyTorch's built-in Cholesky backward which is numerically stable.
-        # The adjoint formula: if Y = chol(X), then
-        # grad_X = L^{-T} @ Phi(L.T @ grad_L) @ L^{-1}
-        # where Phi(M) = tril(M) - 0.5 * diag(diag(M)) for lower triangular constraint
-        # and the result is symmetrized.
-
-        # Compute S = L.T @ grad_L
-        S = L.mT @ grad_L
-
-        # Phi operation: take lower triangular and halve the diagonal
-        Phi_S = S.tril()
+        # The Cholesky adjoint uses the lower triangle with a halved diagonal.
+        Phi_S = (L.mT @ grad_L).tril()
         Phi_S.diagonal(dim1=-2, dim2=-1).mul_(0.5)
 
-        # Compute L^{-T} @ Phi_S @ L^{-1} via solving triangular systems
-        # First: solve L.T @ temp1 = Phi_S for temp1 (temp1 = L^{-T} @ Phi_S)
-        temp1 = torch.linalg.solve_triangular(L.mT, Phi_S, upper=True)
-        # Then: solve temp1 @ L = grad_X for grad_X (grad_X = temp1 @ L^{-1})
-        # Transpose to solve: L.T @ grad_X.T = temp1.T => grad_X.T = L^{-T} @ temp1.T
-        grad_X_T = torch.linalg.solve_triangular(L.mT, temp1.mT, upper=True)
-        grad_X = grad_X_T.mT
+        # Solve for grad_X = L^{-T} @ Phi_S @ L^{-1}.
+        temp = torch.linalg.solve_triangular(L.mT, Phi_S, upper=True)
+        grad_X = torch.linalg.solve_triangular(L, temp, upper=False, left=False)
 
         # Symmetrize the gradient (since X is symmetric, grad must be symmetric)
         grad_X = 0.5 * (grad_X + grad_X.mT)
@@ -265,21 +249,9 @@ class cholesky_exp(Function):
     def backward(ctx, grad_output):
         L, diag_L = ctx.saved_tensors
 
-        # Backprop through X = L @ L.T
-        grad_X_sym = 0.5 * (grad_output + grad_output.mT)
-
-        # But L is lower triangular, so we only care about the lower triangular part
-        # grad_L = tril(2 * sym(grad_X) @ L)
-        grad_L = (2.0 * grad_X_sym @ L).tril()
-
-        # Backprop through the exponential on the diagonal
-        # grad_Y_diag = grad_L_diag * diag_L  (chain rule for exp)
-        grad_L_diag = torch.diagonal(grad_L, dim1=-2, dim2=-1)
-        grad_Y_diag = grad_L_diag * diag_L
-
-        # Backprop through strictly lower triangular (identity)
-        grad_Y = grad_L.tril(-1)
-        grad_Y.diagonal(dim1=-2, dim2=-1).copy_(grad_Y_diag)
+        # Backprop through X = L @ L.T, then scale the diagonal for exp.
+        grad_Y = ((grad_output + grad_output.mT) @ L).tril()
+        grad_Y.diagonal(dim1=-2, dim2=-1).mul_(diag_L)
 
         return grad_Y
 

@@ -74,8 +74,7 @@ def dropout_spd(
     # Set dropped diagonals to epsilon (independent of original diagonal values).
     diag_scale = dropped * epsilon
 
-    output = input_mat * mask_outer
-    output.diagonal(dim1=-2, dim2=-1).add_(diag_scale)
+    output = torch.addcmul(torch.diag_embed(diag_scale), input_mat, mask_outer)
 
     if use_scaling and p != 1.0:
         output = output.mul_(1.0 / (1.0 - p))
