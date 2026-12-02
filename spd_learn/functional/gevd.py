@@ -196,6 +196,13 @@ def _sqrt_Z_clamped(
 # --- Unified autograd Functions ---
 
 
+def _needs_grad(ctx, *indices: int) -> bool:
+    """Check ``ctx.needs_input_grad`` safely (PyTorch 2.3 Dynamo cannot trace it)."""
+    if torch.compiler.is_compiling():
+        return True
+    return any(ctx.needs_input_grad[i] for i in indices)
+
+
 class _GEVDPhi(Function):
     """Unified GEVD forward/backward for ``φ(f, P, Q) = A^T f(Λ) A``."""
 
@@ -214,7 +221,7 @@ class _GEVDPhi(Function):
     ):
         P_shape, Q_shape = P.shape, Q.shape
         P_b, Q_b = torch.broadcast_tensors(P, Q)
-        needs_grad = ctx.needs_input_grad[0] or ctx.needs_input_grad[1]
+        needs_grad = _needs_grad(ctx, 0, 1)
         lam, A, B = _gevd(P_b, Q_b, precond=precond, compute_B=needs_grad)
 
         f_lam = fn(lam)
@@ -278,14 +285,15 @@ class _GEVDGeodesic(Function):
         t_tensor = torch.as_tensor(t, dtype=P_b.dtype, device=P_b.device)
         t_exp = t_tensor.unsqueeze(-1) if t_tensor.ndim > 0 else t_tensor
 
-        needs_P, needs_Q, needs_t = ctx.needs_input_grad[:3]
-        lam, A, B = _gevd(P_b, Q_b, precond=precond, compute_B=(needs_P or needs_Q))
+        needs_PQ = _needs_grad(ctx, 0, 1)
+        needs_any = needs_PQ or _needs_grad(ctx, 2)
+        lam, A, B = _gevd(P_b, Q_b, precond=precond, compute_B=needs_PQ)
 
         threshold = get_epsilon(lam.dtype, "eigval_power")
         f_lam = lam.clamp(min=threshold).pow(t_exp)
         Y = _phi_reconstruct(A, f_lam)
 
-        if needs_P or needs_Q or needs_t:
+        if needs_any:
             B_saved = (
                 B if B is not None else torch.empty(0, dtype=A.dtype, device=A.device)
             )
@@ -351,7 +359,7 @@ class _GEVDPsi(Function):
         f_lam = fn(lam)
         Y = _psi_reconstruct(B, f_lam, A)
 
-        if ctx.needs_input_grad[0] or ctx.needs_input_grad[1]:
+        if _needs_grad(ctx, 0, 1):
             ctx.save_for_backward(lam, A, B, f_lam)
             ctx.P_shape = P_shape
             ctx.Q_shape = Q_shape
@@ -405,7 +413,7 @@ class _GEVDParallelTransport(Function):
         # sym(E^T V E) == E^T sym(V) E, so V does not need a separate sym copy in forward.
         Y = ensure_sym(E.mT @ V @ E)
 
-        if any(ctx.needs_input_grad[:3]):
+        if _needs_grad(ctx, 0, 1, 2):
             ctx.save_for_backward(lam, A, B, f_lam, E, V)
             ctx.V_shape = V_shape
             ctx.P_shape = P_shape
@@ -574,7 +582,7 @@ class _GEVDAirmDistance(Function):
     def forward(ctx, P: torch.Tensor, Q: torch.Tensor, precond: bool = False):
         P_shape, Q_shape = P.shape, Q.shape
         P_b, Q_b = torch.broadcast_tensors(P, Q)
-        needs_grad = ctx.needs_input_grad[0] or ctx.needs_input_grad[1]
+        needs_grad = _needs_grad(ctx, 0, 1)
         if needs_grad:
             lam, _, B = _gevd(P_b, Q_b, precond=precond, compute_B=True)
             assert B is not None
