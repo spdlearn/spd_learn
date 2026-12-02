@@ -14,6 +14,13 @@ from .autograd import (
     modeig_backward,
     modeig_forward,
 )
+from .loewner import (
+    loewner_exp,
+    loewner_inv_sqrt,
+    loewner_log,
+    loewner_power,
+    loewner_sqrt,
+)
 from .numerical import get_epsilon, numerical_config
 from .utils import ensure_sym
 
@@ -155,7 +162,9 @@ class matrix_log(Function):
     in the vector space after applying the matrix logarithm.
 
     This class adapts the backpropagation according to the chain rule
-    :cite:p:`ionescu2015matrix`, :cite:p:`huang2017riemannian`.
+    :cite:p:`ionescu2015matrix`, :cite:p:`huang2017riemannian`, using the
+    cancellation-free Loewner matrix formulation of :cite:p:`congedo2026newlook`
+    and ``ChainRulesSPD.jl`` :cite:p:`congedo2026chainrulesspd`.
 
     Parameters
     ----------
@@ -224,8 +233,16 @@ class matrix_log(Function):
     @staticmethod
     def backward(ctx, grad_output):
         s, U, s_modified, clamp_min = ctx.saved_tensors
+        threshold = _matrix_log_threshold(s.dtype, clamp_min)
+        L = loewner_log(s, threshold=threshold)
         grad_X = modeig_backward(
-            grad_output, s, U, s_modified, matrix_log.derivative, clamp_min
+            grad_output,
+            s,
+            U,
+            s_modified,
+            matrix_log.derivative,
+            clamp_min,
+            loewner_matrix=L,
         )
         return grad_X, None
 
@@ -286,7 +303,10 @@ class matrix_exp(Function):
     @staticmethod
     def backward(ctx, grad_output):
         s, U, s_modified = ctx.saved_tensors
-        return modeig_backward(grad_output, s, U, s_modified, matrix_exp.derivative)
+        L = loewner_exp(s)
+        return modeig_backward(
+            grad_output, s, U, s_modified, matrix_exp.derivative, loewner_matrix=L
+        )
 
 
 class clamp_eigvals(Function):
@@ -442,18 +462,34 @@ class matrix_power(Function):
         s, U, s_modified, exponent = ctx.saved_tensors
 
         needs_grad_X, needs_grad_exponent = ctx.needs_input_grad
+        grad_out = grad_output.to(U.dtype)
         grad_eigenbasis = (
-            U.mT @ (ensure_sym(grad_output) if needs_grad_X else grad_output) @ U
+            U.mT @ (ensure_sym(grad_out) if needs_grad_X else grad_out) @ U
         )
+        threshold = get_epsilon(s.dtype, "eigval_power")
         grad_X = None
         if needs_grad_X:
+            # Exact Loewner formula applies when exponent is shared across all
+            # eigenvalues of each matrix (scalar or trailing dim == 1). For
+            # per-eigenvalue exponents (trailing dim == n), fall back to generic.
+            use_exact_loewner = exponent.ndim == 0 or exponent.shape[-1] == 1
+            L = (
+                loewner_power(s, exponent, threshold=threshold)
+                if use_exact_loewner
+                else None
+            )
             grad_X = _modeig_backward(
-                grad_eigenbasis, s, U, s_modified, matrix_power.derivative, exponent
+                grad_eigenbasis,
+                s,
+                U,
+                s_modified,
+                matrix_power.derivative,
+                exponent,
+                loewner_matrix=L,
             )
 
         grad_exponent = None
         if needs_grad_exponent:
-            threshold = get_epsilon(s.dtype, "eigval_power")
             diag_G = grad_eigenbasis.diagonal(dim1=-2, dim2=-1)
             exp_g = s_modified * torch.log(s.clamp(min=threshold))
             # match the X-gradient: subgradient 0 at clamped eigenvalues
@@ -508,7 +544,11 @@ class matrix_sqrt(Function):
     @staticmethod
     def backward(ctx, grad_output):
         s, U, s_modified = ctx.saved_tensors
-        return modeig_backward(grad_output, s, U, s_modified, matrix_sqrt.derivative)
+        threshold = get_epsilon(s.dtype, "eigval_sqrt")
+        L = loewner_sqrt(s, threshold=threshold)
+        return modeig_backward(
+            grad_output, s, U, s_modified, matrix_sqrt.derivative, loewner_matrix=L
+        )
 
 
 class matrix_inv_sqrt(Function):
@@ -549,8 +589,10 @@ class matrix_inv_sqrt(Function):
     @staticmethod
     def backward(ctx, grad_output):
         s, U, s_modified = ctx.saved_tensors
+        threshold = get_epsilon(s.dtype, "eigval_inv_sqrt")
+        L = loewner_inv_sqrt(s, threshold=threshold)
         return modeig_backward(
-            grad_output, s, U, s_modified, matrix_inv_sqrt.derivative
+            grad_output, s, U, s_modified, matrix_inv_sqrt.derivative, loewner_matrix=L
         )
 
 
@@ -593,12 +635,22 @@ class matrix_sqrt_inv(Function):
 
     @staticmethod
     def backward(ctx, grad_output_sqrt, grad_output_invsqrt):
-        s, U, s_sqrt, s_invsqrt = ctx.saved_tensors
-        return modeig_backward(
-            grad_output_sqrt, s, U, s_sqrt, matrix_sqrt.derivative
-        ) + modeig_backward(
-            grad_output_invsqrt, s, U, s_invsqrt, matrix_inv_sqrt.derivative
-        )
+        s, U, _, _ = ctx.saved_tensors
+        total_eig = None
+        if grad_output_sqrt is not None:
+            L_sqrt = loewner_sqrt(s, threshold=get_epsilon(s.dtype, "eigval_sqrt"))
+            g_sqrt_eig = U.mT @ ensure_sym(grad_output_sqrt.to(U.dtype)) @ U
+            total_eig = L_sqrt * g_sqrt_eig
+        if grad_output_invsqrt is not None:
+            L_invsqrt = loewner_inv_sqrt(
+                s, threshold=get_epsilon(s.dtype, "eigval_inv_sqrt")
+            )
+            g_invsqrt_eig = U.mT @ ensure_sym(grad_output_invsqrt.to(U.dtype)) @ U
+            term = L_invsqrt * g_invsqrt_eig
+            total_eig = term if total_eig is None else total_eig + term
+        if total_eig is None:
+            return None
+        return U @ total_eig @ U.mT
 
 
 def sym_to_upper(X, preserve_norm=True, upper=True):

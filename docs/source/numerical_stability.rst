@@ -169,6 +169,40 @@ where :math:`\boldsymbol{\lambda}` denotes the vector of eigenvalues.
 - Equal relative errors contribute equally to the loss
 - Prevents gradient explosion from large eigenvalue differences
 
+Cancellation-Free Loewner Matrices and GEVD Backpropagation
+-----------------------------------------------------------
+
+Spectral backpropagation relies on the Loewner (Daleckii-Krein) divided-difference
+matrix :math:`K_{ij} = (f(\lambda_i) - f(\lambda_j)) / (\lambda_i - \lambda_j)`.
+Evaluating :math:`f(\lambda_i) - f(\lambda_j)` directly suffers catastrophic
+cancellation whenever :math:`\lambda_i \approx \lambda_j`. Following Appendix E.1
+of :cite:p:`congedo2026newlook` and ``ChainRulesSPD.jl``
+:cite:p:`congedo2026chainrulesspd`, SPD Learn evaluates the Loewner matrix for
+``exp``, ``log``, ``sqrt``, ``inv_sqrt``, and ``power`` with exact, cutoff-free,
+bitwise-symmetric formulas (using ``expm1``, ``log1p``, and rationalized
+denominators) that maintain near-machine-epsilon accuracy across float32 and
+float64. For arbitrary spectral functions, :func:`~spd_learn.functional.loewner_generic`
+uses the error-balancing pairwise cutoff
+:math:`|\lambda_i - \lambda_j| \le \varepsilon_{\text{mach}}^{1/3} \max(|\lambda_i|, |\lambda_j|)`.
+
+Furthermore, AIRM operations (:func:`~spd_learn.functional.airm_distance`,
+:func:`~spd_learn.functional.airm_geodesic`,
+:func:`~spd_learn.functional.airm_geometric_mean`,
+:func:`~spd_learn.functional.log_map_airm`,
+:func:`~spd_learn.functional.exp_map_airm`, and
+:func:`~spd_learn.functional.parallel_transport_airm`) are evaluated via a single
+generalized eigendecomposition (GEVD) using Cholesky reduction
+(Corollary D.7 of :cite:p:`congedo2026newlook`) and differentiated with the
+closed-form :math:`\varphi` and :math:`\psi` pullbacks (Propositions 2 and 3,
+Remark 1). Passing ``precond=True`` applies Jacobi diagonal congruence
+preconditioning :math:`D = \operatorname{diag}(P)^{-1/2}` before Cholesky
+factorization (Appendix E.2 of :cite:p:`congedo2026newlook`) to tighten error
+bounds on poorly scaled SPD matrices. Note that :func:`~spd_learn.functional.exp_map_airm`
+has exponential sensitivity in the largest generalized singular value
+:math:`s_{\max}` (Appendix A, Table 8 of :cite:p:`congedo2026newlook`), overflowing
+once :math:`s_{\max} > \log(\mu)` (:math:`\approx 88.72` in float32,
+:math:`\approx 709.78` in float64).
+
 
 Condition Number Analysis
 =========================

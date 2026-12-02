@@ -151,12 +151,22 @@ from .correlation import (
 from .covariance import covariance, cross_covariance, real_covariance, sample_covariance
 from .dropout import dropout_spd
 from .frechet import frechet_derivative_exp, frechet_derivative_log
+from .gevd import gevd_phi, gevd_psi
 from .graph import normalize_spd_adjacency, spd_graph_aggregate
 from .grassmann import grassmann_distance
+from .loewner import (
+    loewner_exp,
+    loewner_generic,
+    loewner_inv_sqrt,
+    loewner_log,
+    loewner_power,
+    loewner_sqrt,
+)
 from .metrics import (
     # AIRM metric
     airm_distance,
     airm_geodesic,
+    airm_geometric_mean,
     # Bures-Wasserstein metric
     bures_wasserstein_distance,
     bures_wasserstein_geodesic,
@@ -249,6 +259,7 @@ __all__ = [
     # AIRM metric
     "airm_distance",
     "airm_geodesic",
+    "airm_geometric_mean",
     "exp_map_airm",
     "log_map_airm",
     # Log-Euclidean metric
@@ -307,9 +318,17 @@ __all__ = [
     # Frechet derivatives
     "frechet_derivative_log",
     "frechet_derivative_exp",
-    # Autograd utilities
+    # Autograd & GEVD / Loewner utilities
     "modeig_backward",
     "modeig_forward",
+    "gevd_phi",
+    "gevd_psi",
+    "loewner_exp",
+    "loewner_generic",
+    "loewner_inv_sqrt",
+    "loewner_log",
+    "loewner_power",
+    "loewner_sqrt",
     # Vectorization utilities
     "vec_batch",
     "unvec_batch",

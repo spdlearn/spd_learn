@@ -30,3 +30,29 @@ authors:
     given-names: Sylvain
   - family-names: Kobler
     given-names: Reinmar
+references:
+  - type: article
+    title: "A new look at the Riemannian manifold of positive definite matrices"
+    authors:
+      - family-names: Congedo
+        given-names: Marco
+        affiliation: "GIPSA-lab, University Grenoble-Alpes, CNRS, Grenoble-INP"
+      - family-names: Bhatia
+        given-names: Rajendra
+        affiliation: "Department of Mathematics, Ashoka University"
+      - family-names: Bouchard
+        given-names: Florent
+        affiliation: "L2S, University Paris-Saclay, CNRS, CentraleSupélec"
+    journal: "Transactions on Machine Learning Research"
+    year: 2026
+    month: 12
+    url: "https://openreview.net/forum?id=txJmrkxLxk"
+  - type: software
+    title: "ChainRulesSPD.jl"
+    authors:
+      - family-names: Congedo
+        given-names: Marco
+        affiliation: "GIPSA-lab, University Grenoble-Alpes, CNRS, Grenoble-INP"
+    year: 2026
+    license: MIT
+    repository-code: "https://github.com/Marco-Congedo/ChainRulesSPD.jl"

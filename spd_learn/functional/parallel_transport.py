@@ -53,15 +53,14 @@ details on parallel transport and numerical approximation methods.
 from pyriemann.geometry.tangentspace import (
     transport_logchol,
     transport_logeuclid,
-    transport_riemann,
 )
 
-from .core import matrix_sqrt, matrix_sqrt_inv
+from .gevd import gevd_geomean, gevd_parallel_transport
 from .metrics.affine_invariant import exp_map_airm, log_map_airm
 from .utils import ensure_sym
 
 
-def parallel_transport_airm(v, p, q):
+def parallel_transport_airm(v, p, q, *, precond: bool = False):
     r"""Parallel transport of tangent vector under the Affine-Invariant metric.
 
     Transports a tangent vector :math:`V \in T_P \mathcal{M}` from the tangent
@@ -117,6 +116,9 @@ def parallel_transport_airm(v, p, q):
         Source point on SPD manifold, shape (..., n, n).
     q : torch.Tensor
         Target point on SPD manifold, shape (..., n, n).
+    precond : bool, default=False
+        If True, apply Jacobi diagonal congruence preconditioning before
+        Cholesky reduction (Appendix E.2 of :cite:p:`congedo2026newlook`).
 
     Returns
     -------
@@ -161,6 +163,8 @@ def parallel_transport_airm(v, p, q):
     - :cite:p:`pennec2006riemannian` for the Riemannian framework on SPD manifolds
     - :cite:p:`skovgaard1984riemannian` for the original derivation of AIRM transport
     - :cite:p:`yair2019parallel` for applications in domain adaptation
+    - :cite:p:`congedo2026newlook`, :cite:p:`congedo2026chainrulesspd` for the
+      single-GEVD forward pass and Proposition 3 backpropagation rule
 
     See Also
     --------
@@ -171,8 +175,7 @@ def parallel_transport_airm(v, p, q):
     :func:`~spd_learn.functional.airm_distance` : Distance under AIRM.
     :class:`~spd_learn.modules.SPDBatchNormMeanVar` : Uses parallel transport for centering.
     """
-    # Delegated to pyriemann (Array API, runs on torch tensors with autograd).
-    return transport_riemann(v, p, q)
+    return gevd_parallel_transport(v, p, q, precond=precond)
 
 
 def parallel_transport_lem(v, p, q):
@@ -345,10 +348,7 @@ def _geodesic_midpoint_airm(p, q):
     torch.Tensor
         Geodesic midpoint, shape (..., n, n).
     """
-    p_sqrt, p_invsqrt = matrix_sqrt_inv.apply(p)
-    inner = p_invsqrt @ q @ p_invsqrt
-    inner_sqrt = matrix_sqrt.apply(inner)
-    return p_sqrt @ inner_sqrt @ p_sqrt
+    return gevd_geomean(p, q)
 
 
 def schild_ladder(v, p, q, n_steps=5):
@@ -577,7 +577,7 @@ def transport_tangent_vector(v, p, q, metric="airm", **kwargs):
     metric = metric.lower()
 
     if metric == "airm":
-        return parallel_transport_airm(v, p, q)
+        return parallel_transport_airm(v, p, q, **kwargs)
     elif metric in ("lem", "log_euclidean", "log-euclidean"):
         return parallel_transport_lem(v, p, q)
     elif metric in ("log_cholesky", "log-cholesky", "lc"):
