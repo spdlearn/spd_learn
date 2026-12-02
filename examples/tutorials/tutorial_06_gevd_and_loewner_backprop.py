@@ -36,16 +36,16 @@ Why does this matter for Riemannian Neural Networks (RieNNs)?
 
 ``spd_learn`` adopts this complete framework in pure, portable PyTorch across
 CPU, CUDA, Apple Silicon (MPS), and HPU. This tutorial walks through the paper
-section by section with executable numerical verifications, visualizations, and
-a brief look at optional fused kernels via
-`spd-ops <https://github.com/spdlearn/spd-ops>`_.
+section by section with executable numerical verifications, six
+publication-style visualizations, and a brief look at optional fused kernels
+via `spd-ops <https://github.com/spdlearn/spd-ops>`_.
 
 .. contents:: This tutorial covers:
    :local:
    :depth: 2
 
 1. **Symmetries of the SPD Manifold (Table 1)** — Congruence and inversion
-   invariance, and why classical multi-EVD paths are costly.
+   invariance, and why classical multi-EVD paths are costly (Table 2).
 2. **Joint Diagonalization and the Master Functions** (:math:`\varphi` and
    :math:`\psi`, §3.1–§3.2) — Proposition 1, Corollary 1, Remark 1, geodesic
    visualization, and direct parallel transport for RieNN Batch Normalization
@@ -54,27 +54,31 @@ a brief look at optional fused kernels via
    pullbacks verified with ``torch.autograd.gradcheck``.
 4. **Ancillary Identities from Appendix D (D.1–D.7)** — Geometric-mean
    whitening, orthogonal parallel-transport coordinates, :math:`\varphi`–:math:`\psi`
-   duality, dual geodesics, and the arithmetic–harmonic geodesic via
-   :func:`~spd_learn.functional.gevd_phi`.
+   duality, dual geodesics, and visualizing the arithmetic–harmonic geodesic
+   via :func:`~spd_learn.functional.gevd_phi`.
 5. **Cancellation-Free Loewner Matrices and Sensitivity (Appendices A & E.1)**
    — 50-digit arbitrary-precision audit and worst-case derivative growth
    (Table 8).
-6. **Degenerate Spectra and Jacobi Preconditioning (Appendix E.2)** — Repeated
-   eigenvalues and ill-conditioned covariances with ``precond=True``.
+6. **Degenerate Spectra and Jacobi Preconditioning (§4.1 & Appendix E.2)** —
+   Repeated eigenvalues and multi-seed conditioning across ``float32`` and
+   ``float64``.
 7. **Efficiency: EVD vs. GEVD (§4.2) and Optional spd-ops Acceleration** —
-   Forward + backward latency benchmarks in PyTorch and with fused kernels.
+   Latency with uncertainty bars, matrix-size scaling, and fused kernels.
 
 **Estimated runtime**: < 15 seconds on CPU.
 """
 
 ######################################################################
-# Setup and Helpers
-# -----------------
+# Setup and Publication-Style Visualization Defaults
+# --------------------------------------------------
 #
 # All experiments use synthetic SPD matrices so this tutorial runs offline on
-# CPU, Apple Silicon (MPS), or CUDA without external data downloads. For the
-# Loewner cancellation audit in Section 5, we compute 50-digit reference values
-# using Python's built-in :mod:`decimal` module.
+# CPU, Apple Silicon (MPS), or CUDA without external data downloads. Figures
+# use the colorblind-safe Okabe-Ito palette with redundant shape, linestyle,
+# and hatch encodings so every plot remains legible in grayscale and under
+# color vision deficiency. For the Loewner cancellation audit in Section 5, we
+# compute 50-digit reference values with Python's built-in :mod:`decimal`
+# module.
 
 import time
 
@@ -117,11 +121,13 @@ except ImportError:
 torch.manual_seed(42)
 np.random.seed(42)
 
-# Colorblind-safe Okabe-Ito palette
+# Colorblind-safe Okabe-Ito / Wong palette (high contrast on white backgrounds)
 C_BLUE = "#0072B2"
 C_ORANGE = "#D55E00"
 C_GREEN = "#009E73"
 C_PURPLE = "#CC79A7"
+C_SKY = "#56B4E9"
+C_GOLD = "#E69F00"
 C_GRAY = "#595959"
 
 plt.rcParams.update(
@@ -129,6 +135,9 @@ plt.rcParams.update(
         "font.size": 10,
         "axes.titlesize": 11,
         "axes.titleweight": "bold",
+        "axes.labelsize": 10,
+        "xtick.labelsize": 9,
+        "ytick.labelsize": 9,
         "axes.spines.top": False,
         "axes.spines.right": False,
         "axes.grid": True,
@@ -155,6 +164,14 @@ def make_sym(*shape, dtype=torch.float64, seed=1):
     gen = torch.Generator().manual_seed(seed)
     A = torch.randn(*shape, generator=gen, dtype=dtype)
     return 0.5 * (A + A.mT)
+
+
+def spd_ellipse(mat_2x2, n_pts=200):
+    """Return (x, y) contour of the 2D SPD ellipse {x : x^T M^{-1} x = 1}."""
+    theta = np.linspace(0.0, 2.0 * np.pi, n_pts)
+    circle = np.stack([np.cos(theta), np.sin(theta)], axis=0)
+    evals, evecs = np.linalg.eigh(mat_2x2)
+    return evecs @ np.diag(np.sqrt(evals)) @ circle
 
 
 print(f"PyTorch: {torch.__version__} | optional spd-ops installed: {HAS_SPD_OPS}")
@@ -308,37 +325,44 @@ print(
 #   parallel transport congruence matrix :math:`T = \psi(\sqrt{\cdot}, P, Q) =
 #   B \Lambda^{1/2} A`, giving :math:`P_{P \to Q}(S) = T^\top S T`.
 #
-# .. list-table:: Unification of AIRM operations in :cite:t:`congedo2026newlook`
+# .. list-table:: Unification and decomposition cost (Table 2 of :cite:p:`congedo2026newlook`)
 #    :header-rows: 1
-#    :widths: 24 22 26 28
+#    :widths: 22 18 24 16 20
 #
 #    * - AIRM Operation
 #      - Scalar :math:`f(\lambda)`
 #      - GEVD Formula
+#      - EVD vs. GEVD
 #      - ``spd_learn`` API
 #    * - Distance :math:`\dairm{P}{Q}`
 #      - :math:`\log(\lambda)`
-#      - :math:`\|\log(\Lambda)\|_2` (Remark 1)
+#      - :math:`\|\log(\Lambda)\|_2` (Rem. 1)
+#      - 2 EVD vs. 1 Chol+1 EVD
 #      - :func:`~spd_learn.functional.airm_distance`
 #    * - Geodesic :math:`P \#_t Q`
 #      - :math:`\lambda^t`
 #      - :math:`\varphi(\lambda^t, P, Q) = A^\top \Lambda^t A`
+#      - 2 EVD vs. 1 Chol+1 EVD
 #      - :func:`~spd_learn.functional.airm_geodesic`
 #    * - Geometric mean :math:`P \# Q`
 #      - :math:`\sqrt{\lambda}`
 #      - :math:`\varphi(\sqrt{\cdot}, P, Q) = A^\top \Lambda^{1/2} A`
+#      - 2 EVD vs. 1 Chol+1 EVD
 #      - :func:`~spd_learn.functional.airm_geometric_mean`
 #    * - Logarithmic map :math:`\Log{P}(Q)`
 #      - :math:`\log(\lambda)`
 #      - :math:`\varphi(\log, P, Q) = A^\top \log(\Lambda) A`
+#      - 2 EVD vs. 1 Chol+1 EVD
 #      - :func:`~spd_learn.functional.log_map_airm`
 #    * - Exponential map :math:`\Exp{P}(\xi)`
 #      - :math:`\exp(\lambda)`
 #      - :math:`\varphi(\exp, P, \xi) = A^\top \exp(\Lambda) A`
+#      - 2 EVD vs. 1 Chol+1 EVD
 #      - :func:`~spd_learn.functional.exp_map_airm`
 #    * - Parallel transport :math:`P_{P\to Q}(S)`
 #      - :math:`\sqrt{\lambda}`
 #      - :math:`T^\top S T,\; T = \psi(\sqrt{\cdot}, P, Q)`
+#      - 2–3 EVD vs. 1 Chol+1 EVD
 #      - :func:`~spd_learn.functional.parallel_transport_airm`
 
 lam, A, B = _gevd(P, Q, compute_B=True)
@@ -408,28 +432,28 @@ Q2 = torch.tensor([[0.7, -0.55], [-0.55, 2.5]], dtype=torch.float64)
 lam2, _, _ = _gevd(P2, Q2, compute_B=False)
 
 ts = np.linspace(0.0, 1.0, 7)
-theta = np.linspace(0.0, 2.0 * np.pi, 200)
-circle = np.stack([np.cos(theta), np.sin(theta)], axis=0)
 
-fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 4.1), constrained_layout=True)
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 4.2), constrained_layout=True)
 
+# Use high-contrast colors for endpoints (avoiding pale yellow on white)
 cmap = plt.cm.viridis
 for t_step in ts:
     M_t = airm_geodesic(P2, Q2, float(t_step)).numpy()
-    evals, evecs = np.linalg.eigh(M_t)
-    ell = evecs @ np.diag(np.sqrt(evals)) @ circle
-    lw = 2.6 if t_step in (0.0, 0.5, 1.0) else 1.2
-    ls = "--" if t_step == 0.5 else "-"
-    lbl = (
-        r"$P$ ($t=0$)"
-        if t_step == 0.0
-        else (
-            r"$P \# Q = \varphi(\sqrt{\cdot},P,Q)$ ($t=0.5$)"
-            if t_step == 0.5
-            else (r"$Q$ ($t=1$)" if t_step == 1.0 else None)
+    ell = spd_ellipse(M_t)
+    if t_step == 0.0:
+        col, lw, ls, lbl = C_BLUE, 2.6, "-", r"$P$ ($t=0$)"
+    elif t_step == 0.5:
+        col, lw, ls, lbl = (
+            C_GREEN,
+            2.6,
+            "--",
+            r"$P \# Q = \varphi(\sqrt{\cdot},P,Q)$ ($t=0.5$)",
         )
-    )
-    ax1.plot(ell[0], ell[1], color=cmap(t_step), lw=lw, ls=ls, label=lbl)
+    elif t_step == 1.0:
+        col, lw, ls, lbl = C_ORANGE, 2.6, "-.", r"$Q$ ($t=1$)"
+    else:
+        col, lw, ls, lbl = cmap(0.15 + 0.65 * t_step), 1.1, "-", None
+    ax1.plot(ell[0], ell[1], color=col, lw=lw, ls=ls, label=lbl)
 
 ax1.set_aspect("equal")
 ax1.set_xlim(-1.85, 1.85)
@@ -440,18 +464,22 @@ ax1.set_ylabel(r"$x_2$")
 ax1.legend(loc="upper center", fontsize=8.5)
 
 t_dense = np.linspace(0.0, 1.0, 100)
-for idx, (col, lbl) in enumerate(
-    [(C_BLUE, r"$\lambda_1^t$"), (C_ORANGE, r"$\lambda_2^t$")]
+for idx, (col, ls, mk, lbl) in enumerate(
+    [(C_BLUE, "-", "o", r"$\lambda_1^t$"), (C_ORANGE, "--", "s", r"$\lambda_2^t$")]
 ):
     vals = lam2[idx].item() ** t_dense
     ax2.plot(
         t_dense,
         vals,
         color=col,
+        ls=ls,
         lw=2.2,
+        marker=mk,
+        markevery=16,
+        ms=5,
         label=f"{lbl} (at t=1: {lam2[idx].item():.2f})",
     )
-ax2.axvline(0.5, color=C_GRAY, ls=":", lw=1.2, label="Geometric mean ($t=0.5$)")
+ax2.axvline(0.5, color=C_GRAY, ls=":", lw=1.3, label="Geometric mean ($t=0.5$)")
 ax2.set_xlabel(r"Geodesic parameter $t$")
 ax2.set_ylabel(r"Generalized eigenvalue power $\lambda_k^t$")
 ax2.set_title(r"(b) Spectral Evolution in Fixed Congruence Basis $A$")
@@ -475,8 +503,11 @@ plt.show()
 # :math:`C_k^{\text{std}}` coincides with true parallel transport
 # :math:`P_{G \to \Gamma}(Q_k) = (G^{-1}\Gamma)^{\top/2} Q_k (G^{-1}\Gamma)^{1/2}`
 # (Eq. 31, ``BNdpt`` in §4.3) **only when :math:`G` and :math:`\Gamma`
-# commute**. With :math:`\psi(\sqrt{\cdot}, G, \Gamma)`, direct parallel
-# transport requires only a single GEVD and no non-symmetric Schur pullback.
+# commute**. On the hyperspectral ``Rices90`` (:math:`256\times 256`) and
+# ``HyperLeaf`` (:math:`204\times 204`) SPDNet benchmarks (Table 7 of
+# :cite:p:`congedo2026newlook`), ``GEVD-BN`` matches ``EVD-BN`` F1-scores
+# identically while reducing training time, and ``GEVD-BNdpt`` converges in
+# fewer epochs with lower cross-seed variance.
 
 G_bn = make_spd(6, 6, cond=10.0, seed=40)
 Gamma_bn = make_spd(6, 6, cond=10.0, seed=41)
@@ -700,9 +731,10 @@ print(f"  Cor. D.6 dual geodesic         = {err_d6:.2e}")
 # :func:`~spd_learn.functional.gevd_psi` publicly, any new scalar function
 # :math:`f(\lambda)` and derivative :math:`f'(\lambda)` immediately gets
 # exact Proposition 2/3 backpropagation (backed by
-# :func:`~spd_learn.functional.loewner_generic`). Let us implement **Corollary
-# D.5**—the differentiable arithmetic–harmonic geodesic—in five lines of
-# PyTorch and verify both its forward accuracy and its gradients!
+# :func:`~spd_learn.functional.loewner_generic`). Below we implement
+# **Corollary D.5**—the differentiable arithmetic–harmonic geodesic—in five lines
+# of PyTorch, verify its gradients, and visualize both §2.3 direct parallel
+# transport and Corollary D.5 geometrically in 2D.
 
 
 def arith_harm_geodesic(p, q, t=0.35):
@@ -750,6 +782,81 @@ ok_psi = torch.autograd.gradcheck(
 assert ok_d5 and ok_psi
 print(f"Cor. D.5 arithmetic-harmonic geodesic max diff = {err_d5:.2e} | gradcheck=PASS")
 print("Custom gevd_psi(cbrt)                          | gradcheck=PASS")
+
+# Geometric visualization of §2.3 (BNdpt vs Eq. 10) and Corollary D.5
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 4.3), constrained_layout=True)
+
+# Panel (a): Standard BN Eq. (10) vs Direct Parallel Transport Eq. (31) in 2x2
+# Use 45-deg rotated (G, Gamma) so their Lemma D.3 polar rotation H != I
+c45 = np.cos(np.pi / 4.0)
+R45 = torch.tensor([[c45, -c45], [c45, c45]], dtype=torch.float64)
+G2 = torch.diag(torch.tensor([4.5, 0.25], dtype=torch.float64))
+Gam2 = R45 @ G2 @ R45.mT
+r150 = np.deg2rad(150.0)
+R150 = torch.tensor(
+    [[np.cos(r150), -np.sin(r150)], [np.sin(r150), np.cos(r150)]], dtype=torch.float64
+)
+Qk2 = R150 @ torch.diag(torch.tensor([2.5, 0.4], dtype=torch.float64)) @ R150.mT
+_, G2_is = matrix_sqrt_inv.apply(G2)
+Gam2_s, _ = matrix_sqrt_inv.apply(Gam2)
+C2_std = (Gam2_s @ (G2_is @ Qk2 @ G2_is) @ Gam2_s).numpy()
+C2_dpt = parallel_transport_airm(Qk2, G2, Gam2).numpy()
+
+ell_in = spd_ellipse(Qk2.numpy())
+ell_std = spd_ellipse(C2_std)
+ell_dpt = spd_ellipse(C2_dpt)
+ax1.plot(ell_in[0], ell_in[1], color=C_GRAY, ls=":", lw=1.8, label=r"Input $Q_k$")
+ax1.plot(
+    ell_std[0],
+    ell_std[1],
+    color=C_ORANGE,
+    ls="--",
+    lw=2.5,
+    label=r"Standard BN $\Gamma^{1/2}(G^{-1/2}Q_kG^{-1/2})\Gamma^{1/2}$",
+)
+ax1.plot(
+    ell_dpt[0],
+    ell_dpt[1],
+    color=C_BLUE,
+    ls="-",
+    lw=2.5,
+    label=r"Direct PT $P_{G\to\Gamma}(Q_k)$ (Eq. 31)",
+)
+ax1.fill(ell_dpt[0], ell_dpt[1], color=C_BLUE, alpha=0.09)
+ax1.fill(ell_std[0], ell_std[1], color=C_ORANGE, alpha=0.07)
+ax1.set_aspect("equal")
+lim_a = max(np.abs(ell_std).max(), np.abs(ell_dpt).max(), np.abs(ell_in).max()) * 1.12
+ax1.set_xlim(-lim_a, lim_a)
+ax1.set_ylim(-lim_a, lim_a * 1.48)
+ax1.set_xlabel(r"$x_1$")
+ax1.set_ylabel(r"$x_2$")
+ax1.set_title("(a) §2.3: Standard BN vs Direct Parallel Transport")
+ax1.legend(loc="upper center", fontsize=8.0)
+
+# Panel (b): Corollary D.5 arithmetic-harmonic geodesic passing through P # Q at t=0.5
+for t_step in np.linspace(0.0, 1.0, 7):
+    M_ah = arith_harm_geodesic(P2, Q2, float(t_step)).numpy()
+    ell = spd_ellipse(M_ah)
+    if t_step == 0.0:
+        col, lw, ls, lbl = C_ORANGE, 2.5, "-", r"Arithmetic mean $P \nabla Q$ ($t=0$)"
+    elif t_step == 0.5:
+        col, lw, ls, lbl = C_GREEN, 2.5, "--", r"Geometric mean $P \# Q$ ($t=0.5$)"
+    elif t_step == 1.0:
+        col, lw, ls, lbl = C_BLUE, 2.5, "-.", r"Harmonic mean $P ! Q$ ($t=1$)"
+    else:
+        col, lw, ls, lbl = C_GRAY, 1.0, "-", None
+    ax2.plot(
+        ell[0], ell[1], color=col, lw=lw, ls=ls, alpha=0.95 if lbl else 0.45, label=lbl
+    )
+
+ax2.set_aspect("equal")
+ax2.set_xlim(-1.65, 1.65)
+ax2.set_ylim(-1.65, 2.35)
+ax2.set_xlabel(r"$x_1$")
+ax2.set_ylabel(r"$x_2$")
+ax2.set_title(r"(b) Cor. D.5: $(P \nabla Q) \#_t (P ! Q)$ via $\varphi$")
+ax2.legend(loc="upper center", fontsize=8.0)
+plt.show()
 
 
 ######################################################################
@@ -814,35 +921,44 @@ deltas = np.logspace(-1, -15, 29)
 base_x = 2.5
 p_exp = 0.37
 ops_audit = [
-    ("exp", loewner_exp, lambda a, b: (torch.exp(a) - torch.exp(b)) / (a - b), C_BLUE),
+    (
+        "exp",
+        loewner_exp,
+        lambda a, b: (torch.exp(a) - torch.exp(b)) / (a - b),
+        C_BLUE,
+        "o",
+    ),
     (
         "log",
         loewner_log,
         lambda a, b: (torch.log(a) - torch.log(b)) / (a - b),
         C_ORANGE,
+        "s",
     ),
     (
         "sqrt",
         loewner_sqrt,
         lambda a, b: (torch.sqrt(a) - torch.sqrt(b)) / (a - b),
         C_GREEN,
+        "^",
     ),
     (
         f"pow (p={p_exp})",
         lambda lam_in: loewner_power(lam_in, p_exp),
         lambda a, b: (a.pow(p_exp) - b.pow(p_exp)) / (a - b),
         C_PURPLE,
+        "D",
     ),
 ]
 
-naive_errs = {name: [] for name, _, _, _ in ops_audit}
-stable_errs = {name: [] for name, _, _, _ in ops_audit}
+naive_errs = {name: [] for name, _, _, _, _ in ops_audit}
+stable_errs = {name: [] for name, _, _, _, _ in ops_audit}
 
 for d in deltas:
     x_t = torch.tensor(base_x, dtype=torch.float64)
     y_t = torch.tensor(base_x * (1.0 + d), dtype=torch.float64)
     pair = torch.stack([x_t, y_t])
-    for name, stable_fn, naive_fn, _ in ops_audit:
+    for name, stable_fn, naive_fn, _, _ in ops_audit:
         key = "pow" if name.startswith("pow") else name
         ref = _decimal_loewner_ref(key, x_t.item(), y_t.item(), p=p_exp)
         k_stable = stable_fn(pair)[0, 1].item()
@@ -851,37 +967,44 @@ for d in deltas:
         naive_errs[name].append(max(abs(k_naive - ref) / abs(ref), 1e-17))
 
 print("Max relative error at delta = 1e-15 (fp64, vs 50-digit Decimal):")
-for name, _, _, _ in ops_audit:
+for name, _, _, _, _ in ops_audit:
     print(
         f"  {name:14s}: naive = {naive_errs[name][-1]:.2e}  |  spd_learn = {stable_errs[name][-1]:.2e}"
     )
 
 # Visualize cancellation sweep + clustered 22-channel EEG Loewner heatmap
-fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.2, 4.2), constrained_layout=True)
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.2, 4.3), constrained_layout=True)
 
-for name, _, _, col in ops_audit:
+for name, _, _, col, mk in ops_audit:
     ax1.loglog(
         deltas,
         naive_errs[name],
         ls="--",
-        lw=1.6,
-        alpha=0.75,
+        lw=1.5,
+        alpha=0.8,
         color=col,
+        marker=mk,
+        markevery=5,
+        ms=4.5,
+        fillstyle="none",
         label=f"{name} (naive)",
     )
     ax1.loglog(
         deltas,
         stable_errs[name],
         ls="-",
-        lw=2.2,
+        lw=2.1,
         color=col,
+        marker=mk,
+        markevery=5,
+        ms=4.5,
         label=f"{name} (spd_learn)",
     )
 
 ax1.axhline(np.finfo(np.float64).eps, color=C_GRAY, ls=":", lw=1.2)
 ax1.text(
-    2e-15,
-    np.finfo(np.float64).eps * 2.2,
+    4e-15,
+    np.finfo(np.float64).eps * 3.0,
     r"$\varepsilon_{\mathrm{fp64}} \approx 2.2\times 10^{-16}$",
     fontsize=8.5,
     color=C_GRAY,
@@ -926,7 +1049,7 @@ plt.show()
 # Sensitivity Hierarchy of Spectral Functions (Appendix A, Table 8)
 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 #
-# Appendix A of :cite:t:`congedo2026newlook` also characterizes how spectral
+# Appendix A of :cite:t:`congedo2026newlook` characterizes how spectral
 # conditioning propagates through each function via its worst-case derivative
 # at the spectrum bounds :math:`\frac{1}{\sigma} \le |\lambda_i| \le \rho`
 # (where :math:`\kappa(\Lambda) \le \rho \sigma = \kappa(P)\kappa(Q)`):
@@ -960,16 +1083,87 @@ plt.show()
 #      - :math:`e^\rho`
 #      - **Exponential**; overflows once :math:`s_{\max} > 88.7` (fp32) / :math:`709.8` (fp64)
 #
-# In particular, ``exp_map_airm`` overflows in the forward pass as soon as the
-# largest generalized singular value exceeds :math:`\log(\mu)` (and in the
-# backward pass under a quadratic loss at half that threshold,
-# :math:`s_{\max} \gtrsim 354.9` in fp64, because :math:`\bar{Y}` and
-# :math:`K^{\exp}` both scale as :math:`e^{s_{\max}}`).
+# Visualizing Table 8 makes the contrast unmistakable: ``sqrt``, ``pow``,
+# ``log``, and ``inv_sqrt`` grow **polynomially** in :math:`\sigma = 1/s_{\min}`,
+# whereas ``exp_map_airm`` hits a vertical **exponential overflow wall** (and
+# overflows at half that threshold, :math:`s_{\max} \gtrsim 354.9` in fp64, in
+# backward under a quadratic loss because :math:`\bar{Y}` and :math:`K^{\exp}`
+# both scale as :math:`e^{s_{\max}}`).
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.8, 4.0), constrained_layout=True)
+
+sigma_grid = np.logspace(0, 6, 60)
+sens_curves = [
+    (r"$\sqrt{s}$ (exp. $1/2$)", 0.5 * sigma_grid**0.5, C_GREEN, "-", "o"),
+    (r"$s^{0.35}$ (exp. $0.65$)", 0.35 * sigma_grid**0.65, C_SKY, "-.", "D"),
+    (r"$\log(s)$ (exp. $1$)", sigma_grid, C_BLUE, "--", "s"),
+    (r"$s^{-1/2}$ (exp. $3/2$)", 0.5 * sigma_grid**1.5, C_ORANGE, ":", "^"),
+]
+for lbl, yv, col, ls, mk in sens_curves:
+    ax1.loglog(
+        sigma_grid,
+        yv,
+        color=col,
+        ls=ls,
+        lw=2.2,
+        marker=mk,
+        markevery=10,
+        ms=5,
+        label=lbl,
+    )
+ax1.set_xlabel(r"Inverse smallest eigenvalue $\sigma = 1 / s_{\min}$")
+ax1.set_ylabel(r"Worst-case derivative $|f'(1/\sigma)|$")
+ax1.set_title("(a) Table 8: Polynomial Sensitivity (Small Eigenvalues)")
+ax1.legend(loc="upper left", fontsize=8.5)
+
+rho_grid = np.linspace(1.0, 750.0, 200)
+# Plot log10(exp(rho)) = rho / ln(10) cleanly without overflowing float64
+ax2.plot(
+    rho_grid,
+    rho_grid / np.log(10.0),
+    color=C_PURPLE,
+    lw=2.4,
+    label=r"$\log_{10} f'(\rho) = \rho / \ln 10$",
+)
+ax2.axvline(
+    88.72,
+    color=C_ORANGE,
+    ls="--",
+    lw=1.6,
+    label=r"fp32 fwd overflow ($s_{\max} \approx 88.7$)",
+)
+ax2.axvline(
+    354.89,
+    color=C_BLUE,
+    ls="-.",
+    lw=1.6,
+    label=r"fp64 quad-loss bwd ($s_{\max} \approx 354.9$)",
+)
+ax2.axvline(
+    709.78,
+    color=C_GRAY,
+    ls=":",
+    lw=1.6,
+    label=r"fp64 fwd overflow ($s_{\max} \approx 709.8$)",
+)
+ax2.axvspan(709.78, 750.0, color=C_GRAY, alpha=0.14)
+ax2.set_xlabel(r"Largest generalized singular value $\rho = s_{\max}$")
+ax2.set_ylabel(r"$\log_{10}$ derivative magnitude $\log_{10}(e^{\rho})$")
+ax2.set_title(r"(b) Table 8: Exponential Overflow Wall of $\mathrm{Exp}_P(\xi)$")
+ax2.legend(
+    loc="lower right",
+    fontsize=7.8,
+    frameon=True,
+    facecolor="white",
+    framealpha=0.92,
+    edgecolor="none",
+)
+plt.show()
 
 
 ######################################################################
-# 6. Degenerate Spectra and Jacobi Preconditioning (Appendix E.2)
-# ---------------------------------------------------------------
+# 6. Degenerate Spectra and Jacobi Preconditioning (§4.1 & Appendix E.2)
+# ----------------------------------------------------------------------
 #
 # Two edge cases routinely arise in Riemannian deep learning:
 #
@@ -983,8 +1177,8 @@ plt.show()
 #    :math:`D = \operatorname{diag}(P)^{-1/2}`, transforming :math:`(P, Q)` to
 #    :math:`(D P D, D Q D)` (whose diagonal is identically :math:`1`) before
 #    Cholesky factorization. By congruence invariance (Table 1), the
-#    generalized eigenvalues :math:`\Lambda` are mathematically unchanged while
-#    the Cholesky condition number drops dramatically.
+#    generalized eigenvalues :math:`\Lambda` are unchanged while the Cholesky
+#    factor stays well-scaled across both ``float32`` and ``float64``.
 
 I4 = torch.eye(4, dtype=torch.float64)
 P_deg = I4.clone().requires_grad_(True)
@@ -1008,60 +1202,75 @@ for label, fn, args in [
     assert ok
     print(f"  Degenerate gradcheck {label:34s}: PASS")
 
-# Sweep heteroscedastic diagonal channel scaling cond(P) in [10^2, 10^16]
-conds = np.logspace(2, 16, 8)
-err_evd, err_unprecond, err_precond = [], [], []
 
-base_P = make_spd(12, 12, cond=5.0, seed=70)
-base_Q = make_spd(12, 12, cond=5.0, seed=71)
-# Ground truth from well-conditioned unscaled pair (exact by Table 1 congruence invariance)
-d_true = airm_distance(base_P, base_Q).item()
+def _sweep_channel_scaling(conds_arr, dtype, seeds=(70, 72, 74, 76, 78)):
+    """Return median and (q25, q75) relative error across random SPD pairs."""
+    floor = 1e-8 if dtype == torch.float32 else 1e-16
+    res = {k: np.zeros((len(seeds), len(conds_arr))) for k in ("evd", "raw", "pre")}
+    for s_idx, sd in enumerate(seeds):
+        bp = make_spd(12, 12, cond=5.0, seed=sd)
+        bq = make_spd(12, 12, cond=5.0, seed=sd + 1)
+        d_true = airm_distance(bp, bq).item()
+        for c_idx, c in enumerate(conds_arr):
+            scales = torch.logspace(0.0, np.log10(c) / 2.0, 12, dtype=torch.float64)
+            D_s = torch.diag(scales)
+            Ps = (D_s @ bp @ D_s).to(dtype=dtype)
+            Qs = (D_s @ bq @ D_s).to(dtype=dtype)
 
-for c in conds:
-    scales = torch.logspace(0.0, np.log10(c) / 2.0, 12, dtype=torch.float64)
-    D_scale = torch.diag(scales)
-    P_scaled = D_scale @ base_P @ D_scale
-    Q_scaled = D_scale @ base_Q @ D_scale
+            _, pis = matrix_sqrt_inv.apply(Ps)
+            d_evd = matrix_log.apply(pis @ Qs @ pis).norm().item()
+            d_raw = gevd_airm_distance(Ps, Qs, precond=False).item()
+            d_pre = gevd_airm_distance(Ps, Qs, precond=True).item()
 
-    _, p_inv_sqrt_s = matrix_sqrt_inv.apply(P_scaled)
-    d_evd = matrix_log.apply(p_inv_sqrt_s @ Q_scaled @ p_inv_sqrt_s).norm().item()
-    d_raw = gevd_airm_distance(P_scaled, Q_scaled, precond=False).item()
-    d_pre = gevd_airm_distance(P_scaled, Q_scaled, precond=True).item()
+            res["evd"][s_idx, c_idx] = max(abs(d_evd - d_true) / d_true, floor)
+            res["raw"][s_idx, c_idx] = max(abs(d_raw - d_true) / d_true, floor)
+            res["pre"][s_idx, c_idx] = max(abs(d_pre - d_true) / d_true, floor)
+    return res
 
-    err_evd.append(max(abs(d_evd - d_true) / d_true, 1e-16))
-    err_unprecond.append(max(abs(d_raw - d_true) / d_true, 1e-16))
-    err_precond.append(max(abs(d_pre - d_true) / d_true, 1e-16))
 
-fig, ax = plt.subplots(figsize=(8.0, 4.0), constrained_layout=True)
-ax.loglog(conds, err_evd, "^:", color=C_GRAY, lw=2.0, label="Classical EVD path")
-ax.loglog(
-    conds,
-    err_unprecond,
-    "o--",
-    color=C_ORANGE,
-    lw=2.0,
-    label="Unified GEVD (precond=False)",
-)
-ax.loglog(
-    conds,
-    err_precond,
-    "s-",
-    color=C_BLUE,
-    lw=2.2,
-    label="Unified GEVD + Jacobi (precond=True)",
-)
-ax.axhline(np.finfo(np.float64).eps, color=C_GRAY, ls=":", lw=1.1, alpha=0.8)
-ax.text(
-    2.5e13,
-    np.finfo(np.float64).eps * 3.0,
-    r"$\varepsilon_{\mathrm{fp64}}$",
-    fontsize=9,
-    color=C_GRAY,
-)
-ax.set_xlabel(r"Channel-scaling condition number $\kappa(P)$")
-ax.set_ylabel("Relative error in AIRM distance")
-ax.set_title("§4.1 & Appendix E.2: Classical EVD vs GEVD Under Poor Channel Scaling")
-ax.legend(loc="upper left", fontsize=9)
+conds_32 = np.logspace(1, 7, 7)
+conds_64 = np.logspace(2, 16, 8)
+err_32 = _sweep_channel_scaling(conds_32, torch.float32)
+err_64 = _sweep_channel_scaling(conds_64, torch.float64)
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.0, 4.1), constrained_layout=True)
+
+for ax, conds_x, data, eps_val, eps_lbl, title in [
+    (
+        ax1,
+        conds_32,
+        err_32,
+        np.finfo(np.float32).eps,
+        r"$\varepsilon_{\mathrm{fp32}}$",
+        "(a) float32 Channel Scaling (5-Seed Median & IQR)",
+    ),
+    (
+        ax2,
+        conds_64,
+        err_64,
+        np.finfo(np.float64).eps,
+        r"$\varepsilon_{\mathrm{fp64}}$",
+        "(b) float64 Channel Scaling (5-Seed Median & IQR)",
+    ),
+]:
+    for key, lbl, col, ls, mk in [
+        ("evd", "Classical EVD path", C_GRAY, ":", "^"),
+        ("raw", "Unified GEVD (precond=False)", C_ORANGE, "--", "o"),
+        ("pre", "Unified GEVD + Jacobi (precond=True)", C_BLUE, "-", "s"),
+    ]:
+        med = np.median(data[key], axis=0)
+        q25 = np.percentile(data[key], 25, axis=0)
+        q75 = np.percentile(data[key], 75, axis=0)
+        ax.loglog(conds_x, med, ls=ls, marker=mk, color=col, lw=2.1, ms=5.5, label=lbl)
+        ax.fill_between(conds_x, q25, q75, color=col, alpha=0.14)
+
+    ax.axhline(eps_val, color=C_GRAY, ls=":", lw=1.1, alpha=0.8)
+    ax.text(conds_x[-2], eps_val * 2.5, eps_lbl, fontsize=9, color=C_GRAY)
+    ax.set_xlabel(r"Channel-scaling condition number $\kappa(P)$")
+    ax.set_ylabel("Relative error in AIRM distance")
+    ax.set_title(title)
+    ax.legend(loc="upper left", fontsize=8.0)
+
 plt.show()
 
 
@@ -1069,10 +1278,11 @@ plt.show()
 # 7. Computational Efficiency (§4.2) and Optional ``spd-ops`` Acceleration
 # ------------------------------------------------------------------------
 #
-# Section 4.2 (Tables 5–6) of :cite:t:`congedo2026newlook` compares the
-# GEVD algorithmic path against the classical EVD path. Even in **100% pure
-# PyTorch**, replacing two or three EVDs with a single Cholesky + EVD
-# consistently speeds up forward + backward passes across batched SPD matrices.
+# Section 4.2 (Tables 5–6) of :cite:t:`congedo2026newlook` compares the GEVD
+# algorithmic path against the classical EVD path across matrix sizes. Even in
+# **100% pure PyTorch**, replacing two or three EVDs with a single Cholesky +
+# EVD consistently speeds up forward + backward passes across batched SPD
+# matrices.
 #
 # When even lower latency is desired—fusing the Appendix E.1 Loewner formulas
 # and Proposition 2/3 Hadamard pullbacks into a single pass without
@@ -1090,13 +1300,15 @@ plt.show()
 #        Y = log_map_airm(P, Q)
 #        Y.sum().backward()
 #
-# Below we time forward + backward latency on a typical EEG mini-batch
-# ``(16, 32, 32)`` in ``float32``. If ``spd-ops`` is installed, a third bar
-# shows the additional fused-kernel speedup automatically.
+# Below we measure forward + backward median latency and interquartile range
+# (IQR) across (a) all four core operations on an EEG mini-batch
+# ``(16, 32, 32)`` and (b) ``log_map_airm`` scaling across matrix dimensions
+# :math:`n \in \{8, 16, 22, 32, 48, 64\}` (``float32``). If ``spd-ops`` is
+# installed, its fused-kernel series appears automatically.
 
 
-def _bench_fwd_bwd(fn, *tensors, warmup=3, iters=12):
-    """Return median forward + backward wall-clock latency in milliseconds."""
+def _bench_fwd_bwd_stats(fn, *tensors, warmup=3, iters=11):
+    """Return (median_ms, q25_ms, q75_ms) for forward + backward latency."""
     for _ in range(warmup):
         xs = [t.detach().clone().requires_grad_(True) for t in tensors]
         fn(*xs).sum().backward()
@@ -1106,7 +1318,12 @@ def _bench_fwd_bwd(fn, *tensors, warmup=3, iters=12):
         t0 = time.perf_counter()
         fn(*xs).sum().backward()
         times_ms.append((time.perf_counter() - t0) * 1e3)
-    return float(np.median(times_ms))
+    arr = np.array(times_ms)
+    return (
+        float(np.median(arr)),
+        float(np.percentile(arr, 25)),
+        float(np.percentile(arr, 75)),
+    )
 
 
 def _evd_log_map(p, q):
@@ -1137,12 +1354,7 @@ V_b = make_sym(16, 32, 32, dtype=torch.float32, seed=82) * 0.25
 bench_ops = [
     ("log_map", _evd_log_map, log_map_airm, (P_b, Q_b)),
     ("exp_map", _evd_exp_map, exp_map_airm, (P_b, V_b)),
-    (
-        "geodesic",
-        _evd_geodesic,
-        lambda p, q: airm_geodesic(p, q, 0.35),
-        (P_b, Q_b),
-    ),
+    ("geodesic", _evd_geodesic, lambda p, q: airm_geodesic(p, q, 0.35), (P_b, Q_b)),
     (
         "transport",
         lambda p, q: _evd_transport(p, q, V_b),
@@ -1151,26 +1363,40 @@ bench_ops = [
     ),
 ]
 
-op_names, evd_times, gevd_times, ops_times = [], [], [], []
+op_names, evd_stats, gevd_stats, ops_stats = [], [], [], []
 for name, fn_evd, fn_gevd, inputs in bench_ops:
-    t_evd = _bench_fwd_bwd(fn_evd, *inputs)
-    t_gevd = _bench_fwd_bwd(fn_gevd, *inputs)
+    s_evd = _bench_fwd_bwd_stats(fn_evd, *inputs)
+    s_gevd = _bench_fwd_bwd_stats(fn_gevd, *inputs)
     op_names.append(name)
-    evd_times.append(t_evd)
-    gevd_times.append(t_gevd)
+    evd_stats.append(s_evd)
+    gevd_stats.append(s_gevd)
     if HAS_SPD_OPS:
         with spd_ops.enabled():
-            t_ops = _bench_fwd_bwd(fn_gevd, *inputs)
-        ops_times.append(t_ops)
+            s_ops = _bench_fwd_bwd_stats(fn_gevd, *inputs)
+        ops_stats.append(s_ops)
         print(
-            f"  {name:10s}: EVD={t_evd:6.2f} ms | GEVD={t_gevd:6.2f} ms "
-            f"({t_evd / t_gevd:.2f}x) | +spd-ops={t_ops:6.2f} ms ({t_evd / t_ops:.2f}x)"
+            f"  {name:10s}: EVD={s_evd[0]:5.2f} ms | GEVD={s_gevd[0]:5.2f} ms "
+            f"({s_evd[0] / s_gevd[0]:.2f}x) | +spd-ops={s_ops[0]:5.2f} ms ({s_evd[0] / s_ops[0]:.2f}x)"
         )
     else:
         print(
-            f"  {name:10s}: EVD={t_evd:6.2f} ms | GEVD={t_gevd:6.2f} ms "
-            f"({t_evd / t_gevd:.2f}x)"
+            f"  {name:10s}: EVD={s_evd[0]:5.2f} ms | GEVD={s_gevd[0]:5.2f} ms "
+            f"({s_evd[0] / s_gevd[0]:.2f}x)"
         )
+
+# Matrix-size scaling sweep (batch=16, float32) for log_map_airm
+sizes = [8, 16, 22, 32, 48, 64]
+scale_evd, scale_gevd, scale_ops = [], [], []
+for n_dim in sizes:
+    pn = make_spd(16, n_dim, n_dim, cond=15.0, dtype=torch.float32, seed=90 + n_dim)
+    qn = make_spd(16, n_dim, n_dim, cond=15.0, dtype=torch.float32, seed=190 + n_dim)
+    scale_evd.append(_bench_fwd_bwd_stats(_evd_log_map, pn, qn, warmup=2, iters=7))
+    scale_gevd.append(_bench_fwd_bwd_stats(log_map_airm, pn, qn, warmup=2, iters=7))
+    if HAS_SPD_OPS:
+        with spd_ops.enabled():
+            scale_ops.append(
+                _bench_fwd_bwd_stats(log_map_airm, pn, qn, warmup=2, iters=7)
+            )
 
 if not HAS_SPD_OPS:
     print(
@@ -1179,18 +1405,63 @@ if not HAS_SPD_OPS:
         "to enable C++/Metal/Triton acceleration."
     )
 
-fig, ax = plt.subplots(figsize=(8.0, 4.0), constrained_layout=True)
+
+def _as_yerr(stats_list):
+    meds = np.array([s[0] for s in stats_list])
+    lows = np.maximum(meds - np.array([s[1] for s in stats_list]), 0.0)
+    highs = np.maximum(np.array([s[2] for s in stats_list]) - meds, 0.0)
+    return meds, np.vstack([lows, highs])
+
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.4, 4.2), constrained_layout=True)
+
 x = np.arange(len(op_names))
+m_evd, e_evd = _as_yerr(evd_stats)
+m_gevd, e_gevd = _as_yerr(gevd_stats)
+err_kw = {"lw": 1.0, "capsize": 2.5, "ecolor": "#222222"}
+
 if HAS_SPD_OPS:
+    m_ops, e_ops = _as_yerr(ops_stats)
     w = 0.26
-    ax.bar(x - w, evd_times, w, label="Classical EVD path", color=C_GRAY, alpha=0.75)
-    ax.bar(x, gevd_times, w, label="Unified GEVD (PyTorch)", color=C_BLUE)
-    ax.bar(x + w, ops_times, w, label="Unified GEVD + spd-ops", color=C_ORANGE)
-    for i, (te, to) in enumerate(zip(evd_times, ops_times)):
-        ax.text(
+    ax1.bar(
+        x - w,
+        m_evd,
+        w,
+        yerr=e_evd,
+        error_kw=err_kw,
+        label="Classical EVD path",
+        color=C_GRAY,
+        alpha=0.72,
+        edgecolor="white",
+    )
+    ax1.bar(
+        x,
+        m_gevd,
+        w,
+        yerr=e_gevd,
+        error_kw=err_kw,
+        label="Unified GEVD (PyTorch)",
+        color=C_BLUE,
+        hatch="//",
+        edgecolor="white",
+    )
+    ax1.bar(
+        x + w,
+        m_ops,
+        w,
+        yerr=e_ops,
+        error_kw=err_kw,
+        label="Unified GEVD + spd-ops",
+        color=C_ORANGE,
+        hatch="..",
+        edgecolor="white",
+    )
+    for i in range(len(op_names)):
+        top_y = m_ops[i] + e_ops[1, i] + 0.04 * m_evd.max()
+        ax1.text(
             x[i] + w,
-            to + 0.04 * max(evd_times),
-            f"{te / to:.2f}x",
+            top_y,
+            f"{m_evd[i] / m_ops[i]:.2f}x",
             ha="center",
             va="bottom",
             fontsize=8.5,
@@ -1199,15 +1470,34 @@ if HAS_SPD_OPS:
         )
 else:
     w = 0.34
-    ax.bar(
-        x - w / 2, evd_times, w, label="Classical EVD path", color=C_GRAY, alpha=0.75
+    ax1.bar(
+        x - w / 2,
+        m_evd,
+        w,
+        yerr=e_evd,
+        error_kw=err_kw,
+        label="Classical EVD path",
+        color=C_GRAY,
+        alpha=0.72,
+        edgecolor="white",
     )
-    ax.bar(x + w / 2, gevd_times, w, label="Unified GEVD (PyTorch)", color=C_BLUE)
-    for i, (te, tg) in enumerate(zip(evd_times, gevd_times)):
-        ax.text(
+    ax1.bar(
+        x + w / 2,
+        m_gevd,
+        w,
+        yerr=e_gevd,
+        error_kw=err_kw,
+        label="Unified GEVD (PyTorch)",
+        color=C_BLUE,
+        hatch="//",
+        edgecolor="white",
+    )
+    for i in range(len(op_names)):
+        top_y = m_gevd[i] + e_gevd[1, i] + 0.04 * m_evd.max()
+        ax1.text(
             x[i] + w / 2,
-            tg + 0.04 * max(evd_times),
-            f"{te / tg:.2f}x",
+            top_y,
+            f"{m_evd[i] / m_gevd[i]:.2f}x",
             ha="center",
             va="bottom",
             fontsize=8.5,
@@ -1215,14 +1505,58 @@ else:
             color=C_BLUE,
         )
 
-ax.set_xticks(x)
-ax.set_xticklabels(op_names)
-ax.set_ylabel("Forward + Backward latency (ms)")
-ax.set_title(
-    "§4.2 Efficiency: Classical EVD vs Unified GEVD — Batch (16, 32, 32), float32"
+ax1.set_xticks(x)
+ax1.set_xticklabels(op_names)
+ax1.set_ylabel("Forward + Backward latency (ms)")
+ax1.set_title("(a) Batch (16, 32, 32) Median ± IQR (float32)")
+ax1.set_ylim(0, (m_evd + e_evd[1]).max() * 1.35)
+ax1.legend(loc="upper right", fontsize=8.2)
+
+# Panel (b): Latency vs matrix dimension n
+se_med = np.array([s[0] for s in scale_evd])
+sg_med = np.array([s[0] for s in scale_gevd])
+ax2.plot(sizes, se_med, "^:", color=C_GRAY, lw=2.0, ms=6, label="Classical EVD path")
+ax2.fill_between(
+    sizes,
+    [s[1] for s in scale_evd],
+    [s[2] for s in scale_evd],
+    color=C_GRAY,
+    alpha=0.14,
 )
-ax.set_ylim(0, max(evd_times) * 1.32)
-ax.legend(loc="upper right", fontsize=9)
+ax2.plot(
+    sizes, sg_med, "s--", color=C_BLUE, lw=2.2, ms=5.5, label="Unified GEVD (PyTorch)"
+)
+ax2.fill_between(
+    sizes,
+    [s[1] for s in scale_gevd],
+    [s[2] for s in scale_gevd],
+    color=C_BLUE,
+    alpha=0.15,
+)
+if HAS_SPD_OPS:
+    so_med = np.array([s[0] for s in scale_ops])
+    ax2.plot(
+        sizes,
+        so_med,
+        "o-",
+        color=C_ORANGE,
+        lw=2.2,
+        ms=5.5,
+        label="Unified GEVD + spd-ops",
+    )
+    ax2.fill_between(
+        sizes,
+        [s[1] for s in scale_ops],
+        [s[2] for s in scale_ops],
+        color=C_ORANGE,
+        alpha=0.15,
+    )
+
+ax2.set_xticks(sizes)
+ax2.set_xlabel(r"Matrix size $n$ (batch = 16, float32)")
+ax2.set_ylabel("Forward + Backward latency (ms)")
+ax2.set_title(r"(b) §4.2 Scaling of $\mathrm{Log}_P(Q)$ With Matrix Size")
+ax2.legend(loc="upper left", fontsize=8.2)
 plt.show()
 
 
