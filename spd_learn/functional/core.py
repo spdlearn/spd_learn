@@ -266,7 +266,9 @@ class matrix_exp(Function):
 
     This function is used to map matrices back to the SPD manifold after
     operations have been performed in the vector space using the matrix
-    logarithm.
+    logarithm. Backpropagation uses the cancellation-free exponential Loewner
+    matrix of :cite:p:`congedo2026newlook` and ``ChainRulesSPD.jl``
+    :cite:p:`congedo2026chainrulesspd`.
 
     Parameters
     ----------
@@ -428,7 +430,10 @@ class matrix_power(Function):
     -----
     For numerical stability, eigenvalues are clamped to a minimum threshold
     before applying the power operation. This prevents NaN/Inf values for
-    fractional or negative exponents with small eigenvalues.
+    fractional or negative exponents with small eigenvalues. Backpropagation
+    uses the cancellation-free power Loewner matrix of
+    :cite:p:`congedo2026newlook` and ``ChainRulesSPD.jl``
+    :cite:p:`congedo2026chainrulesspd`.
 
     See Also
     --------
@@ -503,7 +508,9 @@ class matrix_sqrt(Function):
     """Matrix square root.
 
     This function computes the matrix square root of a symmetric positive
-    definite matrix `X` via Hermitian eigen decomposition.
+    definite matrix `X` via Hermitian eigen decomposition, with
+    cancellation-free Loewner backpropagation
+    :cite:p:`congedo2026newlook`, :cite:p:`congedo2026chainrulesspd`.
 
     Parameters
     ----------
@@ -555,7 +562,9 @@ class matrix_inv_sqrt(Function):
     """Inverse matrix square root.
 
     This function computes the inverse of the matrix square root of a symmetric
-    positive definite matrix `X` via Hermitian eigen decomposition.
+    positive definite matrix `X` via Hermitian eigen decomposition, with
+    cancellation-free Loewner backpropagation
+    :cite:p:`congedo2026newlook`, :cite:p:`congedo2026chainrulesspd`.
 
     Parameters
     ----------

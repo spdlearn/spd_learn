@@ -344,3 +344,50 @@ def test_gevd_generic_degenerate_broadcast_and_mixed_precision():
             and torch.isfinite(a.grad).all()
             for a in cloned
         )
+
+
+def test_gevd_torch_compile_eager():
+    Pf = _make_spd(4, (2,), dtype=torch.float32, seed=160).requires_grad_(True)
+    Qf = _make_spd(4, (2,), dtype=torch.float32, seed=161).requires_grad_(True)
+    Vf = (0.2 * _make_sym(4, (2,), dtype=torch.float32, seed=162)).requires_grad_(True)
+
+    @torch.compile(backend="eager")
+    def step(p, q, v):
+        return (
+            airm_distance(p, q).sum()
+            + airm_geometric_mean(p, q).sum()
+            + log_map_airm(p, q).sum()
+            + exp_map_airm(p, v).sum()
+            + parallel_transport_airm(v, p, q).sum()
+        )
+
+    step(Pf, Qf, Vf).backward()
+    assert all(
+        x.grad is not None and torch.isfinite(x.grad).all() for x in (Pf, Qf, Vf)
+    )
+
+
+@pytest.mark.skipif(
+    not torch.backends.mps.is_available(), reason="MPS backend not available"
+)
+def test_gevd_mps_parity_with_cpu():
+    Pf = _make_spd(6, (3,), dtype=torch.float32, seed=170)
+    Qf = _make_spd(6, (3,), dtype=torch.float32, seed=171)
+    Vf = 0.2 * _make_sym(6, (3,), dtype=torch.float32, seed=172)
+    for fn, args in [
+        (airm_distance, (Pf, Qf)),
+        (airm_geometric_mean, (Pf, Qf)),
+        (lambda p, q: airm_geodesic(p, q, 0.3), (Pf, Qf)),
+        (log_map_airm, (Pf, Qf)),
+        (exp_map_airm, (Pf, Vf)),
+        (parallel_transport_airm, (Vf, Pf, Qf)),
+    ]:
+        xs_c = [x.clone().requires_grad_(True) for x in args]
+        yc = fn(*xs_c)
+        yc.square().sum().backward()
+        xs_m = [x.to("mps").detach().requires_grad_(True) for x in args]
+        ym = fn(*xs_m)
+        ym.square().sum().backward()
+        torch.testing.assert_close(ym.cpu(), yc, rtol=1e-4, atol=1e-4)
+        for xc, xm in zip(xs_c, xs_m):
+            torch.testing.assert_close(xm.grad.cpu(), xc.grad, rtol=1e-3, atol=1e-3)

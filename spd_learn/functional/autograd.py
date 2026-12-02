@@ -71,7 +71,8 @@ def modeig_backward(
     loewner_matrix : torch.Tensor, optional
         Precomputed Loewner matrix of shape ``(..., n, n)`` (for example,
         from the cancellation-free formulas in :mod:`spd_learn.functional.loewner`
-        following Appendix E.1 of :cite:p:`congedo2026newlook`). When omitted,
+        following Appendix E.1 of :cite:p:`congedo2026newlook` and
+        ``ChainRulesSPD.jl`` :cite:p:`congedo2026chainrulesspd`). When omitted,
         falls back to :func:`~spd_learn.functional.loewner.loewner_generic`.
 
     Returns
@@ -92,7 +93,8 @@ def modeig_backward(
 
     When ``loewner_matrix`` is not supplied, :func:`loewner_generic` uses the
     pairwise relative cutoff :math:`\\varepsilon^{1/3} \\max(|\\lambda_i|, |\\lambda_j|)`
-    from Appendix E.1 of :cite:p:`congedo2026newlook`.
+    from Appendix E.1 of :cite:p:`congedo2026newlook` and
+    ``ChainRulesSPD.jl`` :cite:p:`congedo2026chainrulesspd`.
     """
     # Autocast may return a reduced-precision matrix while eigh runs in float32.
     grad_eigenbasis = U.mT @ ensure_sym(grad_output.to(U.dtype)) @ U
