@@ -131,12 +131,13 @@ def loewner_sqrt(
     :math:`\sqrt{\max(\lambda, \tau)}`.
     """
     clamp = _needs_clamp_check(s, threshold)
-    rt = (s.clamp(min=threshold) if clamp else s).sqrt()  # type: ignore[arg-type]
-    base = (rt.unsqueeze(-1) + rt.unsqueeze(-2)).reciprocal()
-    if not clamp:
-        return base
-    assert threshold is not None
-    return _apply_clamp_scale(base, s, threshold)
+    if clamp:
+        assert threshold is not None
+        rt = s.clamp(min=threshold).sqrt()
+        base = (rt.unsqueeze(-1) + rt.unsqueeze(-2)).reciprocal()
+        return _apply_clamp_scale(base, s, threshold)
+    rt = s.sqrt()
+    return (rt.unsqueeze(-1) + rt.unsqueeze(-2)).reciprocal()
 
 
 def loewner_inv_sqrt(
@@ -151,7 +152,11 @@ def loewner_inv_sqrt(
     :math:`\max(\lambda, \tau)^{-1/2}`.
     """
     clamp = _needs_clamp_check(s, threshold)
-    rt = (s.clamp(min=threshold) if clamp else s).sqrt()  # type: ignore[arg-type]
+    if clamp:
+        assert threshold is not None
+        rt = s.clamp(min=threshold).sqrt()
+    else:
+        rt = s.sqrt()
     rt_i = rt.unsqueeze(-1)
     rt_j = rt.unsqueeze(-2)
     base = -1.0 / (rt_i * rt_j * (rt_i + rt_j))
