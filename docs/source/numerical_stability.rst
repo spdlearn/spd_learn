@@ -203,6 +203,12 @@ has exponential sensitivity in the largest generalized singular value
 once :math:`s_{\max} > \log(\mu)` (:math:`\approx 88.72` in float32,
 :math:`\approx 709.78` in float64).
 
+.. seealso::
+
+   :ref:`tutorial-gevd-loewner` for a hands-on walkthrough of unified GEVD
+   backpropagation, cancellation-free Loewner matrices, Jacobi congruence
+   preconditioning, and optional fused kernels via ``spd-ops``.
+
 
 Condition Number Analysis
 =========================
