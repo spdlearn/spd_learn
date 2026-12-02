@@ -4,61 +4,77 @@
 r"""
 .. _tutorial-gevd-loewner:
 
-Unified GEVD Backpropagation, Cancellation-Free Loewner Matrices, and ``spd-ops``
+A New Look at the SPD Manifold: Joint Diagonalization and Unified Backpropagation
 =================================================================================
 
-Classical implementations of Affine-Invariant Riemannian Metric (AIRM) maps
-on the manifold of Symmetric Positive Definite (SPD) matrices :math:`\spd`
-typically evaluate two or three eigendecompositions (EVDs) per forward pass
-(:math:`P^{1/2}`, :math:`P^{-1/2}`, and an inner EVD of
-:math:`P^{-1/2} Q P^{-1/2}`) and suffer from catastrophic cancellation in
-their Loewner (Daleckii-Krein) divided-difference matrices whenever two
-eigenvalues approach one another.
+In *"A new look at the Riemannian manifold of positive definite matrices"*
+(:cite:t:`congedo2026newlook`, accompanied by the Julia reference package
+``ChainRulesSPD.jl`` :cite:p:`congedo2026chainrulesspd`), Congedo, Bhatia, and
+Bouchard show that the entire toolkit of two-matrix operations on the
+Affine-Invariant Riemannian Metric (AIRM) manifold :math:`\spd`—the geodesic,
+geometric mean, logarithmic map, exponential map, parallel transport, and
+:math:`\alpha\beta`-logdet divergences—collapses onto a **single Generalized
+Eigendecomposition (GEVD)** and **two master functions** :math:`\varphi` and
+:math:`\psi`.
 
-:cite:t:`congedo2026newlook` (with companion Julia reference
-``ChainRulesSPD.jl`` :cite:p:`congedo2026chainrulesspd`) introduced a unified
-formulation based on a **single Generalized Eigendecomposition (GEVD)** and
-**cutoff-free, cancellation-free Loewner matrices**. ``spd_learn`` implements
-this entire framework in pure, portable PyTorch across CPU, CUDA, MPS, and
-HPU, and pairs optionally with the companion accelerator package
-`spd-ops <https://github.com/spdlearn/spd-ops>`_ for fused C++/OpenMP,
-Apple Metal (MPS), and CUDA/ROCm Triton kernels.
+Why does this matter for Riemannian Neural Networks (RieNNs)?
+
+- **Conceptual unity**: Instead of deriving separate algorithms and ad-hoc
+  eigendecomposition (EVD) workarounds for each manifold map, all primal
+  operations share one joint diagonalizer :math:`(B, \Lambda)` and require
+  **only two backpropagation rules** (Propositions 2 and 3).
+- **Direct parallel transport**: Classical PyTorch implementations avoid
+  computing the non-symmetric square root :math:`(P^{-1} Q)^{1/2}` directly
+  because autograd lacks a real Schur pullback, falling back to a three-EVD
+  workaround (Eq. 9 of :cite:p:`congedo2026newlook`). The :math:`\psi` function
+  computes and differentiates :math:`(P^{-1} Q)^{1/2}` directly with one GEVD.
+- **Numerical reliability**: Appendix E.1 replaces thresholded finite
+  differences in the Loewner (Daleckii-Krein) matrix with **exact, cutoff-free,
+  bitwise-symmetric formulas** that eliminate catastrophic cancellation when
+  eigenvalues cluster, while Appendix E.2 tightens conditioning via Jacobi
+  congruence preconditioning.
+
+``spd_learn`` adopts this complete framework in pure, portable PyTorch across
+CPU, CUDA, Apple Silicon (MPS), and HPU. This tutorial walks through the paper
+section by section with executable numerical verifications, visualizations, and
+a brief look at optional fused kernels via
+`spd-ops <https://github.com/spdlearn/spd-ops>`_.
 
 .. contents:: This tutorial covers:
    :local:
    :depth: 2
 
-We walk through seven hands-on parts matching the structure of
-:cite:t:`congedo2026newlook`:
-
-1. **Unified GEVD View of AIRM** (:math:`\varphi` and :math:`\psi`, Cholesky
-   reduction, Corollaries D.7a/b) and visualizing SPD geodesics.
-2. **Unified Backpropagation Rules** (Propositions 2 & 3, Remark 1 / Eq. 16)
-   verified with ``torch.autograd.gradcheck``.
-3. **Cancellation-Free Loewner Matrices** (Appendix E.1, Eqs. 52–56) audited
-   against 50-digit arbitrary-precision arithmetic.
-4. **Degenerate Spectra and Jacobi Congruence Preconditioning** (Appendix E.2,
-   ``precond=True``) on ill-conditioned SPD matrices.
-5. **Custom Differentiable Generalized Spectral Maps** via
-   :func:`~spd_learn.functional.gevd_phi` and
-   :func:`~spd_learn.functional.gevd_psi`.
-6. **Speedup Benchmarks and Optional Native Acceleration with spd-ops**
-   comparing legacy multi-EVD, pure-PyTorch GEVD, and fused ``spd-ops``
-   kernels.
-7. **Practical Summary and Recommendations**.
+1. **Symmetries of the SPD Manifold (Table 1)** — Congruence and inversion
+   invariance, and why classical multi-EVD paths are costly.
+2. **Joint Diagonalization and the Master Functions** (:math:`\varphi` and
+   :math:`\psi`, §3.1–§3.2) — Proposition 1, Corollary 1, Remark 1, geodesic
+   visualization, and direct parallel transport for RieNN Batch Normalization
+   (§2.3, §4.3).
+3. **Only Two Backpropagation Rules (Propositions 2 & 3, §3.3)** — Exact
+   pullbacks verified with ``torch.autograd.gradcheck``.
+4. **Ancillary Identities from Appendix D (D.1–D.7)** — Geometric-mean
+   whitening, orthogonal parallel-transport coordinates, :math:`\varphi`–:math:`\psi`
+   duality, dual geodesics, and the arithmetic–harmonic geodesic via
+   :func:`~spd_learn.functional.gevd_phi`.
+5. **Cancellation-Free Loewner Matrices and Sensitivity (Appendices A & E.1)**
+   — 50-digit arbitrary-precision audit and worst-case derivative growth
+   (Table 8).
+6. **Degenerate Spectra and Jacobi Preconditioning (Appendix E.2)** — Repeated
+   eigenvalues and ill-conditioned covariances with ``precond=True``.
+7. **Efficiency: EVD vs. GEVD (§4.2) and Optional spd-ops Acceleration** —
+   Forward + backward latency benchmarks in PyTorch and with fused kernels.
 
 **Estimated runtime**: < 15 seconds on CPU.
 """
 
 ######################################################################
-# Setup and Imports
+# Setup and Helpers
 # -----------------
 #
-# All computations in this tutorial run purely on synthetic SPD matrices so
-# it executes cleanly offline on CPU, Apple Silicon (MPS), or CUDA without
-# external dataset downloads. For arbitrary-precision ground truth in the
-# Loewner cancellation audit, we use Python's built-in :mod:`decimal` module
-# at 50 decimal digits.
+# All experiments use synthetic SPD matrices so this tutorial runs offline on
+# CPU, Apple Silicon (MPS), or CUDA without external data downloads. For the
+# Loewner cancellation audit in Section 5, we compute 50-digit reference values
+# using Python's built-in :mod:`decimal` module.
 
 import time
 
@@ -101,7 +117,7 @@ except ImportError:
 torch.manual_seed(42)
 np.random.seed(42)
 
-# Colorblind-safe Okabe-Ito palette for consistent figures
+# Colorblind-safe Okabe-Ito palette
 C_BLUE = "#0072B2"
 C_ORANGE = "#D55E00"
 C_GREEN = "#009E73"
@@ -141,123 +157,249 @@ def make_sym(*shape, dtype=torch.float64, seed=1):
     return 0.5 * (A + A.mT)
 
 
-print(f"PyTorch: {torch.__version__} | spd-ops installed: {HAS_SPD_OPS}")
+print(f"PyTorch: {torch.__version__} | optional spd-ops installed: {HAS_SPD_OPS}")
 
 
 ######################################################################
-# 1. The Unified GEVD View of AIRM (:math:`\varphi` and :math:`\psi`)
-# -------------------------------------------------------------------
+# 1. Symmetries of the SPD Manifold and the Classical EVD Bottleneck
+# ------------------------------------------------------------------
 #
-# Given a reference SPD matrix :math:`P \in \spd` and a symmetric matrix
-# :math:`Q \in \syms`, the classical AIRM definition conjugates :math:`Q`
-# by :math:`P^{-1/2}`:
+# Section 2 of :cite:t:`congedo2026newlook` reviews the five core operations on
+# :math:`(\spd, \text{AIRM})` and summarizes their defining geometric
+# symmetries in **Table 1**:
 #
-# .. math::
+# - **Congruence (affine) invariance** holds for **all five** operations under
+#   any invertible linear transformation :math:`X \in \mathrm{GL}(n)` (e.g.,
+#   spatial mixing of EEG channels):
 #
-#    \Log{P}(Q) = P^{1/2} \log\!\bigl(P^{-1/2} Q P^{-1/2}\bigr) P^{1/2}, \qquad
-#    P \#_t Q = P^{1/2} \bigl(P^{-1/2} Q P^{-1/2}\bigr)^t P^{1/2}.
+#   .. math::
 #
-# Evaluating this directly requires **two full symmetric EVDs** (one for
-# :math:`P` to form :math:`P^{\pm 1/2}`, and a second for
-# :math:`P^{-1/2} Q P^{-1/2}`).
+#      \delta_R(X^\top P X, X^\top Q X) = \delta_R(P, Q), \qquad
+#      (X^\top P X) \#_t (X^\top Q X) = X^\top (P \#_t Q) X,
 #
-# :cite:t:`congedo2026newlook` observes that **every** core AIRM operation
-# depends only on the generalized eigenproblem :math:`Q B = P B \Lambda`.
-# Using Cholesky reduction (Corollaries D.7a/b of :cite:p:`congedo2026newlook`):
+#   and analogously for :math:`\Exp{P}(\xi)`, :math:`\Log{P}(Q)`, and parallel
+#   transport :math:`P_{P \to Q}(S)`.
+# - **Inversion invariance (self-duality)** holds for the distance, geodesic,
+#   and parallel transport (:math:`P^{-1} \#_t Q^{-1} = (P \#_t Q)^{-1}`), but
+#   **not** for :math:`\Exp{P}` or :math:`\Log{P}`.
 #
-# .. math::
-#
-#    P = L L^\top, \qquad
-#    C = L^{-1} Q L^{-\top} = U \Lambda U^\top, \qquad
-#    A = (L U)^\top, \qquad
-#    B = L^{-\top} U = A^{-1},
-#
-# the pair :math:`(A, B)` simultaneously diagonalizes :math:`(P, Q)` without
-# explicit matrix inversion:
-#
-# .. math::
-#
-#    P = A^\top A, \qquad Q = A^\top \Lambda A, \qquad P^{-1} Q = B \Lambda A.
-#
-# Consequently, **one Cholesky factorization plus one symmetric EVD** suffices
-# for all AIRM primitives through just two generalized spectral functions:
-#
-# .. math::
-#
-#    \varphi(f, P, Q) = P f(P^{-1} Q) = A^\top f(\Lambda) A
-#    \qquad\text{and}\qquad
-#    \psi(f, P, Q) = f(P^{-1} Q) = B f(\Lambda) A.
-#
-# .. list-table:: Unified AIRM operations in :mod:`spd_learn.functional`
-#    :header-rows: 1
-#    :widths: 26 24 22 28
-#
-#    * - AIRM Operation
-#      - Scalar Function :math:`f(\lambda)`
-#      - Master Operator
-#      - ``spd_learn`` API
-#    * - Logarithmic map :math:`\Log{P}(Q)`
-#      - :math:`\log(\lambda)`
-#      - :math:`\varphi(\log, P, Q)`
-#      - :func:`~spd_learn.functional.log_map_airm`
-#    * - Exponential map :math:`\Exp{P}(V)`
-#      - :math:`\exp(\lambda)`
-#      - :math:`\varphi(\exp, P, V)`
-#      - :func:`~spd_learn.functional.exp_map_airm`
-#    * - Geodesic :math:`P \#_t Q`
-#      - :math:`\lambda^t`
-#      - :math:`\varphi(\lambda^t, P, Q)`
-#      - :func:`~spd_learn.functional.airm_geodesic`
-#    * - Geometric mean :math:`P \# Q`
-#      - :math:`\sqrt{\lambda}`
-#      - :math:`\varphi(\sqrt{\cdot}, P, Q)`
-#      - :func:`~spd_learn.functional.airm_geometric_mean`
-#    * - Parallel transport :math:`\Gamma_{P\to Q}(V)`
-#      - :math:`\sqrt{\lambda}`
-#      - :math:`\operatorname{sym}(E^\top V E),\; E=\psi(\sqrt{\cdot},P,Q)`
-#      - :func:`~spd_learn.functional.parallel_transport_airm`
-#    * - Geodesic distance :math:`\dairm{P}{Q}`
-#      - :math:`\log(\lambda)`
-#      - :math:`\|\log(\Lambda)\|_2` (Remark 1)
-#      - :func:`~spd_learn.functional.airm_distance`
+# Let us verify every row of Table 1 numerically in ``spd_learn``.
 
 P = make_spd(6, 6, cond=15.0, seed=10)
 Q = make_spd(6, 6, cond=15.0, seed=11)
-V = make_sym(6, 6, seed=12)
+S = make_spd(6, 6, cond=12.0, seed=12)
+xi = make_sym(6, 6, seed=13) * 0.4
+
+# Invertible congruence matrix X (well-conditioned random linear transform)
+gen_x = torch.Generator().manual_seed(99)
+X = torch.randn(6, 6, generator=gen_x, dtype=torch.float64)
+X_inv = torch.linalg.inv(X)
+
+# Congruence-transformed inputs
+Px = X.mT @ P @ X
+Qx = X.mT @ Q @ X
+Sx = X.mT @ S @ X
+xix = X.mT @ xi @ X
+
+# Inverse inputs for self-duality checks
+P_inv = torch.linalg.inv(P)
+Q_inv = torch.linalg.inv(Q)
+S_inv = torch.linalg.inv(S)
+
+t_val = 0.35
+cong_checks = [
+    ("Distance delta_R(P, Q)", airm_distance(P, Q), airm_distance(Px, Qx)),
+    (
+        "Geodesic P #_t Q",
+        airm_geodesic(P, Q, t_val),
+        X_inv.mT @ airm_geodesic(Px, Qx, t_val) @ X_inv,
+    ),
+    (
+        "Exp map Exp_P(xi)",
+        exp_map_airm(P, xi),
+        X_inv.mT @ exp_map_airm(Px, xix) @ X_inv,
+    ),
+    (
+        "Log map Log_P(Q)",
+        log_map_airm(P, Q),
+        X_inv.mT @ log_map_airm(Px, Qx) @ X_inv,
+    ),
+    (
+        "Parallel transport P_{P->Q}(S)",
+        parallel_transport_airm(S, P, Q),
+        X_inv.mT @ parallel_transport_airm(Sx, Px, Qx) @ X_inv,
+    ),
+]
+
+print("Table 1 — Congruence invariance residuals (fp64):")
+for label, lhs, rhs in cong_checks:
+    err = (lhs - rhs).abs().max().item()
+    assert err < 1e-11, f"Congruence invariance failed for {label}: {err}"
+    print(f"  {label:32s}: max diff = {err:.2e}")
+
+print("\nTable 1 — Inversion invariance (self-duality) checks (fp64):")
+inv_dist = (airm_distance(P, Q) - airm_distance(P_inv, Q_inv)).abs().max().item()
+inv_geo = (
+    (airm_geodesic(P, Q, t_val) - torch.linalg.inv(airm_geodesic(P_inv, Q_inv, t_val)))
+    .abs()
+    .max()
+    .item()
+)
+inv_pt = (
+    (
+        parallel_transport_airm(S, P, Q)
+        - torch.linalg.inv(parallel_transport_airm(S_inv, P_inv, Q_inv))
+    )
+    .abs()
+    .max()
+    .item()
+)
+assert max(inv_dist, inv_geo, inv_pt) < 1e-11
+print(f"  Distance  |d(P,Q) - d(P^-1, Q^-1)|           = {inv_dist:.2e}")
+print(f"  Geodesic  |P#_t Q - (P^-1 #_t Q^-1)^-1|      = {inv_geo:.2e}")
+print(f"  Transport |PT(S) - PT_inv(S^-1)^-1|          = {inv_pt:.2e}")
+print(
+    "  Log map   |Log_P(Q) - (Log_{P^-1}(Q^-1))^-1| = "
+    f"{(log_map_airm(P, Q) - torch.linalg.inv(log_map_airm(P_inv, Q_inv))).abs().max().item():.2e}"
+    "  (not inversion-invariant, as in Table 1)"
+)
+
+
+######################################################################
+# 2. Joint Diagonalization and the Master Functions :math:`\varphi` and :math:`\psi`
+# ----------------------------------------------------------------------------------
+#
+# Classical textbook implementations evaluate AIRM maps via two or three
+# separate symmetric EVDs—for example :math:`\Log{P}(Q) =
+# P^{1/2}\log(P^{-1/2} Q P^{-1/2}) P^{1/2}` (two EVDs) and the parallel
+# transport workaround (Eq. 9 of :cite:p:`congedo2026newlook`):
+#
+# .. math::
+#
+#    (P^{-1} Q)^{1/2} = Q^{-1/2}\bigl(Q^{-1/2} P Q^{-1/2}\bigr)^{-1/2} Q^{1/2}.
+#
+# The unifying insight of Section 3 of :cite:t:`congedo2026newlook` is that
+# **every** pair :math:`(P \in \spd, Q \in \syms)` admits a non-singular
+# **joint diagonalizer** :math:`B` solving the generalized eigenproblem
+# (Eqs. 11–15):
+#
+# .. math::
+#
+#    B^\top P B = I, \qquad B^\top Q B = \Lambda, \qquad
+#    A := B^{-1} = B^\top P,
+#
+# so that :math:`P = A^\top A`, :math:`Q = A^\top \Lambda A`, and
+# :math:`P^{-1} Q = B \Lambda A`. Via Cholesky reduction :math:`P = L L^\top`
+# and one symmetric EVD :math:`L^{-1} Q L^{-\top} = U \Lambda U^\top`, we obtain
+# :math:`A = (L U)^\top` and :math:`B = L^{-\top} U` **without explicit matrix
+# inversion** (Corollaries D.7a/b).
+#
+# From this single decomposition, three results unify the entire manifold:
+#
+# - **Remark 1 (Eq. 16)**: All :math:`\alpha\beta`-logdet divergences and
+#   distances—including AIRM :math:`\delta_R^2(P, Q) = \mathrm{tr}(\log^2\Lambda)`,
+#   Jeffrey, Stein, and Burg—depend *only* on :math:`\Lambda`.
+# - **Proposition 1 (Eqs. 19–23)**: Using Kubo & Ando's :math:`\varphi`
+#   function :math:`\varphi(f, P, Q) := P f(P^{-1} Q) = A^\top f(\Lambda) A`,
+#   the geodesic, geometric mean, :math:`\Log{P}`, and :math:`\Exp{P}` are all
+#   one-line instances of :math:`\varphi`.
+# - **Corollary 1 (Eqs. 24–25)**: The non-symmetric matrix function
+#   :math:`\psi(f, P, Q) := f(P^{-1} Q) = B f(\Lambda) A` directly yields the
+#   parallel transport congruence matrix :math:`T = \psi(\sqrt{\cdot}, P, Q) =
+#   B \Lambda^{1/2} A`, giving :math:`P_{P \to Q}(S) = T^\top S T`.
+#
+# .. list-table:: Unification of AIRM operations in :cite:t:`congedo2026newlook`
+#    :header-rows: 1
+#    :widths: 24 22 26 28
+#
+#    * - AIRM Operation
+#      - Scalar :math:`f(\lambda)`
+#      - GEVD Formula
+#      - ``spd_learn`` API
+#    * - Distance :math:`\dairm{P}{Q}`
+#      - :math:`\log(\lambda)`
+#      - :math:`\|\log(\Lambda)\|_2` (Remark 1)
+#      - :func:`~spd_learn.functional.airm_distance`
+#    * - Geodesic :math:`P \#_t Q`
+#      - :math:`\lambda^t`
+#      - :math:`\varphi(\lambda^t, P, Q) = A^\top \Lambda^t A`
+#      - :func:`~spd_learn.functional.airm_geodesic`
+#    * - Geometric mean :math:`P \# Q`
+#      - :math:`\sqrt{\lambda}`
+#      - :math:`\varphi(\sqrt{\cdot}, P, Q) = A^\top \Lambda^{1/2} A`
+#      - :func:`~spd_learn.functional.airm_geometric_mean`
+#    * - Logarithmic map :math:`\Log{P}(Q)`
+#      - :math:`\log(\lambda)`
+#      - :math:`\varphi(\log, P, Q) = A^\top \log(\Lambda) A`
+#      - :func:`~spd_learn.functional.log_map_airm`
+#    * - Exponential map :math:`\Exp{P}(\xi)`
+#      - :math:`\exp(\lambda)`
+#      - :math:`\varphi(\exp, P, \xi) = A^\top \exp(\Lambda) A`
+#      - :func:`~spd_learn.functional.exp_map_airm`
+#    * - Parallel transport :math:`P_{P\to Q}(S)`
+#      - :math:`\sqrt{\lambda}`
+#      - :math:`T^\top S T,\; T = \psi(\sqrt{\cdot}, P, Q)`
+#      - :func:`~spd_learn.functional.parallel_transport_airm`
 
 lam, A, B = _gevd(P, Q, compute_B=True)
 assert B is not None
 
-print("Simultaneous diagonalization residuals (fp64):")
-print(f"  ||A^T A - P||_F        = {(A.mT @ A - P).norm().item():.2e}")
+print("Joint diagonalization identities (Eqs. 11–15, fp64):")
 print(
-    f"  ||A^T diag(lam) A - Q||= {(A.mT @ (lam.unsqueeze(-1) * A) - Q).norm().item():.2e}"
+    f"  ||B^T P B - I||_F       = {(B.mT @ P @ B - torch.eye(6, dtype=torch.float64)).norm().item():.2e}"
 )
 print(
-    f"  ||B @ A - I||_F        = {(B @ A - torch.eye(6, dtype=torch.float64)).norm().item():.2e}"
+    f"  ||B^T Q B - diag(lam)|| = {(B.mT @ Q @ B - torch.diag(lam)).norm().item():.2e}"
+)
+print(f"  ||A^T A - P||_F         = {(A.mT @ A - P).norm().item():.2e}")
+print(
+    f"  ||A^T diag(lam) A - Q|| = {(A.mT @ (lam.unsqueeze(-1) * A) - Q).norm().item():.2e}"
+)
+print(
+    f"  ||B @ A - I||_F         = {(B @ A - torch.eye(6, dtype=torch.float64)).norm().item():.2e}"
 )
 
-# Verify exact parity between GEVD and legacy multi-EVD formulas
+# Remark 1: AIRM distance, Jeffrey divergence, and Stein divergence from Lambda alone
+airm_d2_lam = lam.log().square().sum()
+jeffrey_div = 0.5 * (lam + 1.0 / lam - 2.0).sum()
+stein_div = (torch.log(0.5 * (1.0 + lam)) - 0.5 * torch.log(lam)).sum()
+assert abs(airm_d2_lam.sqrt().item() - airm_distance(P, Q).item()) < 1e-13
+print(
+    f"\nRemark 1 divergences from single Lambda: "
+    f"AIRM^2={airm_d2_lam.item():.4f}, Jeffrey={jeffrey_div.item():.4f}, "
+    f"Stein={stein_div.item():.4f}"
+)
+
+# Exact parity between GEVD formulas and classical multi-EVD formulas (Table 2)
 P_sqrt, P_inv_sqrt = matrix_sqrt_inv.apply(P)
+Q_sqrt, Q_inv_sqrt = matrix_sqrt_inv.apply(Q)
 log_evd = P_sqrt @ matrix_log.apply(P_inv_sqrt @ Q @ P_inv_sqrt) @ P_sqrt
-log_gevd = log_map_airm(P, Q)
 geo_evd = P_sqrt @ matrix_power.apply(P_inv_sqrt @ Q @ P_inv_sqrt, 0.5) @ P_sqrt
-geo_gevd = airm_geometric_mean(P, Q)
+# Classical Eq. (9) workaround for parallel transport: (P^-1 Q)^{1/2}
+T_eq9 = Q_inv_sqrt @ matrix_power.apply(Q_inv_sqrt @ P @ Q_inv_sqrt, -0.5) @ Q_sqrt
+pt_evd = 0.5 * (T_eq9.mT @ S @ T_eq9 + (T_eq9.mT @ S @ T_eq9).mT)
 
-print("\nParity vs classical multi-EVD:")
-print(f"  log_map_airm max diff        = {(log_gevd - log_evd).abs().max().item():.2e}")
-print(f"  airm_geometric_mean max diff = {(geo_gevd - geo_evd).abs().max().item():.2e}")
+print("\nParity vs classical multi-EVD / Eq. (9) workaround:")
 print(
-    f"  Exp_P(Log_P(Q)) - Q max diff = {(exp_map_airm(P, log_gevd) - Q).abs().max().item():.2e}"
+    f"  log_map_airm max diff            = {(log_map_airm(P, Q) - log_evd).abs().max().item():.2e}"
+)
+print(
+    f"  airm_geometric_mean max diff     = {(airm_geometric_mean(P, Q) - geo_evd).abs().max().item():.2e}"
+)
+print(
+    f"  parallel_transport_airm max diff = {(parallel_transport_airm(S, P, Q) - pt_evd).abs().max().item():.2e}"
+)
+print(
+    f"  Exp_P(Log_P(Q)) - Q max diff     = {(exp_map_airm(P, log_map_airm(P, Q)) - Q).abs().max().item():.2e}"
 )
 
 ######################################################################
-# Visualizing the GEVD Geodesic and Parallel Transport
-# ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+# Visualizing the Fixed Congruence Basis Along a Geodesic
+# ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 #
 # In :math:`2 \times 2`, every SPD matrix corresponds to an ellipse
-# :math:`\{x \in \reals^2 : x^\top M^{-1} x = 1\}`. Along the AIRM geodesic
-# :math:`\gamma(t) = \varphi(\lambda^t, P, Q) = A^\top \Lambda^t A`, the
+# :math:`\{x \in \reals^2 : x^\top M^{-1} x = 1\}`. Proposition 1 reveals that
+# along the entire geodesic :math:`\gamma(t) = A^\top \Lambda^t A`, the
 # congruence basis :math:`A` stays **completely fixed** while only the
 # generalized eigenvalues evolve smoothly as :math:`\lambda_k^t`.
 
@@ -269,25 +411,25 @@ ts = np.linspace(0.0, 1.0, 7)
 theta = np.linspace(0.0, 2.0 * np.pi, 200)
 circle = np.stack([np.cos(theta), np.sin(theta)], axis=0)
 
-fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 4.0), constrained_layout=True)
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 4.1), constrained_layout=True)
 
 cmap = plt.cm.viridis
-for t_val in ts:
-    M_t = airm_geodesic(P2, Q2, float(t_val)).numpy()
+for t_step in ts:
+    M_t = airm_geodesic(P2, Q2, float(t_step)).numpy()
     evals, evecs = np.linalg.eigh(M_t)
     ell = evecs @ np.diag(np.sqrt(evals)) @ circle
-    lw = 2.6 if t_val in (0.0, 0.5, 1.0) else 1.2
-    ls = "--" if t_val == 0.5 else "-"
+    lw = 2.6 if t_step in (0.0, 0.5, 1.0) else 1.2
+    ls = "--" if t_step == 0.5 else "-"
     lbl = (
         r"$P$ ($t=0$)"
-        if t_val == 0.0
+        if t_step == 0.0
         else (
             r"$P \# Q = \varphi(\sqrt{\cdot},P,Q)$ ($t=0.5$)"
-            if t_val == 0.5
-            else (r"$Q$ ($t=1$)" if t_val == 1.0 else None)
+            if t_step == 0.5
+            else (r"$Q$ ($t=1$)" if t_step == 1.0 else None)
         )
     )
-    ax1.plot(ell[0], ell[1], color=cmap(t_val), lw=lw, ls=ls, label=lbl)
+    ax1.plot(ell[0], ell[1], color=cmap(t_step), lw=lw, ls=ls, label=lbl)
 
 ax1.set_aspect("equal")
 ax1.set_xlim(-1.85, 1.85)
@@ -316,15 +458,60 @@ ax2.set_title(r"(b) Spectral Evolution in Fixed Congruence Basis $A$")
 ax2.legend(fontsize=8.5)
 plt.show()
 
+######################################################################
+# Direct Parallel Transport in RieNN Batch Normalization (§2.3 & §4.3)
+# ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+#
+# Standard SPD Batch Normalization (Eq. 10 of :cite:p:`congedo2026newlook`)
+# normalizes a batch element :math:`Q_k` with empirical Fréchet mean :math:`G`
+# and learnable SPD bias :math:`\Gamma` by recentering to the identity and then
+# biasing:
+#
+# .. math::
+#
+#    C_k^{\text{std}} = \Gamma^{1/2} \bigl(G^{-1/2} Q_k G^{-1/2}\bigr) \Gamma^{1/2}.
+#
+# :cite:t:`congedo2026newlook` (§2.3) points out an important geometric subtlety:
+# :math:`C_k^{\text{std}}` coincides with true parallel transport
+# :math:`P_{G \to \Gamma}(Q_k) = (G^{-1}\Gamma)^{\top/2} Q_k (G^{-1}\Gamma)^{1/2}`
+# (Eq. 31, ``BNdpt`` in §4.3) **only when :math:`G` and :math:`\Gamma`
+# commute**. With :math:`\psi(\sqrt{\cdot}, G, \Gamma)`, direct parallel
+# transport requires only a single GEVD and no non-symmetric Schur pullback.
+
+G_bn = make_spd(6, 6, cond=10.0, seed=40)
+Gamma_bn = make_spd(6, 6, cond=10.0, seed=41)
+Q_sample = make_spd(6, 6, cond=8.0, seed=42)
+
+# Standard two-step recenter-then-bias (Eq. 10, t=1)
+_, G_inv_sqrt = matrix_sqrt_inv.apply(G_bn)
+Gamma_sqrt, _ = matrix_sqrt_inv.apply(Gamma_bn)
+C_std = Gamma_sqrt @ (G_inv_sqrt @ Q_sample @ G_inv_sqrt) @ Gamma_sqrt
+# Direct parallel transport via GEVD psi (Eq. 31, BNdpt)
+C_dpt = parallel_transport_airm(Q_sample, G_bn, Gamma_bn)
+
+# Commuting pair: same eigenvectors as G_bn
+evals_G, evecs_G = torch.linalg.eigh(G_bn)
+Gamma_comm = (evecs_G * (evals_G * 0.7 + 0.5).unsqueeze(-2)) @ evecs_G.mT
+Gamma_comm_sqrt, _ = matrix_sqrt_inv.apply(Gamma_comm)
+C_std_comm = Gamma_comm_sqrt @ (G_inv_sqrt @ Q_sample @ G_inv_sqrt) @ Gamma_comm_sqrt
+C_dpt_comm = parallel_transport_airm(Q_sample, G_bn, Gamma_comm)
+
+print("RieNN BatchNorm Eq. (10) vs Direct Parallel Transport Eq. (31):")
+print(
+    f"  Non-commuting (G, Gamma): ||C_std - C_dpt||_F = {(C_std - C_dpt).norm().item():.4f}  (distinct maps!)"
+)
+print(
+    f"  Commuting     (G, Gamma): ||C_std - C_dpt||_F = {(C_std_comm - C_dpt_comm).norm().item():.2e}  (identical)"
+)
+
 
 ######################################################################
-# 2. Propositions 2 & 3 and Remark 1: Unified Backpropagation Rules
-# -----------------------------------------------------------------
+# 3. Only Two Backpropagation Rules: Propositions 2 & 3 (§3.3)
+# ------------------------------------------------------------
 #
-# Differentiating through classical multi-EVD AIRM ops requires backpropagating
-# through two chained EVD pullbacks. In contrast, :cite:t:`congedo2026newlook`
-# derives exact, closed-form reverse-mode rules directly from the saved GEVD
-# factors :math:`(\Lambda, A, B, f(\Lambda))`:
+# Because every primal AIRM operation reduces to :math:`\varphi` or
+# :math:`\psi`, reverse-mode differentiation needs **only two closed-form
+# pullbacks** reusing the saved GEVD factors :math:`(\Lambda, A, B, f(\Lambda))`:
 #
 # - **Proposition 2** (pullback of :math:`Y = \varphi(f, P, Q) = A^\top f(\Lambda) A`):
 #
@@ -342,334 +529,556 @@ plt.show()
 #      Z_{ij} = \tfrac{1}{2}\bigl((f(\lambda_i) + f(\lambda_j))
 #               - (\lambda_i + \lambda_j) K_{ij}\bigr).
 #
-#   For the geometric mean :math:`f(\lambda) = \sqrt{\lambda}`,
-#   :math:`Z_{ij}` simplifies algebraically to the cancellation-free form
-#   :math:`Z_{ij} = \sqrt{\lambda_i \lambda_j}\, K_{ij}` (saving precision
-#   when eigenvalues span many orders of magnitude).
+#   For the geometric mean :math:`f(\lambda) = \sqrt{\lambda}`, :math:`Z_{ij}`
+#   simplifies algebraically to the cancellation-free identity
+#   :math:`Z_{ij} = \sqrt{\lambda_i \lambda_j}\, K_{ij}` (avoiding subtraction
+#   of nearly equal large numbers).
 #
 # - **Proposition 3** (pullback of :math:`Y = \psi(f, P, Q) = B f(\Lambda) A`,
 #   used by :func:`~spd_learn.functional.parallel_transport_airm`):
 #
 #   .. math::
 #
-#      J = A \bar{Y}^\top B, \qquad
-#      H = K \odot \operatorname{sym}(J), \qquad
-#      \bar{Q} = B H B^\top, \qquad
-#      \bar{P} = B W B^\top,
-#
-#   where
-#   :math:`W_{ij} = \frac{1}{4}(J_{ij} - J_{ji})(f(\lambda_j) - f(\lambda_i)) - \frac{1}{2} H_{ij}(\lambda_i + \lambda_j)`.
-#
-# - **Remark 1 / Eq. (16)** (pullback of :math:`\delta = \|\log(\Lambda)\|_2`):
-#   Because the AIRM distance depends only on the eigenvalues :math:`\Lambda`,
-#   its gradients need **no Loewner matrix at all**:
+#      H = B^\top \bar{Y} A^\top \quad (\text{not necessarily symmetric}),
 #
 #   .. math::
 #
-#      \bar{P} = -\frac{\bar{\delta}}{\delta} B \operatorname{diag}(\log \Lambda) B^\top,
-#      \qquad
-#      \bar{Q} = \frac{\bar{\delta}}{\delta} B \operatorname{diag}(\Lambda^{-1}\log \Lambda) B^\top.
+#      \bar{Q} = \operatorname{sym}\!\bigl(B (K \odot H) B^\top\bigr), \qquad
+#      \bar{P} = \operatorname{sym}\!\bigl(B (W \odot H) B^\top\bigr),
 #
-# Let us verify all six AIRM operations (including a learnable geodesic
-# exponent :math:`t`) with ``torch.autograd.gradcheck``.
+#   with :math:`W_{ij} = -\lambda_i K_{ij}` for :math:`i \neq j` and
+#   :math:`W_{ii} = -\lambda_i f'(\lambda_i)`.
+#
+# - **Remark 1** (:math:`\delta_R^2(P, Q) = \sum_i \log^2(\lambda_i)`):
+#   Since the distance depends only on :math:`\Lambda`, its gradients require
+#   **no Loewner matrix at all**:
+#
+#   .. math::
+#
+#      \bar{Q} = 2 B \operatorname{diag}\!\bigl(\log(\Lambda)/\Lambda\bigr) B^\top,
+#      \qquad
+#      \bar{P} = -2 B \operatorname{diag}\!\bigl(\log(\Lambda)\bigr) B^\top.
+#
+# Let us validate every single analytical pullback with finite-difference
+# ``torch.autograd.gradcheck`` in ``float64``.
 
 P_g = make_spd(2, 4, 4, cond=8.0, seed=20).requires_grad_(True)
 Q_g = make_spd(2, 4, 4, cond=8.0, seed=21).requires_grad_(True)
-V_g = make_sym(2, 4, 4, seed=22).requires_grad_(True)
-t_g = torch.tensor([0.25, 0.75], dtype=torch.float64, requires_grad=True)
+V_g = (make_sym(2, 4, 4, seed=22) * 0.3).requires_grad_(True)
+t_g = torch.tensor(0.35, dtype=torch.float64, requires_grad=True)
 
-checks = [
-    ("airm_distance (Remark 1)", airm_distance, (P_g, Q_g)),
-    ("log_map_airm (Prop. 2, log)", log_map_airm, (P_g, Q_g)),
-    ("exp_map_airm (Prop. 2, exp)", exp_map_airm, (P_g, V_g)),
-    ("airm_geometric_mean (Prop. 2, sqrt)", airm_geometric_mean, (P_g, Q_g)),
-    ("airm_geodesic (Prop. 2, learnable t)", airm_geodesic, (P_g, Q_g, t_g)),
-    ("parallel_transport_airm (Prop. 3)", parallel_transport_airm, (V_g, P_g, Q_g)),
-]
-for label, fn, inputs in checks:
-    ok = torch.autograd.gradcheck(fn, inputs)
-    print(f"  gradcheck {label:38s}: {'PASS' if ok else 'FAIL'}")
-
-
-######################################################################
-# 3. Appendix E.1: Cancellation-Free Loewner Matrices
-# ---------------------------------------------------
-#
-# Both single-matrix spectral pullbacks (:class:`~spd_learn.functional.matrix_log`,
-# :class:`~spd_learn.functional.matrix_exp`, :class:`~spd_learn.functional.matrix_sqrt`,
-# :class:`~spd_learn.functional.matrix_power`) and GEVD pullbacks rely on the
-# Loewner divided-difference matrix
-# :math:`K_{ij} = (f(\lambda_i) - f(\lambda_j))/(\lambda_i - \lambda_j)`.
-#
-# Evaluating that ratio naively suffers **catastrophic cancellation** whenever
-# :math:`\delta = |\lambda_i - \lambda_j|/\lambda_i` is small, and introducing
-# an ad-hoc cutoff threshold creates a discontinuity where precision drops to
-# :math:`O(\varepsilon_{\text{mach}}^{1/2})`.
-#
-# Appendix E.1 of :cite:t:`congedo2026newlook` (and ``ChainRulesSPD.jl``
-# :cite:p:`congedo2026chainrulesspd`) replaces naive division with **exact,
-# cutoff-free, bitwise-symmetric** formulas using ordered pairs
-# :math:`\mathrm{hi} = \max(\lambda_i, \lambda_j)`,
-# :math:`\mathrm{lo} = \min(\lambda_i, \lambda_j)`, and
-# :math:`w = (\mathrm{hi} - \mathrm{lo}) / \mathrm{lo}`:
-#
-# - **Square root** (Eq. 52):
-#   :math:`K_{ij} = (\sqrt{\lambda_i} + \sqrt{\lambda_j})^{-1}`
-# - **Inverse square root** (Eq. 53):
-#   :math:`K_{ij} = -\bigl(\sqrt{\lambda_i}\sqrt{\lambda_j}(\sqrt{\lambda_i} + \sqrt{\lambda_j})\bigr)^{-1}`
-# - **Exponential** (Eq. 54):
-#   :math:`K_{ij} = e^{\mathrm{hi}}\,\operatorname{expm1}(\mathrm{lo} - \mathrm{hi}) / (\mathrm{lo} - \mathrm{hi})`
-# - **Logarithm** (Eq. 55):
-#   :math:`K_{ij} = \operatorname{log1p}(w) / (\mathrm{hi} - \mathrm{lo})`
-# - **Power** :math:`\lambda^p` (Eq. 56):
-#   :math:`K_{ij} = \mathrm{lo}^p \operatorname{expm1}(p \operatorname{log1p}(w)) / (\mathrm{hi} - \mathrm{lo})`
-#
-# Notice two further implementation details in :mod:`spd_learn.functional.loewner`:
-#
-# 1. Ordering :math:`(\mathrm{hi}, \mathrm{lo})` makes every entry **bitwise
-#    symmetric** (:math:`K_{ij} \equiv K_{ji}` in IEEE-754).
-# 2. Univariate transcendentals (:math:`e^\lambda, \log\lambda, \lambda^p`)
-#    are evaluated once in :math:`O(n)` on the 1-D spectrum rather than
-#    :math:`O(n^2)` on pairwise grids.
-#
-# Let us audit naive divided differences vs. ``spd_learn``'s cancellation-free
-# Loewner functions against 50-digit :mod:`decimal` ground truth across
-# eigenvalue gaps :math:`\delta = 10^{-1}, \dots, 10^{-15}`.
-
-getcontext().prec = 50
-
-
-def decimal_pow(x: Decimal, p: Decimal) -> Decimal:
-    return (x.ln() * p).exp()
-
-
-deltas = [10.0 ** (-k) for k in range(1, 16)]
-loewner_audit = [
-    ("exp", loewner_exp, torch.exp, lambda x: x.exp(), C_BLUE),
-    ("log", loewner_log, torch.log, lambda x: x.ln(), C_ORANGE),
-    ("sqrt", loewner_sqrt, torch.sqrt, lambda x: x.sqrt(), C_GREEN),
+gradchecks = [
+    ("airm_distance (Remark 1)", lambda p, q: airm_distance(p, q), (P_g, Q_g)),
+    ("log_map_airm (Prop. 2, log)", lambda p, q: log_map_airm(p, q), (P_g, Q_g)),
+    ("exp_map_airm (Prop. 2, exp)", lambda p, v: exp_map_airm(p, v), (P_g, V_g)),
     (
-        "pow (p=0.37)",
-        lambda s: loewner_power(s, 0.37),
-        lambda s: s.pow(0.37),
-        lambda x: decimal_pow(x, Decimal("0.37")),
-        C_PURPLE,
+        "airm_geometric_mean (Prop. 2, sqrt)",
+        lambda p, q: airm_geometric_mean(p, q),
+        (P_g, Q_g),
+    ),
+    (
+        "airm_geodesic (Prop. 2, learnable t)",
+        lambda p, q, t: airm_geodesic(p, q, t),
+        (P_g, Q_g, t_g),
+    ),
+    (
+        "parallel_transport_airm (Prop. 3)",
+        lambda v, p, q: parallel_transport_airm(v, p, q),
+        (V_g, P_g, Q_g),
     ),
 ]
 
-err_naive = {name: [] for name, *_ in loewner_audit}
-err_exact = {name: [] for name, *_ in loewner_audit}
-
-for name, exact_fn, pt_fn, dec_fn, _ in loewner_audit:
-    for d in deltas:
-        l1 = 3.0  # non-power-of-two avoids accidental bit cancellation in log
-        l2 = l1 * (1.0 + d)
-        s = torch.tensor([l1, l2], dtype=torch.float64)
-        a_dec, b_dec = Decimal.from_float(float(s[0])), Decimal.from_float(float(s[1]))
-        ref = float((dec_fn(b_dec) - dec_fn(a_dec)) / (b_dec - a_dec))
-
-        K_ex = exact_fn(s)
-        assert torch.equal(K_ex, K_ex.mT), f"{name} is not bitwise symmetric!"
-        val_ex = float(K_ex[0, 1])
-
-        fs = pt_fn(s)
-        val_nv = float((fs[1] - fs[0]) / (s[1] - s[0]))
-
-        err_exact[name].append(max(abs(val_ex - ref) / abs(ref), 1e-17))
-        err_naive[name].append(max(abs(val_nv - ref) / abs(ref), 1e-17))
-
-print("Max relative error at delta = 1e-15 (fp64, vs 50-digit Decimal):")
-for name, *_ in loewner_audit:
-    print(
-        f"  {name:14s}: naive = {err_naive[name][-1]:.2e}  |  spd_learn = {err_exact[name][-1]:.2e}"
-    )
-
-# Plot cancellation curves + a realistic clustered EEG Loewner matrix
-fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.0, 4.1), constrained_layout=True)
-
-for name, _, _, _, col in loewner_audit:
-    ax1.loglog(
-        deltas,
-        err_naive[name],
-        "--o",
-        color=col,
-        alpha=0.55,
-        ms=3.5,
-        label=f"{name} (naive)",
-    )
-    ax1.loglog(
-        deltas,
-        err_exact[name],
-        "-s",
-        color=col,
-        lw=1.8,
-        ms=3.5,
-        label=f"{name} (App. E.1)",
-    )
-
-ax1.invert_xaxis()
-ax1.axhline(torch.finfo(torch.float64).eps, color=C_GRAY, ls=":", lw=1.0)
-ax1.text(
-    1e-2, 4e-16, r"$\varepsilon_{\mathrm{mach}}$ (fp64)", fontsize=8.5, color=C_GRAY
-)
-ax1.set_xlabel(r"Relative eigenvalue gap $\delta = (\lambda_2 - \lambda_1)/\lambda_1$")
-ax1.set_ylabel("Relative error vs. 50-digit Decimal")
-ax1.set_title("(a) Catastrophic Cancellation vs. Appendix E.1")
-ax1.set_ylim(5e-18, 2.0)
-ax1.legend(ncol=2, fontsize=7.5, loc="upper left")
-
-# Clustered eigenvalue spectrum typical of multichannel EEG covariances
-s_eeg = torch.tensor(
-    [0.05, 0.05 + 1e-12, 0.12, 0.35, 0.35 + 1e-10, 0.35 + 2e-10, 1.2, 2.8, 6.5, 14.0],
-    dtype=torch.float64,
-)
-K_eeg = loewner_log(s_eeg).numpy()
-im = ax2.imshow(np.log10(np.abs(K_eeg)), cmap="magma", aspect="equal")
-cbar = fig.colorbar(im, ax=ax2, fraction=0.046, pad=0.04)
-cbar.set_label(r"$\log_{10} K_{ij}$")
-ax2.set_title(r"(b) Exact $K_{\log}(\Lambda)$ on Clustered Spectrum")
-ax2.set_xlabel("Eigenvalue index $j$")
-ax2.set_ylabel("Eigenvalue index $i$")
-plt.show()
+for name, fn, args in gradchecks:
+    ok = torch.autograd.gradcheck(fn, args, eps=1e-6, atol=1e-4, rtol=1e-3)
+    assert ok, f"gradcheck failed for {name}"
+    print(f"  gradcheck {name:40s}: PASS")
 
 
 ######################################################################
-# 4. Degenerate Spectra and Appendix E.2 Congruence Preconditioning
-# -----------------------------------------------------------------
+# 4. Ancillary Identities from Appendix D (Corollaries D.1–D.7)
+# -------------------------------------------------------------
 #
-# Two real-world failure modes frequently break Riemannian neural networks:
+# Appendix D of :cite:t:`congedo2026newlook` collects compact new consequences
+# of the GEVD perspective that simplify Riemannian algorithms and enable new
+# RieNN layers. Let us verify each key result directly in PyTorch:
 #
-# 1. **Degenerate spectra** (e.g., initialization at :math:`P = I, Q = 2I`,
-#    where all generalized eigenvalues coincide with multiplicity :math:`n`):
-#    Because our Loewner matrices and Proposition 2/3 pullbacks are smooth
-#    everywhere on the diagonal, gradients remain finite and exact.
-# 2. **Ill-conditioned SPD matrices** (e.g., EEG channels with disparate
-#    impedances or scaling spanning many decades): Appendix E.2 of
-#    :cite:t:`congedo2026newlook` recommends **Jacobi diagonal congruence
-#    preconditioning** :math:`D = \operatorname{diag}(P)^{-1/2}`, replacing
-#    :math:`(P, Q)` by :math:`(\tilde{P}, \tilde{Q}) = (D P D, D Q D)`.
-#    Congruence leaves generalized eigenvalues :math:`\Lambda` invariant while
-#    forcing :math:`\operatorname{diag}(\tilde{P}) = \mathbf{1}` before the
-#    Cholesky factorization. Enable it with ``precond=True``.
+# - **Corollary D.1 (Eq. 37 — Geometric-mean whitening)**: Defining
+#   :math:`Z := B \Lambda^{-1/4}` simultaneously whitens the geometric mean
+#   without ever forming :math:`(P \# Q)^{-1/2}`:
+#
+#   .. math::
+#
+#      Z^\top P Z = \Lambda^{-1/2}, \qquad
+#      Z^\top Q Z = \Lambda^{1/2}, \qquad
+#      Z^\top (P \# Q) Z = I.
+#
+# - **Lemma D.3 & Corollary D.3 (Eqs. 43, 45 — Parallel transport geometry)**:
+#   :math:`H = P^{1/2}(P^{-1}Q)^{1/2} Q^{-1/2}` is **orthogonal**
+#   (:math:`H^\top H = I`, representing parallel transport in tangent-space
+#   coordinates), and :math:`(P^{-1}Q)^{1/2} = (P \# Q)^{-1} Q`.
+# - **Lemma D.4 (Eq. 46 — primal-dual relation)**: Letting
+#   :math:`\tilde{f}(x) := f(1/x)`,
+#
+#   .. math::
+#
+#      \psi(f, P, Q) = P^{-1} \varphi(f, P, Q) = Q^{-1} \varphi(\tilde{f}, Q, P),
+#
+#   which immediately explains where the classical workaround Eq. (9) comes from
+#   when :math:`f(x) = \sqrt{x}` and :math:`\tilde{f}(x) = x^{-1/2}`.
+# - **Corollary D.6 (Eq. 49 — Inversion-free dual geodesic)**:
+#   :math:`P^{-1} \#_t Q^{-1} = (P \#_t Q)^{-1} = B \Lambda^{-t} B^\top`.
+# - **Corollary D.5 (Eq. 47 — Geodesic joining arithmetic and harmonic means)**:
+#   Denoting the arithmetic mean :math:`P \nabla Q = \tfrac{1}{2}(P+Q)` and
+#   harmonic mean :math:`P ! Q = 2(P^{-1}+Q^{-1})^{-1}`, the geodesic joining
+#   them (used in learnable-mean SPD batch normalization) is *still* just a
+#   single :math:`\varphi` map:
+#
+#   .. math::
+#
+#      (P \nabla Q) \#_t (P ! Q)
+#      = \varphi\!\bigl(2^{2t-1}(1+\lambda)^{1-2t}\lambda^t,\; P, Q\bigr).
 
-# 4a. Degenerate spectrum gradient check (P = I, Q = 2I)
-I4 = torch.eye(4, dtype=torch.float64, requires_grad=True)
-two_I4 = (2.0 * torch.eye(4, dtype=torch.float64)).detach().requires_grad_(True)
-V4 = make_sym(4, 4, seed=30).requires_grad_(True)
-
-for label, fn, inputs in [
-    ("log_map_airm(I, 2I)", log_map_airm, (I4, two_I4)),
-    ("airm_geometric_mean(I, 2I)", airm_geometric_mean, (I4, two_I4)),
-    ("parallel_transport_airm(V, I, 2I)", parallel_transport_airm, (V4, I4, two_I4)),
-]:
-    ok = torch.autograd.gradcheck(fn, inputs)
-    print(f"  Degenerate gradcheck {label:34s}: {'PASS' if ok else 'FAIL'}")
-
-# 4b. Ill-conditioned diagonal scaling sweep (kappa(P) = 10^1 .. 10^11)
-conds = [1e1, 1e3, 1e6, 1e9, 1e11]
-err_evd_c, err_raw_c, err_pre_c = [], [], []
-
-P_base = make_spd(12, 12, cond=10.0, seed=40)
-Q_base = make_spd(12, 12, cond=10.0, seed=41)
-ref_dist = float(gevd_airm_distance(P_base, Q_base, precond=True))
-
-for kappa in conds:
-    scale = torch.logspace(0.0, np.log10(kappa) / 2.0, 12, dtype=torch.float64)
-    D = torch.diag(scale)
-    P_ill = D @ P_base @ D
-    Q_ill = D @ Q_base @ D
-
-    _, Pi = matrix_sqrt_inv.apply(P_ill)
-    d_evd = float(torch.linalg.norm(matrix_log.apply(Pi @ Q_ill @ Pi), ord="fro"))
-    d_raw = float(gevd_airm_distance(P_ill, Q_ill, precond=False))
-    d_pre = float(gevd_airm_distance(P_ill, Q_ill, precond=True))
-
-    err_evd_c.append(max(abs(d_evd - ref_dist) / ref_dist, 1e-17))
-    err_raw_c.append(max(abs(d_raw - ref_dist) / ref_dist, 1e-17))
-    err_pre_c.append(max(abs(d_pre - ref_dist) / ref_dist, 1e-17))
-
-fig, ax = plt.subplots(figsize=(6.8, 3.8), constrained_layout=True)
-ax.loglog(conds, err_evd_c, "--^", color=C_ORANGE, lw=1.8, label="Legacy multi-EVD")
-ax.loglog(conds, err_raw_c, "-o", color=C_BLUE, lw=1.8, label="GEVD (precond=False)")
-ax.loglog(
-    conds,
-    err_pre_c,
-    "-s",
-    color=C_GREEN,
-    lw=2.2,
-    label="GEVD + Jacobi precond (precond=True)",
+# Corollary D.1: Z = B Lambda^{-1/4}
+Z_white = B * (lam.pow(-0.25)).unsqueeze(-2)
+G_mean = airm_geometric_mean(P, Q)
+err_d1_p = (Z_white.mT @ P @ Z_white - torch.diag(lam.pow(-0.5))).abs().max().item()
+err_d1_q = (Z_white.mT @ Q @ Z_white - torch.diag(lam.pow(0.5))).abs().max().item()
+err_d1_g = (
+    (Z_white.mT @ G_mean @ Z_white - torch.eye(6, dtype=torch.float64))
+    .abs()
+    .max()
+    .item()
 )
-ax.set_xlabel(r"Diagonal scaling condition number $\kappa(P)$")
-ax.set_ylabel("Relative error in AIRM distance")
-ax.set_title("Ill-Conditioned SPD Matrices: Multi-EVD vs. GEVD (Appendix E.2)")
-ax.legend(fontsize=9)
-plt.show()
 
+# Lemma D.3 & Corollary D.3: H orthogonal, and (P^-1 Q)^{1/2} = (P # Q)^{-1} Q
+T_pt = (B * lam.sqrt().unsqueeze(-2)) @ A
+H_orth = P_sqrt @ T_pt @ Q_inv_sqrt
+err_d3_orth = (
+    (H_orth.mT @ H_orth - torch.eye(6, dtype=torch.float64)).abs().max().item()
+)
+err_d3_cor = (T_pt - torch.linalg.solve(G_mean, Q)).abs().max().item()
+
+# Lemma D.4: psi(sqrt, P, Q) = P^-1 phi(sqrt, P, Q) = Q^-1 phi(inv_sqrt, Q, P)
+phi_inv_sqrt_qp = gevd_phi(
+    Q, P, fn=lambda x: x.rsqrt(), deriv=lambda x: -0.5 * x.pow(-1.5)
+)
+err_d4_a = (T_pt - torch.linalg.solve(P, G_mean)).abs().max().item()
+err_d4_b = (T_pt - torch.linalg.solve(Q, phi_inv_sqrt_qp)).abs().max().item()
+
+# Corollary D.6: (P #_t Q)^{-1} = B Lambda^{-t} B^T
+dual_geo_exact = torch.linalg.inv(airm_geodesic(P, Q, t_val))
+dual_geo_d6 = (B * lam.pow(-t_val).unsqueeze(-2)) @ B.mT
+err_d6 = (dual_geo_exact - dual_geo_d6).abs().max().item()
+
+assert (
+    max(
+        err_d1_p,
+        err_d1_q,
+        err_d1_g,
+        err_d3_orth,
+        err_d3_cor,
+        err_d4_a,
+        err_d4_b,
+        err_d6,
+    )
+    < 1e-12
+)
+print("Appendix D identities verified (max abs diff, fp64):")
+print(
+    f"  Cor. D.1 whitening (P, Q, P#Q) = ({err_d1_p:.2e}, {err_d1_q:.2e}, {err_d1_g:.2e})"
+)
+print(f"  Lem. D.3 H^T H - I             = {err_d3_orth:.2e}")
+print(f"  Cor. D.3 (P^-1 Q)^1/2-(P#Q)^-1Q= {err_d3_cor:.2e}")
+print(f"  Lem. D.4 phi-psi duality       = ({err_d4_a:.2e}, {err_d4_b:.2e})")
+print(f"  Cor. D.6 dual geodesic         = {err_d6:.2e}")
 
 ######################################################################
-# 5. Custom Differentiable Generalized Spectral Maps
-# --------------------------------------------------
+# Building Custom Differentiable Layers with :func:`~spd_learn.functional.gevd_phi` and :func:`~spd_learn.functional.gevd_psi`
+# ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 #
-# Beyond the built-in AIRM functions, ``spd_learn`` exposes
-# :func:`~spd_learn.functional.gevd_phi` and
-# :func:`~spd_learn.functional.gevd_psi` directly. Supplying any smooth scalar
-# function :math:`f(\lambda)` and its derivative :math:`f'(\lambda)` (or a
-# custom ``loewner_fn``) immediately yields a differentiable generalized
-# spectral layer backed by Propositions 2 & 3 and the pairwise
-# :math:`\varepsilon_{\text{mach}}^{1/3} \max(|\lambda_i|, |\lambda_j|)`
-# generic Loewner fallback (:func:`~spd_learn.functional.loewner_generic`).
+# Because ``spd_learn`` exposes :func:`~spd_learn.functional.gevd_phi` and
+# :func:`~spd_learn.functional.gevd_psi` publicly, any new scalar function
+# :math:`f(\lambda)` and derivative :math:`f'(\lambda)` immediately gets
+# exact Proposition 2/3 backpropagation (backed by
+# :func:`~spd_learn.functional.loewner_generic`). Let us implement **Corollary
+# D.5**—the differentiable arithmetic–harmonic geodesic—in five lines of
+# PyTorch and verify both its forward accuracy and its gradients!
 
-# Example 1: phi(lambda -> log(1 + lambda), P, Q) = P log(I + P^{-1} Q)
-Y_custom_phi = gevd_phi(
-    P_g,
-    Q_g,
-    fn=torch.log1p,
-    deriv=lambda lam: 1.0 / (1.0 + lam),
-)
 
-# Example 2: psi(lambda -> lambda^(1/3), P, Q) = (P^{-1} Q)^(1/3)
-Y_custom_psi = gevd_psi(
-    P_g,
-    Q_g,
-    fn=lambda lam: lam.pow(1.0 / 3.0),
-    loewner_fn=lambda lam: loewner_power(lam, 1.0 / 3.0),
-)
+def arith_harm_geodesic(p, q, t=0.35):
+    """Differentiable (P nabla Q) #_t (P ! Q) via Corollary D.5 and gevd_phi."""
+    c = 2.0 ** (2.0 * t - 1.0)
 
-ok_phi = torch.autograd.gradcheck(
-    lambda p, q: gevd_phi(p, q, fn=torch.log1p, deriv=lambda lam: 1.0 / (1.0 + lam)),
+    def fn(x):
+        return c * (1.0 + x).pow(1.0 - 2.0 * t) * x.pow(t)
+
+    def deriv(x):
+        # d/dx [c (1+x)^{1-2t} x^t] = f(x) * (t/x + (1-2t)/(1+x))
+        return fn(x) * (t / x + (1.0 - 2.0 * t) / (1.0 + x))
+
+    return gevd_phi(p, q, fn=fn, deriv=deriv)
+
+
+# Forward check against explicit (0.5*(P+Q)) #_t (2*(P^-1 + Q^-1)^-1)
+P_arith = 0.5 * (P + Q)
+P_harm = 2.0 * torch.linalg.inv(P_inv + Q_inv)
+ah_ref = airm_geodesic(P_arith, P_harm, t_val)
+ah_d5 = arith_harm_geodesic(P, Q, t_val)
+err_d5 = (ah_ref - ah_d5).abs().max().item()
+assert err_d5 < 1e-12
+
+# Verify gradients of Corollary D.5 (gevd_phi) and a custom cube-root map (gevd_psi)
+ok_d5 = torch.autograd.gradcheck(
+    lambda p, q: arith_harm_geodesic(p, q, t=0.35),
     (P_g, Q_g),
+    eps=1e-6,
+    atol=1e-4,
+    rtol=1e-3,
 )
 ok_psi = torch.autograd.gradcheck(
     lambda p, q: gevd_psi(
         p,
         q,
-        fn=lambda lam: lam.pow(1.0 / 3.0),
-        loewner_fn=lambda lam: loewner_power(lam, 1.0 / 3.0),
+        fn=lambda x: x.pow(1.0 / 3.0),
+        deriv=lambda x: (1.0 / 3.0) * x.pow(-2.0 / 3.0),
     ),
     (P_g, Q_g),
+    eps=1e-6,
+    atol=1e-4,
+    rtol=1e-3,
 )
-print(
-    f"Custom gevd_phi(log1p) shape={tuple(Y_custom_phi.shape)} | gradcheck={'PASS' if ok_phi else 'FAIL'}"
-)
-print(
-    f"Custom gevd_psi(cbrt)  shape={tuple(Y_custom_psi.shape)} | gradcheck={'PASS' if ok_psi else 'FAIL'}"
-)
+assert ok_d5 and ok_psi
+print(f"Cor. D.5 arithmetic-harmonic geodesic max diff = {err_d5:.2e} | gradcheck=PASS")
+print("Custom gevd_psi(cbrt)                          | gradcheck=PASS")
 
 
 ######################################################################
-# 6. Benchmarking Legacy Multi-EVD vs. GEVD and Optional ``spd-ops``
-# ------------------------------------------------------------------
+# 5. Cancellation-Free Loewner Matrices and Sensitivity (Appendices A & E.1)
+# --------------------------------------------------------------------------
 #
-# Replacing two EVDs with one Cholesky reduction + one EVD gives an immediate
-# **~2x end-to-end speedup** in pure PyTorch across CPU, CUDA, and Apple MPS.
+# In spectral backpropagation, the off-diagonal entries of the Loewner matrix
+# are divided differences:
 #
-# When even lower latency is needed (e.g., fusing the Loewner + Proposition
-# 2/3 Hadamard pullbacks into a single pass without materializing :math:`K`
-# or :math:`Z`, eliminating triangular-index allocations in ``LogEig``, or
-# removing OpenMP dispatch overhead on small CPU matrices), the optional
-# companion package `spd-ops <https://github.com/spdlearn/spd-ops>`_ plugs
-# directly into ``spd_learn`` via a reversible runtime hook while keeping
-# ``spd_learn`` itself 100% pure PyTorch:
+# .. math::
+#
+#    K_{ij} = \frac{f(\lambda_i) - f(\lambda_j)}{\lambda_i - \lambda_j},
+#    \qquad K_{ii} = f'(\lambda_i).
+#
+# As Appendix E.1 of :cite:t:`congedo2026newlook` highlights, standard
+# implementations either subtract :math:`f(\lambda_i) - f(\lambda_j)` directly
+# (losing up to 15 digits to **catastrophic cancellation** as
+# :math:`\lambda_i \to \lambda_j`) or substitute :math:`f'(\lambda_i)` below an
+# arbitrary threshold :math:`\tau` (breaking symmetry and creating a
+# discontinuity at :math:`\tau`).
+#
+# Appendix E.1 derives **continuous, threshold-free, bitwise-symmetric**
+# formulas (Eqs. 52–56) using ``expm1``, ``log1p``, and rationalized
+# denominators:
+#
+# .. math::
+#
+#    K^{\sqrt{\cdot}}_{ij} = \frac{1}{\sqrt{\lambda_i} + \sqrt{\lambda_j}}, \qquad
+#    K^{\exp}_{ij} = e^{\lambda_{\min}} \frac{\operatorname{expm1}(\Delta)}{\Delta},
+#
+# .. math::
+#
+#    K^{\log}_{ij} = \frac{\operatorname{log1p}(\Delta / \lambda_{\min})}{\Delta}, \qquad
+#    K^{x^p}_{ij} = \lambda_{\min}^p \frac{\operatorname{expm1}\!\bigl(p\,\operatorname{log1p}(\Delta/\lambda_{\min})\bigr)}{\Delta},
+#
+# where :math:`\lambda_{\min} = \min(\lambda_i, \lambda_j)` and
+# :math:`\Delta = |\lambda_i - \lambda_j|`. Let us audit ``spd_learn`` against
+# 50-digit arbitrary-precision :mod:`decimal` arithmetic across
+# :math:`\delta = |\lambda_i - \lambda_j| / \lambda_i \in [10^{-1}, 10^{-15}]`.
+
+getcontext().prec = 50
+
+
+def _decimal_loewner_ref(op_name, x_f, y_f, p=0.37):
+    """50-digit arbitrary-precision Loewner ground truth."""
+    x = Decimal.from_float(float(x_f))
+    y = Decimal.from_float(float(y_f))
+    diff = x - y
+    if op_name == "exp":
+        return float((x.exp() - y.exp()) / diff)
+    if op_name == "log":
+        return float((x.ln() - y.ln()) / diff)
+    if op_name == "sqrt":
+        return float((x.sqrt() - y.sqrt()) / diff)
+    if op_name == "pow":
+        pd = Decimal(str(p))
+        return float(((pd * x.ln()).exp() - (pd * y.ln()).exp()) / diff)
+    raise ValueError(op_name)
+
+
+deltas = np.logspace(-1, -15, 29)
+base_x = 2.5
+p_exp = 0.37
+ops_audit = [
+    ("exp", loewner_exp, lambda a, b: (torch.exp(a) - torch.exp(b)) / (a - b), C_BLUE),
+    (
+        "log",
+        loewner_log,
+        lambda a, b: (torch.log(a) - torch.log(b)) / (a - b),
+        C_ORANGE,
+    ),
+    (
+        "sqrt",
+        loewner_sqrt,
+        lambda a, b: (torch.sqrt(a) - torch.sqrt(b)) / (a - b),
+        C_GREEN,
+    ),
+    (
+        f"pow (p={p_exp})",
+        lambda lam_in: loewner_power(lam_in, p_exp),
+        lambda a, b: (a.pow(p_exp) - b.pow(p_exp)) / (a - b),
+        C_PURPLE,
+    ),
+]
+
+naive_errs = {name: [] for name, _, _, _ in ops_audit}
+stable_errs = {name: [] for name, _, _, _ in ops_audit}
+
+for d in deltas:
+    x_t = torch.tensor(base_x, dtype=torch.float64)
+    y_t = torch.tensor(base_x * (1.0 + d), dtype=torch.float64)
+    pair = torch.stack([x_t, y_t])
+    for name, stable_fn, naive_fn, _ in ops_audit:
+        key = "pow" if name.startswith("pow") else name
+        ref = _decimal_loewner_ref(key, x_t.item(), y_t.item(), p=p_exp)
+        k_stable = stable_fn(pair)[0, 1].item()
+        k_naive = naive_fn(x_t, y_t).item()
+        stable_errs[name].append(max(abs(k_stable - ref) / abs(ref), 1e-17))
+        naive_errs[name].append(max(abs(k_naive - ref) / abs(ref), 1e-17))
+
+print("Max relative error at delta = 1e-15 (fp64, vs 50-digit Decimal):")
+for name, _, _, _ in ops_audit:
+    print(
+        f"  {name:14s}: naive = {naive_errs[name][-1]:.2e}  |  spd_learn = {stable_errs[name][-1]:.2e}"
+    )
+
+# Visualize cancellation sweep + clustered 22-channel EEG Loewner heatmap
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.2, 4.2), constrained_layout=True)
+
+for name, _, _, col in ops_audit:
+    ax1.loglog(
+        deltas,
+        naive_errs[name],
+        ls="--",
+        lw=1.6,
+        alpha=0.75,
+        color=col,
+        label=f"{name} (naive)",
+    )
+    ax1.loglog(
+        deltas,
+        stable_errs[name],
+        ls="-",
+        lw=2.2,
+        color=col,
+        label=f"{name} (spd_learn)",
+    )
+
+ax1.axhline(np.finfo(np.float64).eps, color=C_GRAY, ls=":", lw=1.2)
+ax1.text(
+    2e-15,
+    np.finfo(np.float64).eps * 2.2,
+    r"$\varepsilon_{\mathrm{fp64}} \approx 2.2\times 10^{-16}$",
+    fontsize=8.5,
+    color=C_GRAY,
+)
+ax1.invert_xaxis()
+ax1.set_xlabel(
+    r"Relative eigenvalue gap $\delta = |\lambda_i - \lambda_j| / \lambda_i$"
+)
+ax1.set_ylabel("Relative error vs 50-digit reference")
+ax1.set_title("(a) Catastrophic Cancellation vs Appendix E.1 Formulas")
+ax1.legend(ncol=2, fontsize=7.5, loc="upper left")
+
+# Clustered 22-channel EEG-like spectrum (adjacent eigenvalues differ by 1e-13)
+lam_eeg = torch.tensor(
+    [0.08 * (1 + i * 1e-13) for i in range(6)]
+    + [0.55 * (1 + i * 1e-13) for i in range(8)]
+    + [3.2 * (1 + i * 1e-13) for i in range(8)],
+    dtype=torch.float64,
+)
+diff_mat = lam_eeg.unsqueeze(-1) - lam_eeg.unsqueeze(-2)
+eye_mask = torch.eye(22, dtype=torch.bool)
+k_log_naive = torch.where(
+    eye_mask,
+    1.0 / lam_eeg.unsqueeze(-1),
+    (lam_eeg.log().unsqueeze(-1) - lam_eeg.log().unsqueeze(-2))
+    / diff_mat.where(~eye_mask, torch.ones_like(diff_mat)),
+)
+k_log_stable = loewner_log(lam_eeg)
+rel_heatmap = ((k_log_naive - k_log_stable).abs() / k_log_stable.abs()).clamp(min=1e-16)
+
+im = ax2.imshow(
+    np.log10(rel_heatmap.numpy()), cmap="magma", vmin=-16, vmax=-1, origin="upper"
+)
+cbar = fig.colorbar(im, ax=ax2, shrink=0.88)
+cbar.set_label(r"$\log_{10}$ relative error of naive Loewner")
+ax2.set_xlabel("Eigenvalue index $j$")
+ax2.set_ylabel("Eigenvalue index $i$")
+ax2.set_title("(b) Naive Error on Clustered 22-Ch EEG Spectrum")
+plt.show()
+
+######################################################################
+# Sensitivity Hierarchy of Spectral Functions (Appendix A, Table 8)
+# ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+#
+# Appendix A of :cite:t:`congedo2026newlook` also characterizes how spectral
+# conditioning propagates through each function via its worst-case derivative
+# at the spectrum bounds :math:`\frac{1}{\sigma} \le |\lambda_i| \le \rho`
+# (where :math:`\kappa(\Lambda) \le \rho \sigma = \kappa(P)\kappa(Q)`):
+#
+# .. list-table:: Worst-case derivative growth (Table 8 of :cite:p:`congedo2026newlook`)
+#    :header-rows: 1
+#    :widths: 22 20 22 36
+#
+#    * - Function :math:`f(s)`
+#      - Derivative :math:`f'(s)`
+#      - Worst-Case Bound
+#      - Practical Consequence
+#    * - :math:`\sqrt{s}`
+#      - :math:`\tfrac{1}{2} s^{-1/2}`
+#      - :math:`\tfrac{1}{2}\sigma^{1/2}`
+#      - Mildest sensitivity (sublinear, exp. :math:`1/2`)
+#    * - :math:`s^t,\; t \in (0, 1)`
+#      - :math:`t s^{t-1}`
+#      - :math:`t \sigma^{1-t}`
+#      - Sublinear, exponent :math:`1 - t \in (0, 1)`
+#    * - :math:`\log(s)`
+#      - :math:`s^{-1}`
+#      - :math:`\sigma`
+#      - Linear in small eigenvalues; regularize :math:`\lambda_{\min}`
+#    * - :math:`s^{-1/2}`
+#      - :math:`-\tfrac{1}{2} s^{-3/2}`
+#      - :math:`\tfrac{1}{2}\sigma^{3/2}`
+#      - Superlinear; :math:`1000\times` :math:`\sigma` amplifies error :math:`31{,}623\times`
+#    * - :math:`\exp(s)`
+#      - :math:`e^s`
+#      - :math:`e^\rho`
+#      - **Exponential**; overflows once :math:`s_{\max} > 88.7` (fp32) / :math:`709.8` (fp64)
+#
+# In particular, ``exp_map_airm`` overflows in the forward pass as soon as the
+# largest generalized singular value exceeds :math:`\log(\mu)` (and in the
+# backward pass under a quadratic loss at half that threshold,
+# :math:`s_{\max} \gtrsim 354.9` in fp64, because :math:`\bar{Y}` and
+# :math:`K^{\exp}` both scale as :math:`e^{s_{\max}}`).
+
+
+######################################################################
+# 6. Degenerate Spectra and Jacobi Preconditioning (Appendix E.2)
+# ---------------------------------------------------------------
+#
+# Two edge cases routinely arise in Riemannian deep learning:
+#
+# 1. **Exact repeated (degenerate) eigenvalues** — e.g. at initialization when
+#    :math:`P = I` and :math:`Q = 2I`. Because ``spd_learn`` evaluates the
+#    exact limits :math:`K_{ii} = f'(\lambda_i)` without dividing by zero,
+#    gradients remain exact and finite with zero perturbation.
+# 2. **Poorly scaled / ill-conditioned matrices** — e.g., multi-modal EEG/MEG
+#    or heteroscedastic channels spanning many orders of magnitude. Appendix E.2
+#    recommends **Jacobi diagonal congruence preconditioning**
+#    :math:`D = \operatorname{diag}(P)^{-1/2}`, transforming :math:`(P, Q)` to
+#    :math:`(D P D, D Q D)` (whose diagonal is identically :math:`1`) before
+#    Cholesky factorization. By congruence invariance (Table 1), the
+#    generalized eigenvalues :math:`\Lambda` are mathematically unchanged while
+#    the Cholesky condition number drops dramatically.
+
+I4 = torch.eye(4, dtype=torch.float64)
+P_deg = I4.clone().requires_grad_(True)
+Q_deg = (2.0 * I4).requires_grad_(True)
+V_deg = (make_sym(4, 4, seed=30) * 0.25).requires_grad_(True)
+
+for label, fn, args in [
+    ("log_map_airm(I, 2I)", lambda p, q: log_map_airm(p, q), (P_deg, Q_deg)),
+    (
+        "airm_geometric_mean(I, 2I)",
+        lambda p, q: airm_geometric_mean(p, q),
+        (P_deg, Q_deg),
+    ),
+    (
+        "parallel_transport_airm(V, I, 2I)",
+        lambda v, p, q: parallel_transport_airm(v, p, q),
+        (V_deg, P_deg, Q_deg),
+    ),
+]:
+    ok = torch.autograd.gradcheck(fn, args, eps=1e-6, atol=1e-4, rtol=1e-3)
+    assert ok
+    print(f"  Degenerate gradcheck {label:34s}: PASS")
+
+# Sweep heteroscedastic diagonal channel scaling cond(P) in [10^2, 10^16]
+conds = np.logspace(2, 16, 8)
+err_evd, err_unprecond, err_precond = [], [], []
+
+base_P = make_spd(12, 12, cond=5.0, seed=70)
+base_Q = make_spd(12, 12, cond=5.0, seed=71)
+# Ground truth from well-conditioned unscaled pair (exact by Table 1 congruence invariance)
+d_true = airm_distance(base_P, base_Q).item()
+
+for c in conds:
+    scales = torch.logspace(0.0, np.log10(c) / 2.0, 12, dtype=torch.float64)
+    D_scale = torch.diag(scales)
+    P_scaled = D_scale @ base_P @ D_scale
+    Q_scaled = D_scale @ base_Q @ D_scale
+
+    _, p_inv_sqrt_s = matrix_sqrt_inv.apply(P_scaled)
+    d_evd = matrix_log.apply(p_inv_sqrt_s @ Q_scaled @ p_inv_sqrt_s).norm().item()
+    d_raw = gevd_airm_distance(P_scaled, Q_scaled, precond=False).item()
+    d_pre = gevd_airm_distance(P_scaled, Q_scaled, precond=True).item()
+
+    err_evd.append(max(abs(d_evd - d_true) / d_true, 1e-16))
+    err_unprecond.append(max(abs(d_raw - d_true) / d_true, 1e-16))
+    err_precond.append(max(abs(d_pre - d_true) / d_true, 1e-16))
+
+fig, ax = plt.subplots(figsize=(8.0, 4.0), constrained_layout=True)
+ax.loglog(conds, err_evd, "^:", color=C_GRAY, lw=2.0, label="Classical EVD path")
+ax.loglog(
+    conds,
+    err_unprecond,
+    "o--",
+    color=C_ORANGE,
+    lw=2.0,
+    label="Unified GEVD (precond=False)",
+)
+ax.loglog(
+    conds,
+    err_precond,
+    "s-",
+    color=C_BLUE,
+    lw=2.2,
+    label="Unified GEVD + Jacobi (precond=True)",
+)
+ax.axhline(np.finfo(np.float64).eps, color=C_GRAY, ls=":", lw=1.1, alpha=0.8)
+ax.text(
+    2.5e13,
+    np.finfo(np.float64).eps * 3.0,
+    r"$\varepsilon_{\mathrm{fp64}}$",
+    fontsize=9,
+    color=C_GRAY,
+)
+ax.set_xlabel(r"Channel-scaling condition number $\kappa(P)$")
+ax.set_ylabel("Relative error in AIRM distance")
+ax.set_title("§4.1 & Appendix E.2: Classical EVD vs GEVD Under Poor Channel Scaling")
+ax.legend(loc="upper left", fontsize=9)
+plt.show()
+
+
+######################################################################
+# 7. Computational Efficiency (§4.2) and Optional ``spd-ops`` Acceleration
+# ------------------------------------------------------------------------
+#
+# Section 4.2 (Tables 5–6) of :cite:t:`congedo2026newlook` compares the
+# GEVD algorithmic path against the classical EVD path. Even in **100% pure
+# PyTorch**, replacing two or three EVDs with a single Cholesky + EVD
+# consistently speeds up forward + backward passes across batched SPD matrices.
+#
+# When even lower latency is desired—fusing the Appendix E.1 Loewner formulas
+# and Proposition 2/3 Hadamard pullbacks into a single pass without
+# materializing :math:`K` or :math:`Z`—the optional companion library
+# `spd-ops <https://github.com/spdlearn/spd-ops>`_ plugs into ``spd_learn`` via
+# a reversible runtime hook while keeping ``spd_learn`` itself pure PyTorch:
 #
 # .. code-block:: python
 #
@@ -677,86 +1086,90 @@ print(
 #    import spd_ops
 #
 #    with spd_ops.enabled():
-#        # CPU: C++/OpenMP | Apple Silicon: native Metal | CUDA/ROCm: Triton
+#        # CPU: C++/OpenMP | Apple Silicon: Metal | CUDA/ROCm: Triton
 #        Y = log_map_airm(P, Q)
 #        Y.sum().backward()
 #
-# Let us benchmark forward + backward latency for batched :math:`32 \times 32`
-# SPD matrices (typical of multichannel EEG) comparing Legacy multi-EVD,
-# pure-PyTorch GEVD, and (when installed) GEVD + ``spd-ops``.
+# Below we time forward + backward latency on a typical EEG mini-batch
+# ``(16, 32, 32)`` in ``float32``. If ``spd-ops`` is installed, a third bar
+# shows the additional fused-kernel speedup automatically.
 
 
-def _evd_log_map(P_in, Q_in):
-    Ps, Pi = matrix_sqrt_inv.apply(P_in)
-    return Ps @ matrix_log.apply(Pi @ Q_in @ Pi) @ Ps
-
-
-def _evd_exp_map(P_in, V_in):
-    Ps, Pi = matrix_sqrt_inv.apply(P_in)
-    return Ps @ matrix_exp.apply(Pi @ V_in @ Pi) @ Ps
-
-
-def _evd_geodesic(P_in, Q_in):
-    Ps, Pi = matrix_sqrt_inv.apply(P_in)
-    return Ps @ matrix_power.apply(Pi @ Q_in @ Pi, 0.35) @ Ps
-
-
-def _evd_transport(V_in, P_in, Q_in):
-    Ps, Pi = matrix_sqrt_inv.apply(P_in)
-    E = Ps @ matrix_power.apply(Pi @ Q_in @ Pi, 0.5) @ Pi
-    return E @ V_in @ E.mT
-
-
-def _bench_fwd_bwd(op_fn, P_in, Q_in, warmup=3, iters=10):
-    def step():
-        p = P_in.detach().clone().requires_grad_(True)
-        q = Q_in.detach().clone().requires_grad_(True)
-        op_fn(p, q).sum().backward()
-
+def _bench_fwd_bwd(fn, *tensors, warmup=3, iters=12):
+    """Return median forward + backward wall-clock latency in milliseconds."""
     for _ in range(warmup):
-        step()
-    t0 = time.perf_counter()
+        xs = [t.detach().clone().requires_grad_(True) for t in tensors]
+        fn(*xs).sum().backward()
+    times_ms = []
     for _ in range(iters):
-        step()
-    return (time.perf_counter() - t0) * 1000.0 / iters
+        xs = [t.detach().clone().requires_grad_(True) for t in tensors]
+        t0 = time.perf_counter()
+        fn(*xs).sum().backward()
+        times_ms.append((time.perf_counter() - t0) * 1e3)
+    return float(np.median(times_ms))
 
 
-P_b = make_spd(16, 32, 32, cond=10.0, dtype=torch.float32, seed=50)
-Q_b = make_spd(16, 32, 32, cond=10.0, dtype=torch.float32, seed=51)
-V_b = make_sym(16, 32, 32, dtype=torch.float32, seed=52)
+def _evd_log_map(p, q):
+    ps, pis = matrix_sqrt_inv.apply(p)
+    return ps @ matrix_log.apply(pis @ q @ pis) @ ps
+
+
+def _evd_exp_map(p, v):
+    ps, pis = matrix_sqrt_inv.apply(p)
+    return ps @ matrix_exp.apply(pis @ v @ pis) @ ps
+
+
+def _evd_geodesic(p, q):
+    ps, pis = matrix_sqrt_inv.apply(p)
+    return ps @ matrix_power.apply(pis @ q @ pis, 0.35) @ ps
+
+
+def _evd_transport(p, q, v):
+    qs, qis = matrix_sqrt_inv.apply(q)
+    e = qis @ matrix_power.apply(qis @ p @ qis, -0.5) @ qs
+    return e.mT @ v @ e
+
+
+P_b = make_spd(16, 32, 32, cond=20.0, dtype=torch.float32, seed=80)
+Q_b = make_spd(16, 32, 32, cond=20.0, dtype=torch.float32, seed=81)
+V_b = make_sym(16, 32, 32, dtype=torch.float32, seed=82) * 0.25
 
 bench_ops = [
-    ("log_map", _evd_log_map, log_map_airm),
-    ("exp_map", lambda p, q: _evd_exp_map(p, V_b), lambda p, q: exp_map_airm(p, V_b)),
-    ("geodesic", _evd_geodesic, lambda p, q: airm_geodesic(p, q, 0.35)),
+    ("log_map", _evd_log_map, log_map_airm, (P_b, Q_b)),
+    ("exp_map", _evd_exp_map, exp_map_airm, (P_b, V_b)),
+    (
+        "geodesic",
+        _evd_geodesic,
+        lambda p, q: airm_geodesic(p, q, 0.35),
+        (P_b, Q_b),
+    ),
     (
         "transport",
-        lambda p, q: _evd_transport(V_b, p, q),
+        lambda p, q: _evd_transport(p, q, V_b),
         lambda p, q: parallel_transport_airm(V_b, p, q),
+        (P_b, Q_b),
     ),
 ]
 
-evd_times, gevd_times, ops_times = [], [], []
-op_names = [name for name, _, _ in bench_ops]
-
-for name, fn_evd, fn_gevd in bench_ops:
-    if HAS_SPD_OPS:
-        spd_ops.disable()
-    t_evd = _bench_fwd_bwd(fn_evd, P_b, Q_b)
-    t_gevd = _bench_fwd_bwd(fn_gevd, P_b, Q_b)
+op_names, evd_times, gevd_times, ops_times = [], [], [], []
+for name, fn_evd, fn_gevd, inputs in bench_ops:
+    t_evd = _bench_fwd_bwd(fn_evd, *inputs)
+    t_gevd = _bench_fwd_bwd(fn_gevd, *inputs)
+    op_names.append(name)
     evd_times.append(t_evd)
     gevd_times.append(t_gevd)
     if HAS_SPD_OPS:
         with spd_ops.enabled():
-            t_ops = _bench_fwd_bwd(fn_gevd, P_b, Q_b)
+            t_ops = _bench_fwd_bwd(fn_gevd, *inputs)
         ops_times.append(t_ops)
         print(
-            f"  {name:10s}: EVD={t_evd:6.2f} ms | GEVD={t_gevd:6.2f} ms ({t_evd / t_gevd:.2f}x) "
-            f"| +spd-ops={t_ops:6.2f} ms ({t_evd / t_ops:.2f}x)"
+            f"  {name:10s}: EVD={t_evd:6.2f} ms | GEVD={t_gevd:6.2f} ms "
+            f"({t_evd / t_gevd:.2f}x) | +spd-ops={t_ops:6.2f} ms ({t_evd / t_ops:.2f}x)"
         )
     else:
         print(
-            f"  {name:10s}: EVD={t_evd:6.2f} ms | GEVD={t_gevd:6.2f} ms ({t_evd / t_gevd:.2f}x)"
+            f"  {name:10s}: EVD={t_evd:6.2f} ms | GEVD={t_gevd:6.2f} ms "
+            f"({t_evd / t_gevd:.2f}x)"
         )
 
 if not HAS_SPD_OPS:
@@ -770,7 +1183,7 @@ fig, ax = plt.subplots(figsize=(8.0, 4.0), constrained_layout=True)
 x = np.arange(len(op_names))
 if HAS_SPD_OPS:
     w = 0.26
-    ax.bar(x - w, evd_times, w, label="Legacy multi-EVD", color=C_GRAY, alpha=0.75)
+    ax.bar(x - w, evd_times, w, label="Classical EVD path", color=C_GRAY, alpha=0.75)
     ax.bar(x, gevd_times, w, label="Unified GEVD (PyTorch)", color=C_BLUE)
     ax.bar(x + w, ops_times, w, label="Unified GEVD + spd-ops", color=C_ORANGE)
     for i, (te, to) in enumerate(zip(evd_times, ops_times)):
@@ -786,7 +1199,9 @@ if HAS_SPD_OPS:
         )
 else:
     w = 0.34
-    ax.bar(x - w / 2, evd_times, w, label="Legacy multi-EVD", color=C_GRAY, alpha=0.75)
+    ax.bar(
+        x - w / 2, evd_times, w, label="Classical EVD path", color=C_GRAY, alpha=0.75
+    )
     ax.bar(x + w / 2, gevd_times, w, label="Unified GEVD (PyTorch)", color=C_BLUE)
     for i, (te, tg) in enumerate(zip(evd_times, gevd_times)):
         ax.text(
@@ -803,36 +1218,39 @@ else:
 ax.set_xticks(x)
 ax.set_xticklabels(op_names)
 ax.set_ylabel("Forward + Backward latency (ms)")
-ax.set_title("AIRM Forward + Backward Latency — Batch (16, 32, 32), float32")
-ax.set_ylim(0, max(evd_times) * 1.18)
-ax.legend(fontsize=9)
+ax.set_title(
+    "§4.2 Efficiency: Classical EVD vs Unified GEVD — Batch (16, 32, 32), float32"
+)
+ax.set_ylim(0, max(evd_times) * 1.32)
+ax.legend(loc="upper right", fontsize=9)
 plt.show()
 
 
 ######################################################################
-# 7. Summary and Practical Recommendations
-# ----------------------------------------
+# Summary
+# -------
 #
-# - **Drop-in gains**: :func:`~spd_learn.functional.airm_distance`,
-#   :func:`~spd_learn.functional.log_map_airm`,
-#   :func:`~spd_learn.functional.exp_map_airm`,
-#   :func:`~spd_learn.functional.airm_geodesic`,
-#   :func:`~spd_learn.functional.airm_geometric_mean`, and
-#   :func:`~spd_learn.functional.parallel_transport_airm` automatically use
-#   unified GEVD forward/backward rules and cancellation-free Loewner
-#   matrices (:cite:p:`congedo2026newlook`, :cite:p:`congedo2026chainrulesspd`).
-# - **Ill-conditioned covariances**: Pass ``precond=True`` to the lower-level
-#   GEVD wrappers in :mod:`spd_learn.functional.gevd` when channel variances
-#   span several orders of magnitude (Appendix E.2).
-# - **Custom Riemannian operators**: Build new generalized spectral maps
-#   with :func:`~spd_learn.functional.gevd_phi` and
-#   :func:`~spd_learn.functional.gevd_psi` without deriving custom matrix
-#   pullbacks by hand.
-# - **Optional kernel fusion**: Install
-#   `spd-ops <https://github.com/spdlearn/spd-ops>`_ and call
-#   ``spd_ops.enable()`` for fused C++/OpenMP (CPU), Metal (Apple Silicon),
-#   and Triton (CUDA/ROCm) Loewner, Hadamard, and ``LogEig`` kernels with
-#   zero changes to model code.
+# In this tutorial we walked through the core contributions of
+# :cite:t:`congedo2026newlook` (and ``ChainRulesSPD.jl``
+# :cite:p:`congedo2026chainrulesspd`) as implemented in ``spd_learn``:
+#
+# - **One decomposition, two functions**: Joint diagonalization replaces 2–3
+#   EVDs with a single Cholesky-reduced GEVD and unifies every core AIRM
+#   operation through :math:`\varphi` (Proposition 1) and :math:`\psi`
+#   (Corollary 1), requiring only two closed-form pullbacks (Propositions 2 & 3).
+# - **Direct parallel transport & new identities**: :math:`\psi(\sqrt{\cdot}, P, Q)`
+#   enables true parallel transport without Schur decompositions (unlocking
+#   direct parallel-transport BatchNorm, Eq. 31), while Appendix D yields compact
+#   identities such as the differentiable arithmetic–harmonic geodesic
+#   (Corollary D.5) via :func:`~spd_learn.functional.gevd_phi`.
+# - **Precision without thresholds**: Appendix E.1 eliminates catastrophic
+#   cancellation in Loewner matrices across float32 and float64, Appendix A
+#   (Table 8) characterizes exponential sensitivity of ``exp_map_airm``, and
+#   Appendix E.2 (``precond=True``) protects poorly scaled matrices.
+# - **Pure PyTorch first, native fusion optional**: Everything above runs out
+#   of the box in pure PyTorch, and optional
+#   `spd-ops <https://github.com/spdlearn/spd-ops>`_ kernels accelerate the
+#   Loewner + Hadamard pullbacks on CPU, Apple Silicon, and CUDA/ROCm.
 #
 # .. seealso::
 #
