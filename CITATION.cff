@@ -1,7 +1,25 @@
+# YAML 1.2
+---
+# Metadata for citation of SPD Learn according to the CFF 1.2.0 specification
+# (https://citation-file-format.github.io/).
+#
+# Convention (following MOABB and MNE-BIDS):
+# - `authors` lists the growing community of software contributors (archived by
+#   Zenodo across releases; add new contributors here over time).
+# - `preferred-citation` holds the fixed SPD Learn paper citation displayed by
+#   GitHub's "Cite this repository" button.
+# - `references` credits key foundational methods and companion libraries.
 cff-version: 1.2.0
-message: "If you use this software, please cite it as below."
+message: >-
+  If you use SPD Learn in your research, please cite the preferred paper below
+  (or the community software archive for a specific release).
 type: software
 title: "SPD Learn: A Geometric Deep Learning Python Library for Neural Decoding Through Trivialization"
+abstract: >-
+  SPD Learn is a pure PyTorch library for geometric deep learning on Symmetric
+  Positive Definite (SPD) matrices, providing differentiable Riemannian
+  operations, manifold layers, and reference neural network architectures for
+  neural decoding and neuroimaging.
 version: 0.2.1
 date-released: 2026-10-11
 license: BSD-3-Clause
@@ -10,12 +28,16 @@ repository-code: "https://github.com/spdlearn/spd_learn"
 keywords:
   - geometric deep learning
   - symmetric positive definite matrices
+  - riemannian geometry
   - brain-computer interfaces
   - neuroimaging
   - pytorch
+
+# Community software authors (grows over time with contributors; used by Zenodo)
 authors:
   - family-names: Aristimunha
     given-names: Bruno
+    orcid: "https://orcid.org/0000-0001-5258-2995"
   - family-names: Ju
     given-names: Ce
   - family-names: Collas
@@ -28,8 +50,47 @@ authors:
     given-names: Bertrand
   - family-names: Chevallier
     given-names: Sylvain
+    orcid: "https://orcid.org/0000-0003-3027-8241"
   - family-names: Kobler
     given-names: Reinmar
+    orcid: "https://orcid.org/0000-0003-4007-279X"
+  - family-names: Congedo
+    given-names: Marco
+    affiliation: "GIPSA-lab, University Grenoble-Alpes, CNRS, Grenoble-INP"
+
+# Fixed SPD Learn paper citation (GitHub's "Cite this repository" exports this
+# entry; `type: generic` maps to @misc in BibTeX until a journal DOI is issued,
+# at which point switch to `type: article` with `journal` and `doi`).
+preferred-citation:
+  type: generic
+  title: "SPD Learn: A Geometric Deep Learning Python Library for Neural Decoding Through Trivialization"
+  authors:
+    - family-names: Aristimunha
+      given-names: Bruno
+      orcid: "https://orcid.org/0000-0001-5258-2995"
+    - family-names: Ju
+      given-names: Ce
+    - family-names: Collas
+      given-names: Antoine
+    - family-names: Bouchard
+      given-names: Florent
+    - family-names: Mian
+      given-names: Ammar
+    - family-names: Thirion
+      given-names: Bertrand
+    - family-names: Chevallier
+      given-names: Sylvain
+      orcid: "https://orcid.org/0000-0003-3027-8241"
+    - family-names: Kobler
+      given-names: Reinmar
+      orcid: "https://orcid.org/0000-0003-4007-279X"
+  version: 0.2.1
+  date-released: 2026-10-11
+  year: 2026
+  month: 10
+  url: "https://github.com/spdlearn/spd_learn"
+
+# Key scientific references implemented in the library
 references:
   - type: article
     title: "A new look at the Riemannian manifold of positive definite matrices"

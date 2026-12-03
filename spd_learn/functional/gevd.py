@@ -38,6 +38,26 @@ from .numerical import get_epsilon
 from .utils import ensure_sym
 
 
+def _cholesky_reduce(
+    P: torch.Tensor, Q: torch.Tensor, *, precond: bool = False
+) -> Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor]]:
+    """Reduce ``(P, Q)`` to ``C = L^{-1} Q L^{-T}`` with optional Jacobi scaling."""
+    P_sym, Q_sym = ensure_sym(P), ensure_sym(Q)
+    d = d_inv = None
+    if precond:
+        # Jacobi diagonal congruence preconditioning (Appendix E.2)
+        diag_floor = get_epsilon(P_sym.dtype, "eigval_sqrt")
+        d_inv = P_sym.diagonal(dim1=-2, dim2=-1).clamp_min(diag_floor).sqrt()
+        d = d_inv.reciprocal()
+        scale = d.unsqueeze(-1) * d.unsqueeze(-2)
+        P_sym, Q_sym = P_sym * scale, Q_sym * scale
+
+    L = torch.linalg.cholesky(P_sym)
+    X = torch.linalg.solve_triangular(L, Q_sym, upper=False)
+    C = ensure_sym(torch.linalg.solve_triangular(L.mT, X, upper=True, left=False))
+    return L, C, d, d_inv
+
+
 def _gevd(
     P: torch.Tensor,
     Q: torch.Tensor,
@@ -46,32 +66,17 @@ def _gevd(
     compute_B: bool = True,
 ) -> Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]:
     """Generalized eigendecomposition ``Q B = P B Λ`` with ``P = A^T A``, ``B = A^{-1}``."""
-    P_sym = ensure_sym(P)
-    Q_sym = ensure_sym(Q)
-
-    if precond:
-        # Jacobi diagonal congruence preconditioning (Appendix E.2)
-        diag_floor = get_epsilon(P_sym.dtype, "eigval_sqrt")
-        d_inv = P_sym.diagonal(dim1=-2, dim2=-1).clamp_min(diag_floor).sqrt()
-        d = d_inv.reciprocal()
-        P_work = P_sym * d.unsqueeze(-1) * d.unsqueeze(-2)
-        Q_work = Q_sym * d.unsqueeze(-1) * d.unsqueeze(-2)
-    else:
-        P_work, Q_work = P_sym, Q_sym
-
-    L = torch.linalg.cholesky(P_work)
-    X = torch.linalg.solve_triangular(L, Q_work, upper=False)
-    C = ensure_sym(torch.linalg.solve_triangular(L.mT, X, upper=True, left=False))
+    L, C, d, d_inv = _cholesky_reduce(P, Q, precond=precond)
     lam, U = torch.linalg.eigh(C)
 
     A = (L @ U).mT
-    if precond:
+    if d_inv is not None:
         A = A * d_inv.unsqueeze(-2)
 
     B = None
     if compute_B:
         B = torch.linalg.solve_triangular(L.mT, U, upper=True)
-        if precond:
+        if d is not None:
             B = d.unsqueeze(-1) * B
 
     return lam, A, B
@@ -81,18 +86,7 @@ def _gevd_eigvals(
     P: torch.Tensor, Q: torch.Tensor, *, precond: bool = False
 ) -> torch.Tensor:
     """Compute generalized eigenvalues of ``(Q, P)`` without eigenvectors."""
-    P_sym = ensure_sym(P)
-    Q_sym = ensure_sym(Q)
-    if precond:
-        diag_floor = get_epsilon(P_sym.dtype, "eigval_sqrt")
-        d = P_sym.diagonal(dim1=-2, dim2=-1).clamp_min(diag_floor).rsqrt()
-        P_work = P_sym * d.unsqueeze(-1) * d.unsqueeze(-2)
-        Q_work = Q_sym * d.unsqueeze(-1) * d.unsqueeze(-2)
-    else:
-        P_work, Q_work = P_sym, Q_sym
-    L = torch.linalg.cholesky(P_work)
-    X = torch.linalg.solve_triangular(L, Q_work, upper=False)
-    C = ensure_sym(torch.linalg.solve_triangular(L.mT, X, upper=True, left=False))
+    _, C, _, _ = _cholesky_reduce(P, Q, precond=precond)
     return torch.linalg.eigvalsh(C)
 
 
@@ -104,6 +98,16 @@ def _psi_reconstruct(
     B: torch.Tensor, f_lam: torch.Tensor, A: torch.Tensor
 ) -> torch.Tensor:
     return (B * f_lam.to(dtype=B.dtype).unsqueeze(-2)) @ A
+
+
+def _phi_Z_general(
+    lam: torch.Tensor, f_lam: torch.Tensor, K: torch.Tensor
+) -> torch.Tensor:
+    """General Proposition 2 ``Z_ij = 0.5 * ((f_i + f_j) - (λ_i + λ_j) K_ij)``."""
+    return 0.5 * (
+        (f_lam.unsqueeze(-1) + f_lam.unsqueeze(-2))
+        - (lam.unsqueeze(-1) + lam.unsqueeze(-2)) * K
+    )
 
 
 def _gevd_phi_backward(
@@ -126,12 +130,8 @@ def _gevd_phi_backward(
     )
     grad_P = None
     if needs_grad_P:
-        if Z is None:
-            Z = 0.5 * (
-                (f_lam.unsqueeze(-1) + f_lam.unsqueeze(-2))
-                - (lam.unsqueeze(-1) + lam.unsqueeze(-2)) * K
-            )
-        grad_P = ensure_sym(B @ (Z * J) @ B.mT).sum_to_size(P_shape)
+        Z_eff = _phi_Z_general(lam, f_lam, K) if Z is None else Z
+        grad_P = ensure_sym(B @ (Z_eff * J) @ B.mT).sum_to_size(P_shape)
     return grad_P, grad_Q, J
 
 
@@ -186,11 +186,7 @@ def _sqrt_Z_clamped(
     threshold = get_epsilon(lam.dtype, "eigval_sqrt")
     Z_exact = (f_lam.unsqueeze(-1) * f_lam.unsqueeze(-2)) * K
     lo = torch.minimum(lam.unsqueeze(-1), lam.unsqueeze(-2))
-    Z_general = 0.5 * (
-        (f_lam.unsqueeze(-1) + f_lam.unsqueeze(-2))
-        - (lam.unsqueeze(-1) + lam.unsqueeze(-2)) * K
-    )
-    return torch.where(lo > threshold, Z_exact, Z_general)
+    return torch.where(lo > threshold, Z_exact, _phi_Z_general(lam, f_lam, K))
 
 
 # --- Unified autograd Functions ---
@@ -201,6 +197,12 @@ def _needs_grad(ctx, *indices: int) -> bool:
     if torch.compiler.is_compiling():
         return True
     return any(ctx.needs_input_grad[i] for i in indices)
+
+
+def _eval_loewner(ctx, lam: torch.Tensor, f_lam: torch.Tensor) -> torch.Tensor:
+    if ctx.loewner_fn is not None:
+        return ctx.loewner_fn(lam)
+    return loewner_generic(lam, f_lam, ctx.deriv(lam))
 
 
 class _GEVDPhi(Function):
@@ -240,11 +242,7 @@ class _GEVDPhi(Function):
     @staticmethod
     def backward(ctx, grad_output):
         lam, A, B, f_lam = ctx.saved_tensors
-        K = (
-            ctx.loewner_fn(lam)
-            if ctx.loewner_fn is not None
-            else loewner_generic(lam, f_lam, ctx.deriv(lam))
-        )
+        K = _eval_loewner(ctx, lam, f_lam)
         Z = (
             ctx.z_fn(lam, f_lam, K)
             if (ctx.z_fn is not None and ctx.needs_input_grad[0])
@@ -370,11 +368,7 @@ class _GEVDPsi(Function):
     @staticmethod
     def backward(ctx, grad_output):
         lam, A, B, f_lam = ctx.saved_tensors
-        K = (
-            ctx.loewner_fn(lam)
-            if ctx.loewner_fn is not None
-            else loewner_generic(lam, f_lam, ctx.deriv(lam))
-        )
+        K = _eval_loewner(ctx, lam, f_lam)
         grad_P, grad_Q = _gevd_psi_backward(
             grad_output,
             lam,

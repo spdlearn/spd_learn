@@ -43,6 +43,33 @@ def _needs_clamp_check(
     return True
 
 
+def _clamped_pairs(
+    s: torch.Tensor,
+    threshold: Optional[Union[float, torch.Tensor]],
+) -> Tuple[
+    bool,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+]:
+    """Return ordered pairs and (when needed) clamped spectrum/differences."""
+    clamp = _needs_clamp_check(s, threshold)
+    hi, lo, diff = _ordered_pairs(s)
+    is_eq = diff == 0
+    safe_diff = torch.where(is_eq, 1.0, diff)
+    if clamp:
+        assert threshold is not None
+        s_c = s.clamp(min=threshold)
+        lo_c = lo.clamp(min=threshold)
+        diff_c = hi.clamp(min=threshold) - lo_c
+    else:
+        s_c, lo_c, diff_c = s, lo, diff
+    return clamp, hi, is_eq, safe_diff, s_c, lo_c, diff_c
+
+
 def _apply_clamp_scale(
     base: torch.Tensor,
     s: torch.Tensor,
@@ -91,19 +118,7 @@ def loewner_log(
     :math:`\log(\max(\lambda, \tau))` with subgradient ``0`` for
     :math:`\lambda \le \tau`.
     """
-    clamp = _needs_clamp_check(s, threshold)
-    hi, lo, diff = _ordered_pairs(s)
-    is_eq = diff == 0
-    safe_diff = torch.where(is_eq, 1.0, diff)
-
-    if clamp:
-        assert threshold is not None
-        s_c = s.clamp(min=threshold)
-        hi_c = hi.clamp(min=threshold)
-        lo_c = lo.clamp(min=threshold)
-        diff_c = hi_c - lo_c
-    else:
-        s_c, lo_c, diff_c = s, lo, diff
+    clamp, hi, is_eq, safe_diff, s_c, lo_c, diff_c = _clamped_pairs(s, threshold)
 
     w = diff_c / lo_c
     use_log1p = torch.isfinite(w)
@@ -134,10 +149,13 @@ def loewner_sqrt(
     if clamp:
         assert threshold is not None
         rt = s.clamp(min=threshold).sqrt()
-        base = (rt.unsqueeze(-1) + rt.unsqueeze(-2)).reciprocal()
-        return _apply_clamp_scale(base, s, threshold)
-    rt = s.sqrt()
-    return (rt.unsqueeze(-1) + rt.unsqueeze(-2)).reciprocal()
+    else:
+        rt = s.sqrt()
+    base = (rt.unsqueeze(-1) + rt.unsqueeze(-2)).reciprocal()
+    if not clamp:
+        return base
+    assert threshold is not None
+    return _apply_clamp_scale(base, s, threshold)
 
 
 def loewner_inv_sqrt(
@@ -187,29 +205,13 @@ def loewner_power(
         p_1d = p_raw
         p = p_raw
 
-    clamp = _needs_clamp_check(s, threshold)
-    a = s.unsqueeze(-1)
-    b = s.unsqueeze(-2)
-    hi = torch.maximum(a, b)
-    lo = torch.minimum(a, b)
-    diff = hi - lo
-    is_eq = diff == 0
-    safe_diff = torch.where(is_eq, 1.0, diff)
-
-    if clamp:
-        assert threshold is not None
-        s_c = s.clamp(min=threshold)
-        hi_c = hi.clamp(min=threshold)
-        lo_c = lo.clamp(min=threshold)
-        diff_c = hi_c - lo_c
-    else:
-        s_c, lo_c, diff_c = s, lo, diff
+    clamp, hi, is_eq, safe_diff, s_c, lo_c, diff_c = _clamped_pairs(s, threshold)
 
     # Evaluate s_c^p and p*s_c^(p-1) in O(n) on the 1-D spectrum.
     s_pow = s_c.pow(p_1d)
     sp_a = s_pow.unsqueeze(-1)
     sp_b = s_pow.unsqueeze(-2)
-    a_ge_b = a >= b
+    a_ge_b = s.unsqueeze(-1) >= s.unsqueeze(-2)
     lo_pow = torch.where(a_ge_b, sp_b, sp_a)
     hi_pow = torch.where(a_ge_b, sp_a, sp_b)
 
