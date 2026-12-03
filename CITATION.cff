@@ -33,7 +33,7 @@ keywords:
   - neuroimaging
   - pytorch
 
-# Community software authors (grows over time with contributors; used by Zenodo)
+# Community software authors (grows over time with code contributors; used by Zenodo)
 authors:
   - family-names: Aristimunha
     given-names: Bruno
@@ -54,9 +54,6 @@ authors:
   - family-names: Kobler
     given-names: Reinmar
     orcid: "https://orcid.org/0000-0003-4007-279X"
-  - family-names: Congedo
-    given-names: Marco
-    affiliation: "GIPSA-lab, University Grenoble-Alpes, CNRS, Grenoble-INP"
 
 # Fixed SPD Learn paper citation (GitHub's "Cite this repository" exports this
 # entry; `type: generic` maps to @misc in BibTeX until a journal DOI is issued,
