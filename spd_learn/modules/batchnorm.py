@@ -20,6 +20,7 @@ from ..functional import (
     mean_harmonic,
     mean_poweuclid,
 )
+from ..functional.backend import use_kernel_forward_from_hub
 from ..functional.batchnorm import (
     frechet_mean,
     spd_centering,
@@ -36,6 +37,7 @@ from ..functional.numerical import numerical_config
 from .manifold import PositiveDefiniteScalar, SymmetricPositiveDefinite
 
 
+@use_kernel_forward_from_hub("SPDBatchNormMean")
 class SPDBatchNormMean(nn.Module):
     r"""Riemannian Batch Normalization for SPD Matrices (Mean-only).
 
@@ -245,6 +247,7 @@ class SPDBatchNormMean(nn.Module):
         return output
 
 
+@use_kernel_forward_from_hub("SPDBatchNormMeanVar")
 class SPDBatchNormMeanVar(nn.Module):
     r"""SPD Batch Normalization (Mean and Variance).
 

@@ -15,29 +15,18 @@ from .autograd import (
     modeig_backward,
     modeig_forward,
 )
-from .backend import _try_backend
+from .backend import dispatch_spectral
 from .numerical import get_epsilon, numerical_config
 from .utils import ensure_sym
 
 
-class _SpectralOp:
-    """Base dispatcher for spectral ops with pluggable backend hooks.
-
-    Not a direct :class:`torch.autograd.Function` subclass because TorchDynamo
-    intercepts ``Function.apply`` directly and would bypass a Python override.
-    Instead, ``__init_subclass__`` synthesizes an internal autograd
-    ``Function`` from the subclass's ``forward`` and ``backward`` methods and
-    delegates to it whenever no spectral backend handles the call.
-    """
-
-    _backend_op: str
-    _default_fn: type[Function]
+class SpectralOp:
+    """Autograd spectral operator base with optional backend dispatch."""
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
-        cls._backend_op = cls.__name__
-        cls._default_fn = type(
-            f"_{cls.__name__}_fn",
+        cls._fn = type(
+            cls.__name__,
             (Function,),
             {
                 "__module__": cls.__module__,
@@ -46,17 +35,10 @@ class _SpectralOp:
             },
         )
 
-    def __new__(cls, *args, **kwargs):
-        raise RuntimeError(
-            f"Cannot instantiate {cls.__name__}; call {cls.__name__}.apply(...) instead."
-        )
-
     @classmethod
     def apply(cls, *args):
-        result = _try_backend(cls._backend_op, *args)
-        if result is not NotImplemented:
-            return result
-        return cls._default_fn.apply(*args)
+        res = dispatch_spectral(cls.__name__, *args)
+        return cls._fn.apply(*args) if res is NotImplemented else res
 
 
 def softplus(s):
@@ -96,7 +78,7 @@ def inv_softplus(s):
     return torch.log2(torch.pow(2.0, s) - 1.0)
 
 
-class matrix_softplus(_SpectralOp):
+class matrix_softplus(SpectralOp):
     r"""
     Matrix (scaled) SoftPlus of a symmetric matrix.
     It is scaled so that: f(0) = 1, f(x) -> 0 as x -> -inf and
@@ -135,7 +117,7 @@ class matrix_softplus(_SpectralOp):
         )
 
 
-class matrix_inv_softplus(_SpectralOp):
+class matrix_inv_softplus(SpectralOp):
     r"""
     Matrix inverse (scaled) SoftPlus of a symmetric matrix.
 
@@ -172,7 +154,7 @@ class matrix_inv_softplus(_SpectralOp):
         )
 
 
-class matrix_log(_SpectralOp):
+class matrix_log(SpectralOp):
     r"""Matrix logarithm of a symmetric matrix.
 
     This function computes the matrix logarithm of a symmetric matrix.
@@ -272,14 +254,10 @@ class matrix_log(_SpectralOp):
 
     @classmethod
     def apply(cls, X, clamp_min=None):
-        if clamp_min is None:
-            return super().apply(X)
-        # The ``matrix_log(X)`` backend hook has no eigenvalue floor; the default
-        # path still dispatches its eigendecomposition through the backend.
-        return cls._default_fn.apply(X, clamp_min)
+        return super().apply(X) if clamp_min is None else cls._fn.apply(X, clamp_min)
 
 
-class matrix_exp(_SpectralOp):
+class matrix_exp(SpectralOp):
     r"""Matrix exponential of a symmetric matrix.
 
     This function computes the matrix exponential of a symmetric matrix.
@@ -338,7 +316,7 @@ class matrix_exp(_SpectralOp):
         return modeig_backward(grad_output, s, U, s_modified, matrix_exp.derivative)
 
 
-class clamp_eigvals(_SpectralOp):
+class clamp_eigvals(SpectralOp):
     """Rectification of the eigenvalues of a symmetric matrix.
 
     This function computes the regularized matrix logarithm of a symmetric
@@ -396,7 +374,7 @@ class clamp_eigvals(_SpectralOp):
         ), None
 
 
-class abs_eigvals(_SpectralOp):
+class abs_eigvals(SpectralOp):
     """Absolute value of the eigenvalues of a symmetric matrix.
 
     This function applies the absolute value function to the eigenvalues of a
@@ -433,7 +411,7 @@ class abs_eigvals(_SpectralOp):
         return modeig_backward(grad_output, s, U, s_modified, abs_eigvals.derivative)
 
 
-class matrix_power(_SpectralOp):
+class matrix_power(SpectralOp):
     """Computes the matrix power.
 
     This function computes the matrix power of a symmetric matrix `X` via
@@ -522,7 +500,7 @@ class matrix_power(_SpectralOp):
         return grad_X, grad_exponent
 
 
-class matrix_sqrt(_SpectralOp):
+class matrix_sqrt(SpectralOp):
     """Matrix square root.
 
     This function computes the matrix square root of a symmetric positive
@@ -570,7 +548,7 @@ class matrix_sqrt(_SpectralOp):
         return modeig_backward(grad_output, s, U, s_modified, matrix_sqrt.derivative)
 
 
-class matrix_inv_sqrt(_SpectralOp):
+class matrix_inv_sqrt(SpectralOp):
     """Inverse matrix square root.
 
     This function computes the inverse of the matrix square root of a symmetric
@@ -613,7 +591,7 @@ class matrix_inv_sqrt(_SpectralOp):
         )
 
 
-class matrix_sqrt_inv(_SpectralOp):
+class matrix_sqrt_inv(SpectralOp):
     """Matrix square root and inverse matrix square root.
 
     This function computes the matrix square root and its inverse for a

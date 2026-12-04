@@ -341,15 +341,18 @@ enabling gradient computation through these potentially complex steps.
 
 Spectral Backends
 -----------------
-Minimal pluggable backend hooks for optional accelerator packages (such as
-fused CUDA spectral kernels or sync-free eigensolvers).
+Hugging Face ``kernels`` layer hooks and minimal spectral backend dispatch.
 
 .. autosummary::
    :toctree: generated/backend
 
+   use_kernel_forward_from_hub
    set_spectral_backend
    get_spectral_backend
    spectral_backend
+   dispatch_spectral
+   eigh
+   eigvalsh
 
 
 Batch Normalization Operations

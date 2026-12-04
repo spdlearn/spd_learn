@@ -19,10 +19,11 @@ from ..functional.autograd import (
     matrix_exp_func,
     matrix_log_func,
 )
-from ..functional.backend import _try_backend
+from ..functional.backend import dispatch_spectral, use_kernel_forward_from_hub
 from ..functional.numerical import get_epsilon
 
 
+@use_kernel_forward_from_hub("ReEig")
 class ReEig(nn.Module):
     r"""Rectified Eigenvalue Layer (ReEig).
 
@@ -144,52 +145,23 @@ class ReEig(nn.Module):
     def __init__(self, threshold=None, autograd=False, device=None, dtype=None):
         super().__init__()
         self._use_dynamic_threshold = threshold is None
-        if threshold is None:
-            # Will be computed dynamically based on input dtype
-            self.register_buffer(
-                "threshold_", torch.tensor(0.0, device=device, dtype=dtype)
-            )
-            self._threshold_value = 0.0
-        else:
-            if isinstance(threshold, torch.Tensor):
-                threshold_buf = (
-                    threshold.detach().to(device=device, dtype=dtype).clone()
-                )
-            else:
-                threshold_buf = torch.tensor(threshold, device=device, dtype=dtype)
-            self.register_buffer("threshold_", threshold_buf)
-            self._threshold_value = (
-                float(threshold)
-                if threshold_buf.device.type == "meta"
-                else float(threshold_buf.item())
-            )
-        self.register_load_state_dict_post_hook(_cache_threshold_value)
+        val = 0.0 if threshold is None else threshold
+        buf = (
+            val.detach().to(device=device, dtype=dtype).clone()
+            if isinstance(val, torch.Tensor)
+            else torch.tensor(val, device=device, dtype=dtype)
+        )
+        self.register_buffer("threshold_", buf)
         self.autograd_ = autograd
 
-    def _apply(self, fn, recurse=True):
-        out = super()._apply(fn, recurse=recurse)
-        if not self._use_dynamic_threshold and self.threshold_.device.type != "meta":
-            self._threshold_value = float(self.threshold_.item())
-        return out
-
     def _get_threshold(self, X: torch.Tensor) -> torch.Tensor:
-        """Get the threshold as a tensor on ``X``'s device and dtype.
-
-        Retained for backwards compatibility; :meth:`forward` uses
-        :meth:`_get_threshold_value` to avoid device allocations and host syncs.
-        """
-        target_dtype = X.real.dtype if X.is_complex() else X.dtype
+        """Get the threshold as a tensor on ``X``'s device and dtype."""
+        dtype = X.real.dtype if X.is_complex() else X.dtype
         if self._use_dynamic_threshold:
-            threshold_value = get_epsilon(target_dtype, "eigval_clamp")
-            return torch.tensor(threshold_value, device=X.device, dtype=target_dtype)
-        return self.threshold_.to(device=X.device, dtype=target_dtype)
-
-    def _get_threshold_value(self, X: torch.Tensor) -> float:
-        """Return the scalar threshold without allocating or syncing on CUDA."""
-        if self._use_dynamic_threshold:
-            target_dtype = X.real.dtype if X.is_complex() else X.dtype
-            return float(get_epsilon(target_dtype, "eigval_clamp"))
-        return self._threshold_value
+            return torch.full(
+                (), get_epsilon(dtype, "eigval_clamp"), device=X.device, dtype=dtype
+            )
+        return self.threshold_.to(device=X.device, dtype=dtype)
 
     def forward(self, X: torch.Tensor) -> torch.Tensor:
         """Forward pass of the ReEig layer.
@@ -204,12 +176,18 @@ class ReEig(nn.Module):
         torch.Tensor
             The output matrix with rectified eigenvalues.
         """
-        threshold = self._get_threshold_value(X)
+        dtype = X.real.dtype if X.is_complex() else X.dtype
+        threshold = (
+            float(get_epsilon(dtype, "eigval_clamp"))
+            if self._use_dynamic_threshold
+            else self.threshold_.to(device=X.device, dtype=dtype)
+        )
         if self.autograd_:
             return clamp_eigvals_func(X, threshold)
         return clamp_eigvals.apply(X, threshold)
 
 
+@use_kernel_forward_from_hub("LogEig")
 class LogEig(nn.Module):
     r"""Logarithmic Eigenvalue Layer (LogEig).
 
@@ -345,19 +323,21 @@ class LogEig(nn.Module):
             The vectorized output in the tangent space.
         """
         if not self._use_autograd and self.upper and clamp_min is None:
-            X_log = _try_backend("matrix_log_upper", X, preserve_norm=True, upper=True)
-            if X_log is NotImplemented:
-                X_log = sym_to_upper(matrix_log.apply(X))
-        else:
-            if self._use_autograd:
-                X_log = matrix_log_func(X, clamp_min)
-            else:
-                X_log = matrix_log.apply(X, clamp_min)
+            X_log = dispatch_spectral(
+                "matrix_log_upper", X, preserve_norm=True, upper=True
+            )
+            if X_log is not NotImplemented:
+                return X_log.to(device=self.device)
 
-            if self.upper:
-                X_log = sym_to_upper(X_log)
-            elif self.flatten:
-                X_log = X_log.flatten(start_dim=-2)
+        X_log = (
+            matrix_log_func(X, clamp_min)
+            if self._use_autograd
+            else matrix_log.apply(X, clamp_min)
+        )
+        if self.upper:
+            X_log = sym_to_upper(X_log)
+        elif self.flatten:
+            X_log = X_log.flatten(start_dim=-2)
 
         return X_log.to(device=self.device)
 
@@ -384,6 +364,7 @@ class _ReEigLogEigSequential(nn.Sequential):
         return super().forward(input)
 
 
+@use_kernel_forward_from_hub("ExpEig")
 class ExpEig(nn.Module):
     r"""Exponential Eigenvalue Layer (ExpEig).
 
@@ -496,12 +477,3 @@ class ExpEig(nn.Module):
 def _cache_autograd_backend(module, incompatible_keys):
     """Read the checkpoint's backend flag once, outside the forward hot path."""
     module._use_autograd = bool(module.autograd_)
-
-
-def _cache_threshold_value(module, incompatible_keys):
-    """Read the checkpoint's ReEig threshold once, outside the forward hot path."""
-    if module.threshold_.device.type == "meta":
-        return
-    val = float(module.threshold_.item())
-    module._threshold_value = val
-    module._use_dynamic_threshold = val == 0.0

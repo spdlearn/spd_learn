@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 import torch
 
-from .backend import _eigh
+from .backend import eigh
 from .numerical import get_epsilon, get_loewner_threshold
 from .utils import ensure_sym
 
@@ -34,7 +34,7 @@ def modeig_forward(X, applied_fct, *args):
         Modified eigenvalues after applying the function.
 
     """
-    s, U = _eigh(X)
+    s, U = eigh(X)
     s_modified = applied_fct(s, *args)
     scaled = U * s_modified.to(dtype=X.dtype).unsqueeze(-2)
     if X.is_cuda:

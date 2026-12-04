@@ -8,18 +8,9 @@ from math import isfinite, isqrt
 
 import torch
 
-from .backend import _try_backend
+from .backend import dispatch_spectral
 from .core import clamp_eigvals, matrix_exp, matrix_log, sym_to_upper, vec_to_sym
 from .numerical import numerical_config
-
-
-def _should_validate_spd(
-    tensor: torch.Tensor, *, check_spd: bool | None = None
-) -> bool:
-    """Return whether runtime value and spectrum SPD checks should execute."""
-    if check_spd is not None:
-        return bool(check_spd)
-    return tensor.device.type == "cpu" or numerical_config.strict_spd_check
 
 
 def triangular_dimension(matrix_size: int) -> int:
@@ -44,15 +35,21 @@ def triangular_dimension(matrix_size: int) -> int:
     return matrix_size * (matrix_size + 1) // 2
 
 
-def _check_real_finite(x: torch.Tensor, *, validate_values: bool = True) -> None:
+def _check_real_finite(x: torch.Tensor, check_spd: bool | None = None) -> bool:
     if x.dtype not in (torch.float32, torch.float64):
         raise TypeError("SPDTransNet supports real float32 and float64 tensors")
     if x.numel() == 0:
         raise ValueError(
             "Empty inputs are not supported by SPDTransNet coordinate maps"
         )
-    if validate_values and not torch.isfinite(x).all():
+    validate = (
+        (x.device.type == "cpu" or numerical_config.strict_spd_check)
+        if check_spd is None
+        else bool(check_spd)
+    )
+    if validate and not torch.isfinite(x).all():
         raise ValueError("input must be finite")
+    return validate
 
 
 def spd_to_log_tokens(
@@ -76,11 +73,6 @@ def spd_to_log_tokens(
         Explicit eigenvalue floor before the logarithm; None disables it.
     matrix_scale : float, default=1.0
         Positive matrix multiplier before the logarithm.
-    check_spd : bool or None, default=None
-        Whether to run value, symmetry, and spectrum validation. When ``None``,
-        validation runs on CPU or when
-        ``numerical_config.strict_spd_check=True``, and is skipped on non-CPU
-        accelerators so training hot paths avoid host synchronization.
 
     Returns
     -------
@@ -92,8 +84,7 @@ def spd_to_log_tokens(
     Scaling precedes flooring and the logarithm. An explicit floor is lossy;
     the host numerical log floor also applies.
     """
-    validate = _should_validate_spd(x, check_spd=check_spd)
-    _check_real_finite(x, validate_values=validate)
+    validate = _check_real_finite(x, check_spd)
     if x.ndim < 2 or x.shape[-1] != x.shape[-2] or x.shape[-1] < 1:
         raise ValueError("expected nonempty square matrices on the last two axes")
     if not isfinite(matrix_scale) or matrix_scale <= 0:
@@ -102,15 +93,14 @@ def spd_to_log_tokens(
         not isfinite(eigenvalue_floor) or eigenvalue_floor <= 0
     ):
         raise ValueError("eigenvalue_floor must be finite and positive, or None")
+    tolerance = 10 * torch.finfo(x.dtype).eps
     if validate:
-        tolerance = 10 * torch.finfo(x.dtype).eps
         scale = x.detach().abs().amax(dim=(-2, -1), keepdim=True)
         scale = scale.clamp_min(torch.finfo(x.dtype).tiny)
         if ((x - x.mT).abs() > tolerance * scale).any():
             raise ValueError("input matrices must be symmetric")
     x = (x + x.mT) * (0.5 * matrix_scale)
     if validate:
-        tolerance = 10 * torch.finfo(x.dtype).eps
         with torch.no_grad():
             spectrum = torch.linalg.eigvalsh(x)
             if eigenvalue_floor is None:
@@ -124,10 +114,14 @@ def spd_to_log_tokens(
                 )
     if eigenvalue_floor is not None:
         x = clamp_eigvals.apply(x, eigenvalue_floor)
-    out = _try_backend("matrix_log_upper", x, preserve_norm=preserve_norm, upper=True)
-    if out is not NotImplemented:
-        return out
-    return sym_to_upper(matrix_log.apply(x), preserve_norm=preserve_norm)
+    out = dispatch_spectral(
+        "matrix_log_upper", x, preserve_norm=preserve_norm, upper=True
+    )
+    return (
+        sym_to_upper(matrix_log.apply(x), preserve_norm=preserve_norm)
+        if out is NotImplemented
+        else out
+    )
 
 
 def log_tokens_to_spd(
@@ -147,10 +141,6 @@ def log_tokens_to_spd(
         Scale off-diagonal coordinates by sqrt(2).
     matrix_scale : float, default=1.0
         Positive matrix multiplier before the logarithm.
-    check_spd : bool or None, default=None
-        Whether to run finite-value validation on ``tokens``. When ``None``,
-        validation runs on CPU or when
-        ``numerical_config.strict_spd_check=True``.
 
     Returns
     -------
@@ -163,9 +153,7 @@ def log_tokens_to_spd(
     Use the same basis and scale as the forward map. Previously floored
     eigenvalues cannot be recovered.
     """
-    _check_real_finite(
-        tokens, validate_values=_should_validate_spd(tokens, check_spd=check_spd)
-    )
+    _check_real_finite(tokens, check_spd)
     if tokens.ndim < 1:
         raise ValueError("expected tokens with a final coordinate axis")
     d = tokens.shape[-1]
