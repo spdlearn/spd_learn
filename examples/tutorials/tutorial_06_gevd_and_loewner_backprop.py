@@ -114,7 +114,7 @@ except ImportError:
     HAS_SPD_OPS = False
 
 enable_style()
-torch.manual_seed(42)
+_ = torch.manual_seed(42)
 
 
 ######################################################################

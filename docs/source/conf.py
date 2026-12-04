@@ -236,6 +236,7 @@ html_theme_options = {
     # Note: We only specify auto_examples pattern; other pages use default sidebar
     "secondary_sidebar_items": {
         "user_guide": [],  # Remove secondary sidebar from user guide
+        "generated/auto_examples/tutorials/tutorial_06_gevd_and_loewner_backprop": [],
         "generated/auto_examples/**": [
             "page-toc",
             "sg_download_links",
