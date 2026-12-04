@@ -379,10 +379,12 @@ def arith_harm_geodesic(p, q, t=0.35):
         p,
         q,
         fn=lambda x: c * (1.0 + x).pow(1.0 - 2.0 * t) * x.pow(t),
-        deriv=lambda x: c
-        * (1.0 + x).pow(1.0 - 2.0 * t)
-        * x.pow(t)
-        * (t / x + (1.0 - 2.0 * t) / (1.0 + x)),
+        deriv=lambda x: (
+            c
+            * (1.0 + x).pow(1.0 - 2.0 * t)
+            * x.pow(t)
+            * (t / x + (1.0 - 2.0 * t) / (1.0 + x))
+        ),
     )
 
 
@@ -564,9 +566,9 @@ loewner_specs = [
         lambda s: loewner_power(s, 0.37),
         lambda a, b: (a.pow(0.37) - b.pow(0.37)) / (a - b),
         lambda x, y: (
-            (Decimal("0.37") * x.ln()).exp() - (Decimal("0.37") * y.ln()).exp()
-        )
-        / (x - y),
+            ((Decimal("0.37") * x.ln()).exp() - (Decimal("0.37") * y.ln()).exp())
+            / (x - y)
+        ),
         "D",
     ),
 ]
