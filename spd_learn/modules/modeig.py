@@ -156,7 +156,7 @@ class ReEig(nn.Module):
 
     def _get_threshold(self, X: torch.Tensor) -> torch.Tensor:
         """Get the threshold as a tensor on ``X``'s device and dtype."""
-        dtype = X.real.dtype if X.is_complex() else X.dtype
+        dtype = X.real.dtype if X.dtype.is_complex else X.dtype
         if self._use_dynamic_threshold:
             return torch.full(
                 (), get_epsilon(dtype, "eigval_clamp"), device=X.device, dtype=dtype
@@ -176,7 +176,7 @@ class ReEig(nn.Module):
         torch.Tensor
             The output matrix with rectified eigenvalues.
         """
-        dtype = X.real.dtype if X.is_complex() else X.dtype
+        dtype = X.real.dtype if X.dtype.is_complex else X.dtype
         threshold = (
             float(get_epsilon(dtype, "eigval_clamp"))
             if self._use_dynamic_threshold

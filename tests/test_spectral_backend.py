@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 
 import pytest
@@ -219,6 +220,7 @@ def test_reeig_thresholds_and_torch_compile_fullgraph():
 
     compiled = torch.compile(
         lambda m: sym_to_upper(matrix_exp.apply(matrix_log.apply(r_dyn(m)))),
+        backend="aot_eager" if sys.platform == "win32" else "inductor",
         fullgraph=True,
     )
     ref_default = sym_to_upper(matrix_exp.apply(matrix_log.apply(r_dyn(x))))
