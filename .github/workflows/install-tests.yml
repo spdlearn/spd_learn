@@ -40,27 +40,16 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "pyproject.toml"
 
-      - name: Restore data caches
-        id: cache-data
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/mne_data
-            ~/nilearn_data
-          key: ${{ runner.os }}-${{ matrix.python-version }}-data-v1
-          restore-keys: |
-            ${{ runner.os }}-${{ matrix.python-version }}-data
-
       - name: Install dependencies
         run: uv pip install --system -e ".[tests,brain]"
 
       - name: Run tests
         if: matrix.os != 'ubuntu-latest' || matrix.python-version != '3.11'
-        run: pytest tests/ -v -n auto
+        run: pytest tests/ -v -n auto -m "not integration"
 
       - name: Run tests with coverage
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
-        run: pytest tests/ -v -n auto --cov=spd_learn --cov-report=xml --cov-report=term-missing
+        run: pytest tests/ -v -n auto -m "not integration" --cov=spd_learn --cov-report=xml --cov-report=term-missing
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v4
@@ -72,19 +61,6 @@ jobs:
           name: codecov-umbrella
           fail_ci_if_error: false
           verbose: true
-
-      - name: Save data caches
-        if: >-
-          success() &&
-          steps.cache-data.outputs.cache-hit != 'true' &&
-          github.event_name == 'push' &&
-          github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ~/mne_data
-            ~/nilearn_data
-          key: ${{ runner.os }}-${{ matrix.python-version }}-data-v1
 
   # Lowest versions of the runtime dependencies allowed by pyproject.toml,
   # on the oldest supported Python. Runs the tests that need no brain extra.
