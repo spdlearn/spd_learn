@@ -147,7 +147,11 @@ def _project_to_spd_ball(x0: torch.Tensor, x: torch.Tensor, eps: float) -> torch
     AIRM metric, ensuring the result lies on the geodesic from `x0` to `x`.
     """
     dist = airm_distance(x0, x)
-    eps_t = torch.as_tensor(eps, dtype=dist.dtype, device=dist.device)
+    eps_t = (
+        eps.to(dtype=dist.dtype, device=dist.device)
+        if isinstance(eps, torch.Tensor)
+        else float(eps)
+    )
 
     if dist.ndim == 0:
         if dist > eps_t:

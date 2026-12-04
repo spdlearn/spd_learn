@@ -10,12 +10,14 @@ import torch.nn as nn
 from torch.nn.utils import parametrizations, parametrize
 
 from .. import init as spd_init
+from ..functional.backend import use_kernel_forward_from_hub
 from ..functional.bilinear import bimap_increase_dim, bimap_transform
 
 
 logger = logging.getLogger(__name__)
 
 
+@use_kernel_forward_from_hub("BiMap")
 class BiMap(nn.Module):
     r"""Bilinear Mapping Layer for SPD Matrices.
 

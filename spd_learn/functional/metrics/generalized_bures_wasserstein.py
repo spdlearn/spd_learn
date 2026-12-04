@@ -281,8 +281,12 @@ def gbw_distance(
         check_spd=check_spd,
     )
     value = torch.where((x == y).all(dim=(-2, -1)), torch.zeros_like(value), value)
-    scale = torch.as_tensor(power, dtype=value.dtype, device=value.device)
-    return value / scale**2 if squared else _safe_distance(value) / scale
+    scale = (
+        power.to(dtype=value.dtype, device=value.device)
+        if isinstance(power, torch.Tensor)
+        else float(power)
+    )
+    return value / (scale * scale) if squared else _safe_distance(value) / scale
 
 
 def bw_attention_mean(

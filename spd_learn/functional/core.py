@@ -1,5 +1,6 @@
 # Copyright (c) 2024-now SPD Learn Developers
 # SPDX-License-Identifier: BSD-3-Clause
+import numbers
 import warnings
 
 from math import sqrt
@@ -14,8 +15,30 @@ from .autograd import (
     modeig_backward,
     modeig_forward,
 )
+from .backend import dispatch_spectral
 from .numerical import get_epsilon, numerical_config
 from .utils import ensure_sym
+
+
+class SpectralOp:
+    """Autograd spectral operator base with optional backend dispatch."""
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        cls._fn = type(
+            cls.__name__,
+            (Function,),
+            {
+                "__module__": cls.__module__,
+                "forward": staticmethod(cls.forward),
+                "backward": staticmethod(cls.backward),
+            },
+        )
+
+    @classmethod
+    def apply(cls, *args):
+        res = dispatch_spectral(cls.__name__, *args)
+        return cls._fn.apply(*args) if res is NotImplemented else res
 
 
 def softplus(s):
@@ -55,7 +78,7 @@ def inv_softplus(s):
     return torch.log2(torch.pow(2.0, s) - 1.0)
 
 
-class matrix_softplus(Function):
+class matrix_softplus(SpectralOp):
     r"""
     Matrix (scaled) SoftPlus of a symmetric matrix.
     It is scaled so that: f(0) = 1, f(x) -> 0 as x -> -inf and
@@ -94,7 +117,7 @@ class matrix_softplus(Function):
         )
 
 
-class matrix_inv_softplus(Function):
+class matrix_inv_softplus(SpectralOp):
     r"""
     Matrix inverse (scaled) SoftPlus of a symmetric matrix.
 
@@ -131,7 +154,7 @@ class matrix_inv_softplus(Function):
         )
 
 
-class matrix_log(Function):
+class matrix_log(SpectralOp):
     r"""Matrix logarithm of a symmetric matrix.
 
     This function computes the matrix logarithm of a symmetric matrix.
@@ -229,8 +252,12 @@ class matrix_log(Function):
         )
         return grad_X, None
 
+    @classmethod
+    def apply(cls, X, clamp_min=None):
+        return super().apply(X) if clamp_min is None else cls._fn.apply(X, clamp_min)
 
-class matrix_exp(Function):
+
+class matrix_exp(SpectralOp):
     r"""Matrix exponential of a symmetric matrix.
 
     This function computes the matrix exponential of a symmetric matrix.
@@ -289,7 +316,7 @@ class matrix_exp(Function):
         return modeig_backward(grad_output, s, U, s_modified, matrix_exp.derivative)
 
 
-class clamp_eigvals(Function):
+class clamp_eigvals(SpectralOp):
     """Rectification of the eigenvalues of a symmetric matrix.
 
     This function computes the regularized matrix logarithm of a symmetric
@@ -347,7 +374,7 @@ class clamp_eigvals(Function):
         ), None
 
 
-class abs_eigvals(Function):
+class abs_eigvals(SpectralOp):
     """Absolute value of the eigenvalues of a symmetric matrix.
 
     This function applies the absolute value function to the eigenvalues of a
@@ -384,7 +411,7 @@ class abs_eigvals(Function):
         return modeig_backward(grad_output, s, U, s_modified, abs_eigvals.derivative)
 
 
-class matrix_power(Function):
+class matrix_power(SpectralOp):
     """Computes the matrix power.
 
     This function computes the matrix power of a symmetric matrix `X` via
@@ -397,7 +424,8 @@ class matrix_power(Function):
     exponent : float or torch.Tensor
         Exponent broadcastable to the eigenvalues, with shape `(..., n)`.
         Use shape `(..., 1)` for one exponent per matrix. Python scalars
-        are cast internally to a 0-d tensor.
+        are used directly, without creating a device tensor, to avoid a
+        host-to-device copy.
 
     Returns
     -------
@@ -432,14 +460,23 @@ class matrix_power(Function):
 
     @staticmethod
     def forward(ctx, X, exponent):
-        exponent = torch.as_tensor(exponent, dtype=X.dtype, device=X.device)
+        if isinstance(exponent, numbers.Real):
+            exponent = float(exponent)
+            ctx.exponent = exponent
+            exponent_tensor = None
+        else:
+            exponent = torch.as_tensor(exponent, dtype=X.dtype, device=X.device)
+            ctx.exponent = None
+            exponent_tensor = exponent
+
         output, s, U, s_modified = modeig_forward(X, matrix_power.applied_fct, exponent)
-        ctx.save_for_backward(s, U, s_modified, exponent)
+        ctx.save_for_backward(s, U, s_modified, exponent_tensor)
         return output
 
     @staticmethod
     def backward(ctx, grad_output):
-        s, U, s_modified, exponent = ctx.saved_tensors
+        s, U, s_modified, exponent_tensor = ctx.saved_tensors
+        exponent = exponent_tensor if exponent_tensor is not None else ctx.exponent
 
         needs_grad_X, needs_grad_exponent = ctx.needs_input_grad
         grad_eigenbasis = (
@@ -463,7 +500,7 @@ class matrix_power(Function):
         return grad_X, grad_exponent
 
 
-class matrix_sqrt(Function):
+class matrix_sqrt(SpectralOp):
     """Matrix square root.
 
     This function computes the matrix square root of a symmetric positive
@@ -511,7 +548,7 @@ class matrix_sqrt(Function):
         return modeig_backward(grad_output, s, U, s_modified, matrix_sqrt.derivative)
 
 
-class matrix_inv_sqrt(Function):
+class matrix_inv_sqrt(SpectralOp):
     """Inverse matrix square root.
 
     This function computes the inverse of the matrix square root of a symmetric
@@ -554,7 +591,7 @@ class matrix_inv_sqrt(Function):
         )
 
 
-class matrix_sqrt_inv(Function):
+class matrix_sqrt_inv(SpectralOp):
     """Matrix square root and inverse matrix square root.
 
     This function computes the matrix square root and its inverse for a

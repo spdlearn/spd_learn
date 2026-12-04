@@ -339,6 +339,22 @@ enabling gradient computation through these potentially complex steps.
    modeig_forward
 
 
+Spectral Backends
+-----------------
+Hugging Face ``kernels`` layer hooks and minimal spectral backend dispatch.
+
+.. autosummary::
+   :toctree: generated/backend
+
+   use_kernel_forward_from_hub
+   set_spectral_backend
+   get_spectral_backend
+   spectral_backend
+   dispatch_spectral
+   eigh
+   eigvalsh
+
+
 Batch Normalization Operations
 ------------------------------
 Functions for Riemannian batch normalization computations on SPD manifolds.

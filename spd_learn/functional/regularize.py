@@ -89,7 +89,7 @@ def ledoit_wolf(
 
 def shrinkage_covariance(
     X: Tensor,
-    alpha: Tensor,
+    alpha: float | Tensor,
     n_chans: int,
     identity: Optional[Tensor] = None,
 ) -> Tensor:
@@ -108,9 +108,9 @@ def shrinkage_covariance(
     ----------
     X : Tensor
         Batch of covariance matrices with shape `(..., n_chans, n_chans)`.
-    alpha : Tensor
-        Shrinkage intensity in range [0, 1]. Can be a scalar or broadcastable
-        with `X`.
+    alpha : float or Tensor
+        Shrinkage intensity in range [0, 1]. Can be a Python float, scalar
+        tensor, or tensor broadcastable with `X`.
     n_chans : int
         Number of channels (matrix dimension).
     identity : Tensor, optional

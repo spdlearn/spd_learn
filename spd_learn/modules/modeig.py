@@ -19,9 +19,11 @@ from ..functional.autograd import (
     matrix_exp_func,
     matrix_log_func,
 )
+from ..functional.backend import dispatch_spectral, use_kernel_forward_from_hub
 from ..functional.numerical import get_epsilon
 
 
+@use_kernel_forward_from_hub("ReEig")
 class ReEig(nn.Module):
     r"""Rectified Eigenvalue Layer (ReEig).
 
@@ -143,34 +145,23 @@ class ReEig(nn.Module):
     def __init__(self, threshold=None, autograd=False, device=None, dtype=None):
         super().__init__()
         self._use_dynamic_threshold = threshold is None
-        if threshold is None:
-            # Will be computed dynamically based on input dtype
-            self.register_buffer(
-                "threshold_", torch.tensor(0.0, device=device, dtype=dtype)
-            )
-        else:
-            self.register_buffer(
-                "threshold_", torch.tensor(threshold, device=device, dtype=dtype)
-            )
+        val = 0.0 if threshold is None else threshold
+        buf = (
+            val.detach().to(device=device, dtype=dtype).clone()
+            if isinstance(val, torch.Tensor)
+            else torch.tensor(val, device=device, dtype=dtype)
+        )
+        self.register_buffer("threshold_", buf)
         self.autograd_ = autograd
 
     def _get_threshold(self, X: torch.Tensor) -> torch.Tensor:
-        """Get the threshold for eigenvalue clamping.
-
-        Parameters
-        ----------
-        X : torch.Tensor
-            Input tensor (used for dtype).
-
-        Returns
-        -------
-        torch.Tensor
-            The threshold value.
-        """
+        """Get the threshold as a tensor on ``X``'s device and dtype."""
+        dtype = X.real.dtype if X.dtype.is_complex else X.dtype
         if self._use_dynamic_threshold:
-            threshold_value = get_epsilon(X.dtype, "eigval_clamp")
-            return torch.tensor(threshold_value, device=X.device, dtype=X.dtype)
-        return self.threshold_.to(device=X.device, dtype=X.dtype)
+            return torch.full(
+                (), get_epsilon(dtype, "eigval_clamp"), device=X.device, dtype=dtype
+            )
+        return self.threshold_.to(device=X.device, dtype=dtype)
 
     def forward(self, X: torch.Tensor) -> torch.Tensor:
         """Forward pass of the ReEig layer.
@@ -185,12 +176,18 @@ class ReEig(nn.Module):
         torch.Tensor
             The output matrix with rectified eigenvalues.
         """
-        threshold = self._get_threshold(X)
+        dtype = X.real.dtype if X.dtype.is_complex else X.dtype
+        threshold = (
+            float(get_epsilon(dtype, "eigval_clamp"))
+            if self._use_dynamic_threshold
+            else self.threshold_.to(device=X.device, dtype=dtype)
+        )
         if self.autograd_:
             return clamp_eigvals_func(X, threshold)
         return clamp_eigvals.apply(X, threshold)
 
 
+@use_kernel_forward_from_hub("LogEig")
 class LogEig(nn.Module):
     r"""Logarithmic Eigenvalue Layer (LogEig).
 
@@ -325,11 +322,18 @@ class LogEig(nn.Module):
         torch.Tensor
             The vectorized output in the tangent space.
         """
-        if self._use_autograd:
-            X_log = matrix_log_func(X, clamp_min)
-        else:
-            X_log = matrix_log.apply(X, clamp_min)
+        if not self._use_autograd and self.upper and clamp_min is None:
+            X_log = dispatch_spectral(
+                "matrix_log_upper", X, preserve_norm=True, upper=True
+            )
+            if X_log is not NotImplemented:
+                return X_log.to(device=self.device)
 
+        X_log = (
+            matrix_log_func(X, clamp_min)
+            if self._use_autograd
+            else matrix_log.apply(X, clamp_min)
+        )
         if self.upper:
             X_log = sym_to_upper(X_log)
         elif self.flatten:
@@ -360,6 +364,7 @@ class _ReEigLogEigSequential(nn.Sequential):
         return super().forward(input)
 
 
+@use_kernel_forward_from_hub("ExpEig")
 class ExpEig(nn.Module):
     r"""Exponential Eigenvalue Layer (ExpEig).
 
