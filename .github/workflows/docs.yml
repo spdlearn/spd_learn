@@ -35,11 +35,12 @@ jobs:
         uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python-version }}
+          activate-environment: true
           enable-cache: true
           cache-dependency-glob: "pyproject.toml"
 
       - name: Install dependencies
-        run: uv pip install --system -e ".[docs,brain]" "pytest<9.1" sybil
+        run: uv pip install -e ".[docs,brain]" "pytest<9.1" sybil
 
       - name: Test documentation code blocks
         run: pytest docs/ -v

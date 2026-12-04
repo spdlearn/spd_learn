@@ -37,11 +37,12 @@ jobs:
         uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python-version }}
+          activate-environment: true
           enable-cache: true
           cache-dependency-glob: "pyproject.toml"
 
       - name: Install dependencies
-        run: uv pip install --system -e ".[tests,brain]"
+        run: uv pip install -e ".[tests,brain]"
 
       - name: Run tests
         if: matrix.os != 'ubuntu-latest' || matrix.python-version != '3.11'
@@ -73,15 +74,16 @@ jobs:
         uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.11"
+          activate-environment: true
 
       - name: Install the package with its lowest direct dependencies
-        run: uv pip install --system --resolution lowest-direct -e .
+        run: uv pip install --resolution lowest-direct -e .
 
       - name: Install the test runner
-        run: uv pip install --system "pytest<9.1" pytest_cases
+        run: uv pip install "pytest<9.1" pytest_cases
 
       - name: Show resolved versions
-        run: uv pip list --system | grep -iE '^(torch|numpy|einops|pyriemann|scipy|scikit-learn|array-api-compat) '
+        run: uv pip list | grep -iE '^(torch|numpy|einops|pyriemann|scipy|scikit-learn|array-api-compat) '
 
       - name: Run tests
         run: pytest tests/ --ignore=tests/test_correctness.py -k "not braindecode"
@@ -99,6 +101,7 @@ jobs:
         uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.11"
+          activate-environment: true
           enable-cache: true
           cache-dependency-glob: "pyproject.toml"
 
@@ -114,7 +117,7 @@ jobs:
             ${{ runner.os }}-integration-data
 
       - name: Install dependencies
-        run: uv pip install --system -e ".[tests,brain]"
+        run: uv pip install -e ".[tests,brain]"
 
       - name: Run integration tests
         run: pytest tests/ -v -m integration --run-slow
