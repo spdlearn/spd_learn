@@ -14,6 +14,14 @@ from .autograd import (
     modeig_backward,
     modeig_forward,
 )
+from .loewner import (
+    loewner_exp,
+    loewner_generic,
+    loewner_inv_sqrt,
+    loewner_log,
+    loewner_power,
+    loewner_sqrt,
+)
 from .numerical import get_epsilon, numerical_config
 from .utils import ensure_sym
 
@@ -155,7 +163,9 @@ class matrix_log(Function):
     in the vector space after applying the matrix logarithm.
 
     This class adapts the backpropagation according to the chain rule
-    :cite:p:`ionescu2015matrix`, :cite:p:`huang2017riemannian`.
+    :cite:p:`ionescu2015matrix`, :cite:p:`huang2017riemannian`, using the
+    cancellation-free Loewner matrix formulation of :cite:p:`congedo2026newlook`
+    and ``ChainRulesSPD.jl`` :cite:p:`congedo2026chainrulesspd`.
 
     Parameters
     ----------
@@ -219,13 +229,25 @@ class matrix_log(Function):
                     UserWarning,
                 )
         ctx.save_for_backward(s, U, s_modified, clamp_min)
+        ctx.loewner_cancellation_free = numerical_config.loewner_cancellation_free
         return output
 
     @staticmethod
     def backward(ctx, grad_output):
         s, U, s_modified, clamp_min = ctx.saved_tensors
+        L = (
+            loewner_log(s, threshold=_matrix_log_threshold(s.dtype, clamp_min))
+            if ctx.loewner_cancellation_free
+            else None
+        )
         grad_X = modeig_backward(
-            grad_output, s, U, s_modified, matrix_log.derivative, clamp_min
+            grad_output,
+            s,
+            U,
+            s_modified,
+            matrix_log.derivative,
+            clamp_min,
+            loewner_matrix=L,
         )
         return grad_X, None
 
@@ -249,7 +271,9 @@ class matrix_exp(Function):
 
     This function is used to map matrices back to the SPD manifold after
     operations have been performed in the vector space using the matrix
-    logarithm.
+    logarithm. Backpropagation uses the cancellation-free exponential Loewner
+    matrix of :cite:p:`congedo2026newlook` and ``ChainRulesSPD.jl``
+    :cite:p:`congedo2026chainrulesspd`.
 
     Parameters
     ----------
@@ -281,12 +305,16 @@ class matrix_exp(Function):
     def forward(ctx, X):
         output, s, U, s_modified = modeig_forward(X, matrix_exp.applied_fct)
         ctx.save_for_backward(s, U, s_modified)
+        ctx.loewner_cancellation_free = numerical_config.loewner_cancellation_free
         return output
 
     @staticmethod
     def backward(ctx, grad_output):
         s, U, s_modified = ctx.saved_tensors
-        return modeig_backward(grad_output, s, U, s_modified, matrix_exp.derivative)
+        L = loewner_exp(s) if ctx.loewner_cancellation_free else None
+        return modeig_backward(
+            grad_output, s, U, s_modified, matrix_exp.derivative, loewner_matrix=L
+        )
 
 
 class clamp_eigvals(Function):
@@ -408,7 +436,10 @@ class matrix_power(Function):
     -----
     For numerical stability, eigenvalues are clamped to a minimum threshold
     before applying the power operation. This prevents NaN/Inf values for
-    fractional or negative exponents with small eigenvalues.
+    fractional or negative exponents with small eigenvalues. Backpropagation
+    uses the cancellation-free power Loewner matrix of
+    :cite:p:`congedo2026newlook` and ``ChainRulesSPD.jl``
+    :cite:p:`congedo2026chainrulesspd`.
 
     See Also
     --------
@@ -435,6 +466,7 @@ class matrix_power(Function):
         exponent = torch.as_tensor(exponent, dtype=X.dtype, device=X.device)
         output, s, U, s_modified = modeig_forward(X, matrix_power.applied_fct, exponent)
         ctx.save_for_backward(s, U, s_modified, exponent)
+        ctx.loewner_cancellation_free = numerical_config.loewner_cancellation_free
         return output
 
     @staticmethod
@@ -442,21 +474,39 @@ class matrix_power(Function):
         s, U, s_modified, exponent = ctx.saved_tensors
 
         needs_grad_X, needs_grad_exponent = ctx.needs_input_grad
+        grad_out = grad_output.to(U.dtype)
         grad_eigenbasis = (
-            U.mT @ (ensure_sym(grad_output) if needs_grad_X else grad_output) @ U
+            U.mT @ (ensure_sym(grad_out) if needs_grad_X else grad_out) @ U
         )
+        threshold = get_epsilon(s.dtype, "eigval_power")
         grad_X = None
         if needs_grad_X:
+            # Cancellation-free formula applies when opted in and exponent is shared
+            # across all eigenvalues of each matrix (scalar or trailing dim == 1).
+            use_exact_loewner = ctx.loewner_cancellation_free and (
+                exponent.ndim == 0 or exponent.shape[-1] == 1
+            )
+            L = (
+                loewner_power(s, exponent, threshold=threshold)
+                if use_exact_loewner
+                else None
+            )
             grad_X = _modeig_backward(
-                grad_eigenbasis, s, U, s_modified, matrix_power.derivative, exponent
+                grad_eigenbasis,
+                s,
+                U,
+                s_modified,
+                matrix_power.derivative,
+                exponent,
+                loewner_matrix=L,
             )
 
         grad_exponent = None
         if needs_grad_exponent:
-            threshold = get_epsilon(s.dtype, "eigval_power")
             diag_G = grad_eigenbasis.diagonal(dim1=-2, dim2=-1)
             exp_g = s_modified * torch.log(s.clamp(min=threshold))
-            # match the X-gradient: subgradient 0 at clamped eigenvalues
+            # Match the X-gradient: subgradient 0 at clamped eigenvalues to prevent
+            # exploding exponent gradients (e.g. tau^-0.5 * log(tau)) on near-singular inputs.
             exp_g = torch.where(s > threshold, exp_g, 0.0)
             grad_exponent = (diag_G * exp_g).sum_to_size(exponent.shape)
 
@@ -467,7 +517,9 @@ class matrix_sqrt(Function):
     """Matrix square root.
 
     This function computes the matrix square root of a symmetric positive
-    definite matrix `X` via Hermitian eigen decomposition.
+    definite matrix `X` via Hermitian eigen decomposition, with
+    cancellation-free Loewner backpropagation
+    :cite:p:`congedo2026newlook`, :cite:p:`congedo2026chainrulesspd`.
 
     Parameters
     ----------
@@ -503,19 +555,29 @@ class matrix_sqrt(Function):
     def forward(ctx, X):
         output, s, U, s_modified = modeig_forward(X, matrix_sqrt.applied_fct)
         ctx.save_for_backward(s, U, s_modified)
+        ctx.loewner_cancellation_free = numerical_config.loewner_cancellation_free
         return output
 
     @staticmethod
     def backward(ctx, grad_output):
         s, U, s_modified = ctx.saved_tensors
-        return modeig_backward(grad_output, s, U, s_modified, matrix_sqrt.derivative)
+        L = (
+            loewner_sqrt(s, threshold="eigval_sqrt")
+            if ctx.loewner_cancellation_free
+            else None
+        )
+        return modeig_backward(
+            grad_output, s, U, s_modified, matrix_sqrt.derivative, loewner_matrix=L
+        )
 
 
 class matrix_inv_sqrt(Function):
     """Inverse matrix square root.
 
     This function computes the inverse of the matrix square root of a symmetric
-    positive definite matrix `X` via Hermitian eigen decomposition.
+    positive definite matrix `X` via Hermitian eigen decomposition, with
+    cancellation-free Loewner backpropagation
+    :cite:p:`congedo2026newlook`, :cite:p:`congedo2026chainrulesspd`.
 
     Parameters
     ----------
@@ -544,13 +606,19 @@ class matrix_inv_sqrt(Function):
     def forward(ctx, X):
         output, s, U, s_modified = modeig_forward(X, matrix_inv_sqrt.applied_fct)
         ctx.save_for_backward(s, U, s_modified)
+        ctx.loewner_cancellation_free = numerical_config.loewner_cancellation_free
         return output
 
     @staticmethod
     def backward(ctx, grad_output):
         s, U, s_modified = ctx.saved_tensors
+        L = (
+            loewner_inv_sqrt(s, threshold="eigval_inv_sqrt")
+            if ctx.loewner_cancellation_free
+            else None
+        )
         return modeig_backward(
-            grad_output, s, U, s_modified, matrix_inv_sqrt.derivative
+            grad_output, s, U, s_modified, matrix_inv_sqrt.derivative, loewner_matrix=L
         )
 
 
@@ -589,16 +657,42 @@ class matrix_sqrt_inv(Function):
             scaled = scaled.contiguous()
         output_invsqrt = scaled @ U.mT
         ctx.save_for_backward(s, U, s_sqrt, s_invsqrt)
+        ctx.loewner_cancellation_free = numerical_config.loewner_cancellation_free
         return output_sqrt, output_invsqrt
 
     @staticmethod
     def backward(ctx, grad_output_sqrt, grad_output_invsqrt):
         s, U, s_sqrt, s_invsqrt = ctx.saved_tensors
-        return modeig_backward(
-            grad_output_sqrt, s, U, s_sqrt, matrix_sqrt.derivative
-        ) + modeig_backward(
-            grad_output_invsqrt, s, U, s_invsqrt, matrix_inv_sqrt.derivative
-        )
+        use_cf = ctx.loewner_cancellation_free
+        total_eig = None
+        for grad_out, s_mod, deriv_fn, loewner_fn, thresh in (
+            (
+                grad_output_sqrt,
+                s_sqrt,
+                matrix_sqrt.derivative,
+                loewner_sqrt,
+                "eigval_sqrt",
+            ),
+            (
+                grad_output_invsqrt,
+                s_invsqrt,
+                matrix_inv_sqrt.derivative,
+                loewner_inv_sqrt,
+                "eigval_inv_sqrt",
+            ),
+        ):
+            if grad_out is None:
+                continue
+            L = (
+                loewner_fn(s, threshold=thresh)
+                if use_cf
+                else loewner_generic(s, s_mod, deriv_fn(s), cancellation_free=False)
+            )
+            term = L * (U.mT @ ensure_sym(grad_out.to(U.dtype)) @ U)
+            total_eig = term if total_eig is None else total_eig + term
+        if total_eig is None:
+            return None
+        return U @ total_eig @ U.mT
 
 
 def sym_to_upper(X, preserve_norm=True, upper=True):

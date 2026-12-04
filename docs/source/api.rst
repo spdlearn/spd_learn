@@ -136,6 +136,7 @@ under congruence transformations.
 
    airm_distance
    airm_geodesic
+   airm_geometric_mean
    exp_map_airm
    log_map_airm
    spd_egrad2rgrad
@@ -329,14 +330,23 @@ Functional implementation of dropout specifically designed for SPD tensors.
 
 Autograd Helpers
 ----------------
-Custom forward and backward functions for operations like matrix eigen-decomposition,
-enabling gradient computation through these potentially complex steps.
+Custom forward and backward functions for spectral eigendecomposition,
+generalized eigendecomposition (GEVD), and cancellation-free Loewner matrices
+:cite:p:`congedo2026newlook`, :cite:p:`congedo2026chainrulesspd`.
 
 .. autosummary::
    :toctree: generated/autograd
 
    modeig_backward
    modeig_forward
+   gevd_phi
+   gevd_psi
+   loewner_exp
+   loewner_log
+   loewner_sqrt
+   loewner_inv_sqrt
+   loewner_power
+   loewner_generic
 
 
 Batch Normalization Operations

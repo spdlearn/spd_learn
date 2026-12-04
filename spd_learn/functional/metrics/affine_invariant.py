@@ -55,18 +55,17 @@ more details.
 
 import torch
 
-from ..core import (
-    matrix_exp,
-    matrix_inv_sqrt,
-    matrix_log,
-    matrix_power,
-    matrix_sqrt_inv,
+from ..gevd import (
+    _gevd_airm_distance,
+    _gevd_exp_map,
+    _gevd_geodesic,
+    _gevd_geomean,
+    _gevd_log_map,
 )
-from ..numerical import get_epsilon
 from ..utils import ensure_sym
 
 
-def airm_distance(A, B):
+def airm_distance(A, B, *, precond: bool = False):
     r"""Compute the geodesic distance under the Affine-Invariant Riemannian
     Metric (AIRM).
 
@@ -92,11 +91,19 @@ def airm_distance(A, B):
         SPD matrices with shape `(..., n, n)`.
     B : torch.Tensor
         SPD matrices with shape `(..., n, n)`. Must be broadcastable with `A`.
+    precond : bool, default=False
+        If True, apply Jacobi diagonal congruence preconditioning before
+        Cholesky reduction (Appendix E.2 of :cite:p:`congedo2026newlook`).
 
     Returns
     -------
     torch.Tensor
         Geodesic distances with shape `(...)`.
+
+    Notes
+    -----
+    Uses Cholesky-reduced GEVD (:cite:p:`congedo2026newlook`), which requires
+    ``A`` to be strictly symmetric positive definite.
 
     Examples
     --------
@@ -106,7 +113,7 @@ def airm_distance(A, B):
     >>> B = 2 * torch.eye(3)
     >>> d = airm_distance(A, B)
     >>> print(f"Distance: {d.item():.4f}")
-    Distance: 1.2012
+    Distance: 1.2006
 
     See Also
     --------
@@ -118,17 +125,14 @@ def airm_distance(A, B):
 
     References
     ----------
-    See :cite:p:`pennec2006riemannian`, :cite:p:`bhatia2007positive` for more details.
+    See :cite:p:`pennec2006riemannian`, :cite:p:`bhatia2007positive`,
+    :cite:p:`congedo2026newlook`, and :cite:p:`congedo2026chainrulesspd`
+    for more details.
     """
-    # Kept in spd_learn (not delegated): clamps eigenvalues for stability on
-    # ill-conditioned inputs, which pyriemann's distance_riemann does not.
-    Ainvsqrt = matrix_inv_sqrt.apply(A)
-    eigenvalues = torch.linalg.eigvalsh(Ainvsqrt @ B @ Ainvsqrt)
-    threshold = get_epsilon(eigenvalues.dtype, "eigval_log")
-    return eigenvalues.clamp(min=threshold).log().square().sum(dim=-1).sqrt()
+    return _gevd_airm_distance(A, B, precond=precond)
 
 
-def airm_geodesic(A, B, t):
+def airm_geodesic(A, B, t, *, precond: bool = False):
     r"""Geodesic interpolation on the SPD manifold under the Affine-Invariant
     Riemannian Metric (AIRM).
 
@@ -139,9 +143,13 @@ def airm_geodesic(A, B, t):
 
     .. math::
 
-        \gamma(t) = A^{1/2} (A^{-1/2} B A^{-1/2})^t A^{1/2}
+        \gamma(t) = A^{1/2} (A^{-1/2} B A^{-1/2})^t A^{1/2} = A^\top_{\text{gevd}} \Lambda^t A_{\text{gevd}}
 
-    for :math:`t \in [0, 1]`.
+    for :math:`t \in \mathbb{R}`. Computed via a single generalized
+    eigendecomposition (GEVD) and differentiated with the closed-form
+    backpropagation rule (Proposition 2) and cancellation-free Loewner matrix
+    (Appendix E.1) of :cite:p:`congedo2026newlook` (see also
+    ``ChainRulesSPD.jl``).
 
     Parameters
     ----------
@@ -152,8 +160,11 @@ def airm_geodesic(A, B, t):
     t : float or torch.Tensor
         Interpolation parameter. For `t = 0`, returns `A`.
         For `t = 1`, returns `B`. For `t = 0.5`, returns the geodesic midpoint
-        (Riemannian mean of two matrices). Tensor parameters must be
-        broadcastable to the batch shape.
+        (Riemannian geometric mean of two matrices). Tensor parameters must be
+        broadcastable to the batch shape and may require gradients.
+    precond : bool, default=False
+        If True, apply Jacobi diagonal congruence preconditioning before
+        Cholesky reduction (Appendix E.2 of :cite:p:`congedo2026newlook`).
 
     Returns
     -------
@@ -165,6 +176,8 @@ def airm_geodesic(A, B, t):
     The geodesic midpoint at :math:`t = 0.5` corresponds to the matrix geometric
     mean :math:`A \# B = A^{1/2}(A^{-1/2}BA^{-1/2})^{1/2}A^{1/2}`, which is the
     unique positive definite solution to the Riccati equation :math:`XA^{-1}X = B`.
+    Uses Cholesky-reduced GEVD (:cite:p:`congedo2026newlook`), which requires
+    ``A`` to be strictly symmetric positive definite.
 
     Examples
     --------
@@ -178,6 +191,7 @@ def airm_geodesic(A, B, t):
 
     See Also
     --------
+    :func:`airm_geometric_mean` : Dedicated midpoint (:math:`t = 0.5`).
     :func:`airm_distance` : Computes the geodesic distance under AIRM.
     :func:`exp_map_airm` : Riemannian exponential map under AIRM.
     :func:`~spd_learn.functional.metrics.bures_wasserstein_geodesic` : Geodesic under Bures-Wasserstein metric.
@@ -185,16 +199,72 @@ def airm_geodesic(A, B, t):
 
     References
     ----------
-    See :cite:p:`pennec2006riemannian`, :cite:p:`bhatia2007positive` for more details.
+    See :cite:p:`pennec2006riemannian`, :cite:p:`bhatia2007positive`,
+    :cite:p:`congedo2026newlook`, and :cite:p:`congedo2026chainrulesspd`
+    for more details.
     """
-    A, B = ensure_sym(A), ensure_sym(B)
-    A_sqrt, A_invsqrt = matrix_sqrt_inv.apply(A)
-    C = ensure_sym(A_invsqrt @ B @ A_invsqrt)
-    exponent = t.unsqueeze(-1) if torch.is_tensor(t) and t.ndim > 0 else t
-    return ensure_sym(A_sqrt @ matrix_power.apply(C, exponent) @ A_sqrt)
+    return _gevd_geodesic(A, B, t, precond=precond)
 
 
-def exp_map_airm(P, V, t=1.0):
+def airm_geometric_mean(A, B, *, precond: bool = False):
+    r"""Riemannian geometric mean of two SPD matrices under AIRM.
+
+    Computes the unique positive definite solution to the Riccati equation
+    :math:`X A^{-1} X = B`, equivalently the AIRM geodesic midpoint:
+
+    .. math::
+
+        A \# B = A^{1/2} (A^{-1/2} B A^{-1/2})^{1/2} A^{1/2}
+               = \varphi(\sqrt{\cdot}, A, B).
+
+    Evaluated via a single generalized eigendecomposition (GEVD) and
+    differentiated using the closed-form backpropagation rule (Proposition 2)
+    and exact rationalized square-root Loewner matrix (Appendix E.1) of
+    :cite:p:`congedo2026newlook` (see also ``ChainRulesSPD.jl``).
+
+    Parameters
+    ----------
+    A : torch.Tensor
+        First SPD matrix with shape `(..., n, n)`.
+    B : torch.Tensor
+        Second SPD matrix with shape `(..., n, n)`, broadcastable with `A`.
+    precond : bool, default=False
+        If True, apply Jacobi diagonal congruence preconditioning before
+        Cholesky reduction (Appendix E.2 of :cite:p:`congedo2026newlook`).
+
+    Returns
+    -------
+    torch.Tensor
+        Geometric mean :math:`A \# B` with shape `(..., n, n)`.
+
+    Notes
+    -----
+    Uses Cholesky-reduced GEVD (:cite:p:`congedo2026newlook`), which requires
+    ``A`` to be strictly symmetric positive definite.
+
+    Examples
+    --------
+    >>> import torch
+    >>> from spd_learn.functional.metrics import airm_geometric_mean
+    >>> A = torch.eye(3)
+    >>> B = 4 * torch.eye(3)
+    >>> mid = airm_geometric_mean(A, B)
+    >>> torch.allclose(mid, 2 * torch.eye(3))
+    True
+
+    See Also
+    --------
+    :func:`airm_geodesic` : General geodesic interpolation for arbitrary ``t``.
+
+    References
+    ----------
+    See :cite:p:`bhatia2007positive`, :cite:p:`congedo2026newlook`, and
+    :cite:p:`congedo2026chainrulesspd`.
+    """
+    return _gevd_geomean(A, B, precond=precond)
+
+
+def exp_map_airm(P, V, t=1.0, *, precond: bool = False):
     r"""Riemannian exponential map under the Affine-Invariant metric.
 
     Maps a tangent vector :math:`V` at base point :math:`P` to a point on the
@@ -205,9 +275,13 @@ def exp_map_airm(P, V, t=1.0):
     .. math::
 
         \text{Exp}_P(tV) = P^{1/2} \exp(t P^{-1/2} V P^{-1/2}) P^{1/2}
+                         = \varphi(\exp, P, tV)
 
     where :math:`\exp` denotes the matrix exponential and :math:`V` is a
-    symmetric matrix representing a tangent vector at :math:`P`.
+    symmetric matrix representing a tangent vector at :math:`P`. Computed via a
+    single GEVD and differentiated with the closed-form backpropagation rule
+    (Proposition 2) and cancellation-free exponential Loewner matrix
+    (Appendix E.1) of :cite:p:`congedo2026newlook` (``ChainRulesSPD.jl``).
 
     Parameters
     ----------
@@ -215,8 +289,11 @@ def exp_map_airm(P, V, t=1.0):
         Base point on the SPD manifold with shape `(..., n, n)`.
     V : torch.Tensor
         Tangent vector at P (symmetric matrix) with shape `(..., n, n)`.
-    t : float, optional
+    t : float or torch.Tensor, optional
         Scaling factor for the tangent vector. Default is 1.0.
+    precond : bool, default=False
+        If True, apply Jacobi diagonal congruence preconditioning before
+        Cholesky reduction (Appendix E.2 of :cite:p:`congedo2026newlook`).
 
     Returns
     -------
@@ -228,7 +305,9 @@ def exp_map_airm(P, V, t=1.0):
     The AIRM exponential map is a diffeomorphism from the tangent space at
     :math:`P` to the entire SPD manifold, because the SPD manifold with AIRM
     forms a Hadamard manifold (complete, simply connected, nonpositive
-    sectional curvature).
+    sectional curvature). Uses Cholesky-reduced GEVD
+    (:cite:p:`congedo2026newlook`), which requires ``P`` to be strictly
+    symmetric positive definite.
 
     Examples
     --------
@@ -250,14 +329,19 @@ def exp_map_airm(P, V, t=1.0):
 
     References
     ----------
-    See :cite:p:`pennec2006riemannian` for more details.
+    See :cite:p:`pennec2006riemannian`, :cite:p:`congedo2026newlook`, and
+    :cite:p:`congedo2026chainrulesspd` for more details.
     """
-    P_sqrt, P_invsqrt = matrix_sqrt_inv.apply(P)
-    inner = P_invsqrt @ V @ P_invsqrt
-    return P_sqrt @ matrix_exp.apply(t * inner) @ P_sqrt
+    if not torch.is_tensor(t) and t == 1.0:
+        V_scaled = V
+    elif torch.is_tensor(t) and t.ndim > 0 and t.ndim <= V.ndim - 2:
+        V_scaled = t.unsqueeze(-1).unsqueeze(-1) * V
+    else:
+        V_scaled = t * V
+    return _gevd_exp_map(P, V_scaled, precond=precond)
 
 
-def log_map_airm(P, Q):
+def log_map_airm(P, Q, *, precond: bool = False):
     r"""Riemannian logarithmic map under the Affine-Invariant metric.
 
     Maps a point :math:`Q` on the SPD manifold to a tangent vector at base
@@ -268,10 +352,14 @@ def log_map_airm(P, Q):
     .. math::
 
         \text{Log}_P(Q) = P^{1/2} \log(P^{-1/2} Q P^{-1/2}) P^{1/2}
+                        = \varphi(\log, P, Q)
 
     where :math:`\log` denotes the matrix logarithm. The result is a symmetric
     matrix representing the tangent vector at :math:`P` that points towards
-    :math:`Q`.
+    :math:`Q`. Computed via a single GEVD and differentiated with the
+    closed-form backpropagation rule (Proposition 2) and cancellation-free
+    logarithmic Loewner matrix (Appendix E.1) of :cite:p:`congedo2026newlook`
+    (``ChainRulesSPD.jl``).
 
     Parameters
     ----------
@@ -279,6 +367,9 @@ def log_map_airm(P, Q):
         Base point on the SPD manifold with shape `(..., n, n)`.
     Q : torch.Tensor
         Target point on the SPD manifold with shape `(..., n, n)`.
+    precond : bool, default=False
+        If True, apply Jacobi diagonal congruence preconditioning before
+        Cholesky reduction (Appendix E.2 of :cite:p:`congedo2026newlook`).
 
     Returns
     -------
@@ -294,7 +385,9 @@ def log_map_airm(P, Q):
 
         \|\text{Log}_P(Q)\|_P = d_{\text{AIRM}}(P, Q)
 
-    where :math:`\|V\|_P = \|P^{-1/2} V P^{-1/2}\|_F` is the AIRM norm.
+    where :math:`\|V\|_P = \|P^{-1/2} V P^{-1/2}\|_F` is the AIRM norm. Uses
+    Cholesky-reduced GEVD (:cite:p:`congedo2026newlook`), which requires ``P``
+    to be strictly symmetric positive definite.
 
     Examples
     --------
@@ -314,11 +407,10 @@ def log_map_airm(P, Q):
 
     References
     ----------
-    See :cite:p:`pennec2006riemannian` for more details.
+    See :cite:p:`pennec2006riemannian`, :cite:p:`congedo2026newlook`, and
+    :cite:p:`congedo2026chainrulesspd` for more details.
     """
-    P_sqrt, P_invsqrt = matrix_sqrt_inv.apply(P)
-    inner = P_invsqrt @ Q @ P_invsqrt
-    return P_sqrt @ matrix_log.apply(inner) @ P_sqrt
+    return _gevd_log_map(P, Q, precond=precond)
 
 
 def spd_egrad2rgrad(x: torch.Tensor, u: torch.Tensor) -> torch.Tensor:

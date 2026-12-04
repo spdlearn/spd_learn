@@ -28,6 +28,7 @@ Available metrics:
 from .affine_invariant import (
     airm_distance,
     airm_geodesic,
+    airm_geometric_mean,
     exp_map_airm,
     log_map_airm,
     spd_egrad2rgrad,
@@ -81,6 +82,7 @@ __all__ = [
     # AIRM metric
     "airm_distance",
     "airm_geodesic",
+    "airm_geometric_mean",
     "exp_map_airm",
     "log_map_airm",
     "spd_egrad2rgrad",

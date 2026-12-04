@@ -144,6 +144,32 @@ If you use SPD Learn in your research, please cite it as below
 }
 ```
 
+The single-GEVD backpropagation rules for AIRM operations (`airm_distance`,
+`airm_geodesic`, `airm_geometric_mean`, `log_map_airm`, `exp_map_airm`,
+`parallel_transport_airm`) and cancellation-free Loewner matrices follow
+Congedo, Bhatia, and Bouchard (TMLR, 2026) and
+[ChainRulesSPD.jl](https://github.com/Marco-Congedo/ChainRulesSPD.jl) (also
+credited in [CITATION.cff](CITATION.cff)):
+
+```bibtex
+@article{congedo2026newlook,
+  title   = {A New Look at the {Riemannian} Manifold of Positive Definite Matrices},
+  author  = {Congedo, Marco and Bhatia, Rajendra and Bouchard, Florent},
+  journal = {Transactions on Machine Learning Research},
+  month   = {December},
+  year    = {2026},
+  url     = {https://openreview.net/forum?id=txJmrkxLxk}
+}
+
+@misc{congedo2026chainrulesspd,
+  title        = {{ChainRulesSPD.jl}: Primal Functions and Backpropagation Rules
+                  for {Riemannian} Neural Networks on the {SPD} Manifold},
+  author       = {Congedo, Marco},
+  year         = {2026},
+  howpublished = {\url{https://github.com/Marco-Congedo/ChainRulesSPD.jl}}
+}
+```
+
 ---
 
 ## Open Source & Community Driven

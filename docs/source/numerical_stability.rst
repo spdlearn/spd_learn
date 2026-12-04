@@ -169,6 +169,53 @@ where :math:`\boldsymbol{\lambda}` denotes the vector of eigenvalues.
 - Equal relative errors contribute equally to the loss
 - Prevents gradient explosion from large eigenvalue differences
 
+Cancellation-Free Loewner Matrices and GEVD Backpropagation
+-----------------------------------------------------------
+
+Spectral backpropagation relies on the Loewner (Daleckii-Krein) divided-difference
+matrix :math:`K_{ij} = (f(\lambda_i) - f(\lambda_j)) / (\lambda_i - \lambda_j)`.
+Evaluating :math:`f(\lambda_i) - f(\lambda_j)` directly suffers catastrophic
+cancellation whenever :math:`\lambda_i \approx \lambda_j`. Following Appendix E.1
+of :cite:p:`congedo2026newlook` and ``ChainRulesSPD.jl``
+:cite:p:`congedo2026chainrulesspd`, SPD Learn provides exact, cutoff-free,
+bitwise-symmetric Loewner evaluators (:func:`~spd_learn.functional.loewner_exp`,
+:func:`~spd_learn.functional.loewner_log`,
+:func:`~spd_learn.functional.loewner_sqrt`,
+:func:`~spd_learn.functional.loewner_inv_sqrt`, and
+:func:`~spd_learn.functional.loewner_power`) using ``expm1``, ``log1p``, and
+rationalized denominators. GEVD AIRM operations use these formulas natively;
+standard EVD operations and :func:`~spd_learn.functional.loewner_generic`
+preserve their default :func:`~spd_learn.functional.get_loewner_threshold`
+behavior unless :class:`~spd_learn.functional.NumericalContext` is enabled with
+``loewner_cancellation_free=True`` (which also switches
+:func:`~spd_learn.functional.loewner_generic` to the error-balancing pairwise
+cutoff :math:`\varepsilon_{\text{mach}}^{1/3} \max(|\lambda_i|, |\lambda_j|)`).
+
+Furthermore, AIRM operations (:func:`~spd_learn.functional.airm_distance`,
+:func:`~spd_learn.functional.airm_geodesic`,
+:func:`~spd_learn.functional.airm_geometric_mean`,
+:func:`~spd_learn.functional.log_map_airm`,
+:func:`~spd_learn.functional.exp_map_airm`, and
+:func:`~spd_learn.functional.parallel_transport_airm`) are evaluated via a single
+generalized eigenvalue decomposition (GEVD) using Cholesky reduction
+(Corollary D.7 of :cite:p:`congedo2026newlook`) and differentiated with the
+closed-form :math:`\varphi` and :math:`\psi` pullbacks (Propositions 2 and 3,
+plus the exact derivative of Eq. 16 for distance). Passing ``precond=True``
+applies Jacobi diagonal congruence preconditioning
+:math:`D = \operatorname{diag}(P)^{-1/2}` before Cholesky factorization
+(Appendix E.2 of :cite:p:`congedo2026newlook`) to tighten error bounds on poorly
+scaled SPD matrices. Note that :func:`~spd_learn.functional.exp_map_airm` has
+exponential sensitivity in the largest generalized singular value
+:math:`s_{\max}` (Appendix A, Table 8 of :cite:p:`congedo2026newlook`),
+overflowing once :math:`s_{\max} > \log(\mu)` (:math:`\approx 88.72` in float32,
+:math:`\approx 709.78` in float64).
+
+.. seealso::
+
+   :ref:`tutorial-gevd-loewner` for a hands-on walkthrough of unified GEVD
+   backpropagation, cancellation-free Loewner matrices, Jacobi congruence
+   preconditioning, and experimental fused kernels via ``spd-ops``.
+
 
 Condition Number Analysis
 =========================
