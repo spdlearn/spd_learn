@@ -14,11 +14,13 @@ Cholesky reduction :math:`P = L L^\top`,
 :math:`P = A^\top A` and :math:`Q = A^\top \Lambda A` without explicit matrix
 inversion. All core AIRM maps reduce to two generalized spectral functions:
 
-- :math:`\varphi(f, P, Q) = P f(P^{-1} Q) = A^\top f(\Lambda) A` (Proposition 2):
-  geodesic, geometric mean, log map, and exp map.
-- :math:`\psi(f, P, Q) = f(P^{-1} Q) = B f(\Lambda) A` (Proposition 3):
-  parallel transport :math:`\Gamma_{P \to Q}(V) = \operatorname{sym}(E^\top V E)`
-  with :math:`E = \psi(\sqrt{\cdot}, P, Q)`.
+- :math:`\varphi(f, P, Q) = P f(P^{-1} Q) = A^\top f(\Lambda) A`
+  (Proposition 1; pullback: Proposition 2): geodesic, geometric mean, log map,
+  and exp map.
+- :math:`\psi(f, P, Q) = f(P^{-1} Q) = B f(\Lambda) A`
+  (Corollary 1; pullback: Proposition 3): parallel transport
+  :math:`\Gamma_{P \to Q}(V) = \operatorname{sym}(E^\top V E)` with
+  :math:`E = \psi(\sqrt{\cdot}, P, Q)`.
 """
 
 from typing import Callable, Optional, Tuple, Union
@@ -34,7 +36,7 @@ from .loewner import (
     loewner_power,
     loewner_sqrt,
 )
-from .numerical import get_epsilon
+from .numerical import get_epsilon, safe_clamp_eigenvalues
 from .utils import ensure_sym
 
 
@@ -164,19 +166,19 @@ def _gevd_psi_backward(
 
 
 def _log_clamped(lam: torch.Tensor) -> torch.Tensor:
-    return lam.clamp(min=get_epsilon(lam.dtype, "eigval_log")).log()
+    return safe_clamp_eigenvalues(lam, "eigval_log").log()
 
 
 def _loewner_log_clamped(lam: torch.Tensor) -> torch.Tensor:
-    return loewner_log(lam, threshold=get_epsilon(lam.dtype, "eigval_log"))
+    return loewner_log(lam, threshold="eigval_log")
 
 
 def _sqrt_clamped(lam: torch.Tensor) -> torch.Tensor:
-    return lam.clamp(min=get_epsilon(lam.dtype, "eigval_sqrt")).sqrt()
+    return safe_clamp_eigenvalues(lam, "eigval_sqrt").sqrt()
 
 
 def _loewner_sqrt_clamped(lam: torch.Tensor) -> torch.Tensor:
-    return loewner_sqrt(lam, threshold=get_epsilon(lam.dtype, "eigval_sqrt"))
+    return loewner_sqrt(lam, threshold="eigval_sqrt")
 
 
 def _sqrt_Z_clamped(

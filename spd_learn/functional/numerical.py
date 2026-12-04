@@ -16,7 +16,7 @@ Examples
 """
 
 from dataclasses import dataclass, field
-from typing import Dict, Literal, Optional, Union
+from typing import Dict, Literal, Optional, Union, overload
 
 import torch
 
@@ -96,6 +96,17 @@ class NumericalConfig:
     strict_spd_check : bool
         Whether to perform strict SPD checks (slower but safer).
         Default: False.
+    loewner_cancellation_free : bool
+        Whether spectral autograd ops (:class:`~spd_learn.functional.matrix_log`,
+        :class:`~spd_learn.functional.matrix_exp`,
+        :class:`~spd_learn.functional.matrix_sqrt`,
+        :class:`~spd_learn.functional.matrix_inv_sqrt`,
+        :class:`~spd_learn.functional.matrix_power`, and
+        :func:`~spd_learn.functional.loewner_generic`) use the cutoff-free,
+        cancellation-free Loewner matrices of Appendix E.1 of
+        :cite:p:`congedo2026newlook` (``ChainRulesSPD.jl``). When ``False``
+        (default), keeps the standard adaptive threshold from
+        :func:`~spd_learn.functional.get_loewner_threshold`. Default: False.
 
     Notes
     -----
@@ -126,6 +137,7 @@ class NumericalConfig:
     # Behavior flags
     warn_on_clamp: bool = True
     strict_spd_check: bool = False
+    loewner_cancellation_free: bool = False
 
     # Cache for computed thresholds per dtype
     _threshold_cache: Dict[tuple, float] = field(default_factory=dict, repr=False)
@@ -194,8 +206,9 @@ class NumericalConfig:
 
         # Behavior flags
         lines.append("\nBehavior flags:")
-        lines.append(f"  warn_on_clamp:      {self.warn_on_clamp}")
-        lines.append(f"  strict_spd_check:   {self.strict_spd_check}")
+        lines.append(f"  warn_on_clamp:             {self.warn_on_clamp}")
+        lines.append(f"  strict_spd_check:          {self.strict_spd_check}")
+        lines.append(f"  loewner_cancellation_free: {self.loewner_cancellation_free}")
 
         return "\n".join(lines)
 
@@ -380,6 +393,26 @@ def get_epsilon_tensor(
     """
     eps_value = get_epsilon(dtype, name, config=config)
     return torch.tensor(eps_value, dtype=dtype, device=device)
+
+
+@overload
+def safe_clamp_eigenvalues(
+    eigenvalues: torch.Tensor,
+    name: ThresholdName = "eigval_clamp",
+    *,
+    config: Optional[NumericalConfig] = None,
+    return_mask: Literal[False] = False,
+) -> torch.Tensor: ...
+
+
+@overload
+def safe_clamp_eigenvalues(
+    eigenvalues: torch.Tensor,
+    name: ThresholdName = "eigval_clamp",
+    *,
+    config: Optional[NumericalConfig] = None,
+    return_mask: Literal[True],
+) -> tuple[torch.Tensor, torch.Tensor]: ...
 
 
 def safe_clamp_eigenvalues(

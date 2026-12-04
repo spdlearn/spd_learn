@@ -17,11 +17,11 @@ pyriemann (>=0.12) is a core dependency, and its broader geometry toolkit is
 re-exported here so the full SPD/Riemannian API is available from a single
 namespace. The low-level matrix-function primitives ``logm``/``expm``/``sqrtm``/
 ``invsqrtm``/``powm`` are intentionally **not** re-exported: use spd_learn's
-numerically-stable :func:`matrix_log`/:func:`matrix_exp`/... instead, which use
-cancellation-free Loewner matrices and GEVD backpropagation rules from
-:cite:p:`congedo2026newlook` and ``ChainRulesSPD.jl``
-:cite:p:`congedo2026chainrulesspd` to keep gradients well-behaved near
-degenerate eigenvalues. ``ddlogm``/``ddexpm`` are
+numerically-stable :func:`matrix_log`/:func:`matrix_exp`/... instead, which
+support opt-in cancellation-free Loewner matrices via
+:class:`~spd_learn.functional.NumericalContext` alongside single-GEVD AIRM
+backpropagation rules from :cite:p:`congedo2026newlook` and
+``ChainRulesSPD.jl`` :cite:p:`congedo2026chainrulesspd`. ``ddlogm``/``ddexpm`` are
 likewise not re-exported under those names; use the equivalent thin wrappers
 :func:`frechet_derivative_log`/:func:`frechet_derivative_exp`.
 """

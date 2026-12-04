@@ -1070,3 +1070,30 @@ and return the modified tensor for convenience.
 
    stiefel_
    spd_identity_
+
+
+Visualization
+=============
+
+:py:mod:`spd_learn.visualization`:
+
+.. automodule:: spd_learn.visualization
+   :no-members:
+   :no-inherited-members:
+
+Clean figure styling, plotting helpers, and interactive SPD widgets.
+
+.. currentmodule:: spd_learn.visualization
+
+.. autosummary::
+   :toctree: generated/visualization
+
+   enable_style
+   style_context
+   style_axes
+   spd_ellipse
+   plot_series_comparison
+   plot_grouped_bars
+   interactive_invariance_widget
+   interactive_geodesic_widget
+   interactive_bn_transport_widget

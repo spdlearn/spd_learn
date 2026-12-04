@@ -233,6 +233,7 @@ html_theme_options = {
             "sg_download_links",
             "sg_launcher_links",
         ],
+        "generated/auto_examples/tutorials/tutorial_06_gevd_and_loewner_backprop": [],
     },
     "footer_start": ["copyright"],
 }
