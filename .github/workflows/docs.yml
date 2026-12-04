@@ -32,7 +32,7 @@ jobs:
           fetch-depth: 2
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
@@ -54,15 +54,6 @@ jobs:
           key: ${{ runner.os }}-data-v1
           restore-keys: |
             ${{ runner.os }}-data
-
-      - name: Restore Sphinx-Gallery cache
-        id: cache-gallery
-        uses: actions/cache/restore@v6
-        with:
-          path: docs/source/generated/
-          key: ${{ runner.os }}-gallery-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-gallery-
 
       - name: Select gallery examples
         id: gallery
@@ -108,6 +99,16 @@ jobs:
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "filename_pattern=$filename_pattern" >> "$GITHUB_OUTPUT"
 
+      - name: Restore Sphinx-Gallery cache
+        if: steps.gallery.outputs.mode != 'full'
+        id: cache-gallery
+        uses: actions/cache/restore@v6
+        with:
+          path: docs/source/generated/
+          key: ${{ runner.os }}-gallery-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-gallery-
+
       - name: Check documentation warnings
         run: make -C docs html-strict-noplot
 
@@ -151,7 +152,7 @@ jobs:
       - name: Save Sphinx-Gallery cache
         if: >-
           success() &&
-          steps.cache-gallery.outputs.cache-hit != 'true' &&
+          steps.gallery.outputs.mode == 'full' &&
           github.event_name == 'push' &&
           github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
