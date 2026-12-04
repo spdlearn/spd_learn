@@ -67,6 +67,9 @@ import torch
 
 _UNSET: Any = object()
 _global_backend: Any = None
+_active_overrides: int = 0
+_single_context_backend: Any = _UNSET
+_backend_epoch: int = 0
 _context_backend: ContextVar[Any] = ContextVar(
     "spd_learn_spectral_backend", default=_UNSET
 )
@@ -102,8 +105,9 @@ def set_spectral_backend(backend: Any | None) -> Any:
     Scoped overrides created with :func:`spectral_backend` take precedence over
     the global backend within their thread or async context.
     """
-    global _global_backend
+    global _global_backend, _backend_epoch
     _global_backend = _validate_backend(backend)
+    _backend_epoch += 1
     return _global_backend
 
 
@@ -116,6 +120,11 @@ def get_spectral_backend() -> Any:
         The active backend object, or ``None`` when using the built-in PyTorch
         implementation.
     """
+    _ = _backend_epoch
+    if _active_overrides == 0:
+        return _global_backend
+    if _active_overrides == 1 and _single_context_backend is not _UNSET:
+        return _single_context_backend
     backend = _context_backend.get()
     if backend is _UNSET:
         return _global_backend
@@ -146,11 +155,19 @@ def spectral_backend(backend: Any | None) -> Iterator[Any]:
     >>> with spectral_backend(None):
     ...     assert get_spectral_backend() is None
     """
+    global _active_overrides, _single_context_backend, _backend_epoch
     resolved = _validate_backend(backend)
     token = _context_backend.set(resolved)
+    prev_single = _single_context_backend
+    _active_overrides += 1
+    _single_context_backend = resolved if _active_overrides == 1 else _UNSET
+    _backend_epoch += 1
     try:
         yield resolved
     finally:
+        _active_overrides -= 1
+        _single_context_backend = prev_single if _active_overrides == 1 else _UNSET
+        _backend_epoch += 1
         _context_backend.reset(token)
 
 

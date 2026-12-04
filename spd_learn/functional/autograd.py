@@ -97,7 +97,7 @@ def _modeig_backward(grad_eigenbasis, s, U, s_modified, derivative, *args):
     # Use adaptive threshold that scales with eigenvalue magnitude
     threshold = get_loewner_threshold(s)
     is_eq = denominator.abs() < threshold
-    use_sparse_updates = s.device.type == "cpu"
+    use_sparse_updates = s.device.type == "cpu" and not torch.compiler.is_compiling()
     if use_sparse_updates:
         denominator[is_eq] = 1.0
 
