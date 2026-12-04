@@ -637,8 +637,7 @@ def interactive_geodesic_widget(P, Q, *, n_steps: int = 21) -> _HTMLWidget:
     """
     import torch
 
-    from spd_learn.functional import airm_geodesic, gevd_phi
-
+    n_steps = max(3, int(n_steps)) | 1  # enforce odd grid so t = 0.50 lands on mid
     P_t = torch.as_tensor(P, dtype=torch.float64)
     Q_t = torch.as_tensor(Q, dtype=torch.float64)
     L = torch.linalg.cholesky(P_t)
@@ -651,28 +650,24 @@ def interactive_geodesic_widget(P, Q, *, n_steps: int = 21) -> _HTMLWidget:
     lam, U = torch.linalg.eigh(0.5 * (C + C.mT))
     A = (L @ U).mT
     dist_pq = float(lam.log().square().sum().sqrt().item())
-    l1_val, l2_val = float(lam[0].item()), float(lam[1].item())
 
     ts = np.linspace(0.0, 1.0, n_steps)
     cx, cy, scale = 165.0, 145.0, 70.0
     frames_airm, frames_ah = [], []
     for t in ts:
         tf = float(t)
-        m_airm = airm_geodesic(P_t, Q_t, tf).numpy()
+        airm_lam = lam.pow(tf)
+        m_airm = (A.mT @ (airm_lam.unsqueeze(-1) * A)).numpy()
         c = 2.0 ** (2.0 * tf - 1.0)
-
-        def _ah_fn(x: torch.Tensor, _c: float = c, _t: float = tf) -> torch.Tensor:
-            return _c * (1.0 + x).pow(1.0 - 2.0 * _t) * x.pow(_t)
-
-        m_ah = gevd_phi(P_t, Q_t, fn=_ah_fn).numpy()
-        ah_l1 = c * (1.0 + l1_val) ** (1.0 - 2.0 * tf) * (l1_val**tf)
-        ah_l2 = c * (1.0 + l2_val) ** (1.0 - 2.0 * tf) * (l2_val**tf)
+        ah_lam = c * (1.0 + lam).pow(1.0 - 2.0 * tf) * airm_lam
+        m_ah = (A.mT @ (ah_lam.unsqueeze(-1) * A)).numpy()
+        dist_ah = float(ah_lam.log().square().sum().sqrt().item())
         frames_airm.append(
             {
                 "t": round(tf, 2),
                 "path": _ellipse_svg_path(m_airm, cx, cy, scale),
-                "l1": round(l1_val**tf, 3),
-                "l2": round(l2_val**tf, 3),
+                "l1": round(float(airm_lam[0].item()), 3),
+                "l2": round(float(airm_lam[1].item()), 3),
                 "det": round(float(np.linalg.det(m_airm)), 3),
                 "dist": round(tf * dist_pq, 3),
             }
@@ -681,10 +676,10 @@ def interactive_geodesic_widget(P, Q, *, n_steps: int = 21) -> _HTMLWidget:
             {
                 "t": round(tf, 2),
                 "path": _ellipse_svg_path(m_ah, cx, cy, scale),
-                "l1": round(ah_l1, 3),
-                "l2": round(ah_l2, 3),
+                "l1": round(float(ah_lam[0].item()), 3),
+                "l2": round(float(ah_lam[1].item()), 3),
                 "det": round(float(np.linalg.det(m_ah)), 3),
-                "dist": round(tf * dist_pq, 3),
+                "dist": round(dist_ah, 3),
             }
         )
 
@@ -759,7 +754,7 @@ def interactive_geodesic_widget(P, Q, *, n_steps: int = 21) -> _HTMLWidget:
         f'  <div>f(λ₁) = <strong class="l1">{f0["l1"]}</strong></div>\n'
         f'  <div>f(λ₂) = <strong class="l2">{f0["l2"]}</strong></div>\n'
         f'  <div>det γ(t) = <strong class="det">{f0["det"]}</strong></div>\n'
-        f'  <div>t·δ_R = <strong class="dist">{f0["dist"]}</strong></div>\n'
+        f'  <div>δ_R(P, γ) = <strong class="dist">{f0["dist"]}</strong></div>\n'
         "</div>"
     )
     script_body = (
@@ -802,6 +797,7 @@ def interactive_bn_transport_widget(*, n_angles: int = 19) -> _HTMLWidget:
 
     from spd_learn.functional import matrix_sqrt_inv, parallel_transport_airm
 
+    n_angles = max(3, int(n_angles)) | 1  # enforce odd grid so 45° lands on init_idx
     G = torch.diag(torch.tensor([4.5, 0.25], dtype=torch.float64))
     _, G_is = matrix_sqrt_inv.apply(G)
     r150 = np.deg2rad(150.0)

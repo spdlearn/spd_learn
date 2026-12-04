@@ -73,6 +73,15 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
+from gevd_tutorial_utils import (
+    enable_style,
+    interactive_bn_transport_widget,
+    interactive_geodesic_widget,
+    interactive_invariance_widget,
+    plot_grouped_bars,
+    plot_series_comparison,
+    style_axes,
+)
 from pyriemann.datasets import make_matrices
 
 from spd_learn.functional import (
@@ -93,16 +102,6 @@ from spd_learn.functional import (
     matrix_power,
     matrix_sqrt_inv,
     parallel_transport_airm,
-)
-from spd_learn.functional.gevd import gevd_airm_distance
-from spd_learn.visualization import (
-    enable_style,
-    interactive_bn_transport_widget,
-    interactive_geodesic_widget,
-    interactive_invariance_widget,
-    plot_grouped_bars,
-    plot_series_comparison,
-    style_axes,
 )
 
 
@@ -635,11 +634,11 @@ for s_idx, sd in enumerate((70, 72, 74, 76, 78)):
             abs(matrix_log.apply(pis @ Qs @ pis).norm().item() - d_true) / d_true, 1e-16
         )
         raw_e[s_idx, c_idx] = max(
-            abs(gevd_airm_distance(Ps, Qs, precond=False).item() - d_true) / d_true,
+            abs(airm_distance(Ps, Qs, precond=False).item() - d_true) / d_true,
             1e-16,
         )
         pre_e[s_idx, c_idx] = max(
-            abs(gevd_airm_distance(Ps, Qs, precond=True).item() - d_true) / d_true,
+            abs(airm_distance(Ps, Qs, precond=True).item() - d_true) / d_true,
             1e-16,
         )
 
@@ -867,7 +866,6 @@ plt.show()
 #    - :ref:`spd-concepts-tutorial` -- Introduction to SPD matrices and AIRM geometry
 #    - :ref:`tutorial-numerical-precision` -- Choosing float32 vs float64 and stability thresholds
 #    - :ref:`numerical_stability` -- Numerical stability reference guide
-#    - :mod:`spd_learn.visualization` -- Clean figure styling and interactive SPD widgets
 #    - `spd-ops <https://github.com/spdlearn/spd-ops>`_ -- Experimental C++/Metal/Triton kernels
 #
 # References

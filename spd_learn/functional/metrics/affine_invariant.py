@@ -56,11 +56,11 @@ more details.
 import torch
 
 from ..gevd import (
-    gevd_airm_distance,
-    gevd_exp_map,
-    gevd_geodesic,
-    gevd_geomean,
-    gevd_log_map,
+    _gevd_airm_distance,
+    _gevd_exp_map,
+    _gevd_geodesic,
+    _gevd_geomean,
+    _gevd_log_map,
 )
 from ..utils import ensure_sym
 
@@ -100,6 +100,11 @@ def airm_distance(A, B, *, precond: bool = False):
     torch.Tensor
         Geodesic distances with shape `(...)`.
 
+    Notes
+    -----
+    Uses Cholesky-reduced GEVD (:cite:p:`congedo2026newlook`), which requires
+    ``A`` to be strictly symmetric positive definite.
+
     Examples
     --------
     >>> import torch
@@ -124,7 +129,7 @@ def airm_distance(A, B, *, precond: bool = False):
     :cite:p:`congedo2026newlook`, and :cite:p:`congedo2026chainrulesspd`
     for more details.
     """
-    return gevd_airm_distance(A, B, precond=precond)
+    return _gevd_airm_distance(A, B, precond=precond)
 
 
 def airm_geodesic(A, B, t, *, precond: bool = False):
@@ -171,6 +176,8 @@ def airm_geodesic(A, B, t, *, precond: bool = False):
     The geodesic midpoint at :math:`t = 0.5` corresponds to the matrix geometric
     mean :math:`A \# B = A^{1/2}(A^{-1/2}BA^{-1/2})^{1/2}A^{1/2}`, which is the
     unique positive definite solution to the Riccati equation :math:`XA^{-1}X = B`.
+    Uses Cholesky-reduced GEVD (:cite:p:`congedo2026newlook`), which requires
+    ``A`` to be strictly symmetric positive definite.
 
     Examples
     --------
@@ -196,7 +203,7 @@ def airm_geodesic(A, B, t, *, precond: bool = False):
     :cite:p:`congedo2026newlook`, and :cite:p:`congedo2026chainrulesspd`
     for more details.
     """
-    return gevd_geodesic(A, B, t, precond=precond)
+    return _gevd_geodesic(A, B, t, precond=precond)
 
 
 def airm_geometric_mean(A, B, *, precond: bool = False):
@@ -230,6 +237,11 @@ def airm_geometric_mean(A, B, *, precond: bool = False):
     torch.Tensor
         Geometric mean :math:`A \# B` with shape `(..., n, n)`.
 
+    Notes
+    -----
+    Uses Cholesky-reduced GEVD (:cite:p:`congedo2026newlook`), which requires
+    ``A`` to be strictly symmetric positive definite.
+
     Examples
     --------
     >>> import torch
@@ -249,7 +261,7 @@ def airm_geometric_mean(A, B, *, precond: bool = False):
     See :cite:p:`bhatia2007positive`, :cite:p:`congedo2026newlook`, and
     :cite:p:`congedo2026chainrulesspd`.
     """
-    return gevd_geomean(A, B, precond=precond)
+    return _gevd_geomean(A, B, precond=precond)
 
 
 def exp_map_airm(P, V, t=1.0, *, precond: bool = False):
@@ -293,7 +305,9 @@ def exp_map_airm(P, V, t=1.0, *, precond: bool = False):
     The AIRM exponential map is a diffeomorphism from the tangent space at
     :math:`P` to the entire SPD manifold, because the SPD manifold with AIRM
     forms a Hadamard manifold (complete, simply connected, nonpositive
-    sectional curvature).
+    sectional curvature). Uses Cholesky-reduced GEVD
+    (:cite:p:`congedo2026newlook`), which requires ``P`` to be strictly
+    symmetric positive definite.
 
     Examples
     --------
@@ -318,8 +332,13 @@ def exp_map_airm(P, V, t=1.0, *, precond: bool = False):
     See :cite:p:`pennec2006riemannian`, :cite:p:`congedo2026newlook`, and
     :cite:p:`congedo2026chainrulesspd` for more details.
     """
-    V_scaled = V if (not torch.is_tensor(t) and t == 1.0) else t * V
-    return gevd_exp_map(P, V_scaled, precond=precond)
+    if not torch.is_tensor(t) and t == 1.0:
+        V_scaled = V
+    elif torch.is_tensor(t) and t.ndim > 0 and t.ndim <= V.ndim - 2:
+        V_scaled = t.unsqueeze(-1).unsqueeze(-1) * V
+    else:
+        V_scaled = t * V
+    return _gevd_exp_map(P, V_scaled, precond=precond)
 
 
 def log_map_airm(P, Q, *, precond: bool = False):
@@ -366,7 +385,9 @@ def log_map_airm(P, Q, *, precond: bool = False):
 
         \|\text{Log}_P(Q)\|_P = d_{\text{AIRM}}(P, Q)
 
-    where :math:`\|V\|_P = \|P^{-1/2} V P^{-1/2}\|_F` is the AIRM norm.
+    where :math:`\|V\|_P = \|P^{-1/2} V P^{-1/2}\|_F` is the AIRM norm. Uses
+    Cholesky-reduced GEVD (:cite:p:`congedo2026newlook`), which requires ``P``
+    to be strictly symmetric positive definite.
 
     Examples
     --------
@@ -389,7 +410,7 @@ def log_map_airm(P, Q, *, precond: bool = False):
     See :cite:p:`pennec2006riemannian`, :cite:p:`congedo2026newlook`, and
     :cite:p:`congedo2026chainrulesspd` for more details.
     """
-    return gevd_log_map(P, Q, precond=precond)
+    return _gevd_log_map(P, Q, precond=precond)
 
 
 def spd_egrad2rgrad(x: torch.Tensor, u: torch.Tensor) -> torch.Tensor:

@@ -7,8 +7,8 @@ Affine-Invariant Riemannian Metric (AIRM), following
 :cite:p:`congedo2026newlook` and ``ChainRulesSPD.jl``
 :cite:p:`congedo2026chainrulesspd`.
 
-Given :math:`P \in \mathcal{S}_{++}^n` and symmetric :math:`Q \in \mathcal{S}^n`,
-Cholesky reduction :math:`P = L L^\top`,
+Given strictly SPD :math:`P \in \mathcal{S}_{++}^n` and symmetric
+:math:`Q \in \mathcal{S}^n`, Cholesky reduction :math:`P = L L^\top`,
 :math:`L^{-1} Q L^{-\top} = U \Lambda U^\top` yields
 :math:`A = (L U)^\top` and :math:`B = L^{-\top} U = A^{-1}` satisfying
 :math:`P = A^\top A` and :math:`Q = A^\top \Lambda A` without explicit matrix
@@ -23,6 +23,7 @@ inversion. All core AIRM maps reduce to two generalized spectral functions:
   :math:`E = \psi(\sqrt{\cdot}, P, Q)`.
 """
 
+from contextlib import nullcontext
 from typing import Callable, Optional, Tuple, Union
 
 import torch
@@ -40,10 +41,45 @@ from .numerical import get_epsilon, safe_clamp_eigenvalues
 from .utils import ensure_sym
 
 
+_AUTOCAST_DEVICES = {"cpu", "cuda"}
+try:
+    with torch.autocast(device_type="mps", enabled=False):
+        pass
+    _AUTOCAST_DEVICES.add("mps")
+except RuntimeError:
+    pass
+
+
+def _no_autocast(device: torch.device):
+    """Disable autocast around GEVD matmuls so ``lam``, ``A``, ``B`` share one dtype."""
+    if device.type in _AUTOCAST_DEVICES:
+        return torch.autocast(device_type=device.type, enabled=False)
+    return nullcontext()
+
+
+def _validate_matrix_pair(P: torch.Tensor, Q: torch.Tensor) -> None:
+    if (
+        P.ndim < 2
+        or Q.ndim < 2
+        or P.shape[-2] != P.shape[-1]
+        or Q.shape[-2] != Q.shape[-1]
+        or P.shape[-1] != Q.shape[-1]
+    ):
+        raise ValueError(
+            "Expected square matrices with matching last dimensions, "
+            f"got P.shape={tuple(P.shape)} and Q.shape={tuple(Q.shape)}."
+        )
+
+
 def _cholesky_reduce(
     P: torch.Tensor, Q: torch.Tensor, *, precond: bool = False
 ) -> Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor]]:
-    """Reduce ``(P, Q)`` to ``C = L^{-1} Q L^{-T}`` with optional Jacobi scaling."""
+    """Reduce ``(P, Q)`` to ``C = L^{-1} Q L^{-T}`` with optional Jacobi scaling.
+
+    Factors ``P`` before broadcasting against ``Q`` so a shared base point pays
+    only a single Cholesky factorization.
+    """
+    _validate_matrix_pair(P, Q)
     P_sym, Q_sym = ensure_sym(P), ensure_sym(Q)
     d = d_inv = None
     if precond:
@@ -51,11 +87,20 @@ def _cholesky_reduce(
         diag_floor = get_epsilon(P_sym.dtype, "eigval_sqrt")
         d_inv = P_sym.diagonal(dim1=-2, dim2=-1).clamp_min(diag_floor).sqrt()
         d = d_inv.reciprocal()
-        scale = d.unsqueeze(-1) * d.unsqueeze(-2)
-        P_sym, Q_sym = P_sym * scale, Q_sym * scale
+        P_sym = P_sym * d.unsqueeze(-1) * d.unsqueeze(-2)
 
-    L = torch.linalg.cholesky(P_sym)
-    X = torch.linalg.solve_triangular(L, Q_sym, upper=False)
+    L_p = torch.linalg.cholesky(P_sym)
+    batch_shape = torch.broadcast_shapes(P.shape[:-2], Q.shape[:-2])
+    mat_shape = (*batch_shape, P.shape[-1], P.shape[-1])
+    L = L_p.expand(mat_shape)
+    Q_work = Q_sym.expand(mat_shape)
+    if d is not None:
+        assert d_inv is not None
+        d = d.expand(*batch_shape, P.shape[-1])
+        d_inv = d_inv.expand(*batch_shape, P.shape[-1])
+        Q_work = Q_work * d.unsqueeze(-1) * d.unsqueeze(-2)
+
+    X = torch.linalg.solve_triangular(L, Q_work, upper=False)
     C = ensure_sym(torch.linalg.solve_triangular(L.mT, X, upper=True, left=False))
     return L, C, d, d_inv
 
@@ -71,15 +116,17 @@ def _gevd(
     L, C, d, d_inv = _cholesky_reduce(P, Q, precond=precond)
     lam, U = torch.linalg.eigh(C)
 
-    A = (L @ U).mT
-    if d_inv is not None:
-        A = A * d_inv.unsqueeze(-2)
+    # Keep A = (L @ U)^T in the linalg work dtype even inside torch.autocast.
+    with _no_autocast(L.device):
+        A = (L @ U).mT
+        if d_inv is not None:
+            A = A * d_inv.unsqueeze(-2)
 
-    B = None
-    if compute_B:
-        B = torch.linalg.solve_triangular(L.mT, U, upper=True)
-        if d is not None:
-            B = d.unsqueeze(-1) * B
+        B = None
+        if compute_B:
+            B = torch.linalg.solve_triangular(L.mT, U, upper=True)
+            if d is not None:
+                B = d.unsqueeze(-1) * B
 
     return lam, A, B
 
@@ -93,13 +140,15 @@ def _gevd_eigvals(
 
 
 def _phi_reconstruct(A: torch.Tensor, f_lam: torch.Tensor) -> torch.Tensor:
-    return ensure_sym(A.mT @ (f_lam.to(dtype=A.dtype).unsqueeze(-1) * A))
+    with _no_autocast(A.device):
+        return ensure_sym(A.mT @ (f_lam.to(dtype=A.dtype).unsqueeze(-1) * A))
 
 
 def _psi_reconstruct(
     B: torch.Tensor, f_lam: torch.Tensor, A: torch.Tensor
 ) -> torch.Tensor:
-    return (B * f_lam.to(dtype=B.dtype).unsqueeze(-2)) @ A
+    with _no_autocast(B.device):
+        return (B * f_lam.to(dtype=B.dtype).unsqueeze(-2)) @ A
 
 
 def _phi_Z_general(
@@ -126,14 +175,17 @@ def _gevd_phi_backward(
     Z: Optional[torch.Tensor] = None,
 ) -> Tuple[Optional[torch.Tensor], Optional[torch.Tensor], torch.Tensor]:
     """Pullback for ``φ(f, P, Q) = A^T f(Λ) A`` (Proposition 2)."""
-    J = ensure_sym(A @ grad_output.to(A.dtype) @ A.mT)
-    grad_Q = (
-        ensure_sym(B @ (K * J) @ B.mT).sum_to_size(Q_shape) if needs_grad_Q else None
-    )
-    grad_P = None
-    if needs_grad_P:
-        Z_eff = _phi_Z_general(lam, f_lam, K) if Z is None else Z
-        grad_P = ensure_sym(B @ (Z_eff * J) @ B.mT).sum_to_size(P_shape)
+    with _no_autocast(A.device):
+        J = ensure_sym(A @ grad_output.to(A.dtype) @ A.mT)
+        grad_Q = (
+            ensure_sym(B @ (K * J) @ B.mT).sum_to_size(Q_shape)
+            if needs_grad_Q
+            else None
+        )
+        grad_P = None
+        if needs_grad_P:
+            Z_eff = _phi_Z_general(lam, f_lam, K) if Z is None else Z
+            grad_P = ensure_sym(B @ (Z_eff * J) @ B.mT).sum_to_size(P_shape)
     return grad_P, grad_Q, J
 
 
@@ -150,15 +202,16 @@ def _gevd_psi_backward(
     Q_shape: torch.Size,
 ) -> Tuple[Optional[torch.Tensor], Optional[torch.Tensor]]:
     """Pullback for ``ψ(f, P, Q) = B f(Λ) A`` (Proposition 3)."""
-    J = A @ grad_output.to(A.dtype).mT @ B
-    H = K * ensure_sym(J)
-    grad_Q = ensure_sym(B @ H @ B.mT).sum_to_size(Q_shape) if needs_grad_Q else None
-    grad_P = None
-    if needs_grad_P:
-        W = 0.25 * (J - J.mT) * (
-            f_lam.unsqueeze(-2) - f_lam.unsqueeze(-1)
-        ) - 0.5 * H * (lam.unsqueeze(-1) + lam.unsqueeze(-2))
-        grad_P = ensure_sym(B @ W @ B.mT).sum_to_size(P_shape)
+    with _no_autocast(A.device):
+        J = A @ grad_output.to(A.dtype).mT @ B
+        H = K * ensure_sym(J)
+        grad_Q = ensure_sym(B @ H @ B.mT).sum_to_size(Q_shape) if needs_grad_Q else None
+        grad_P = None
+        if needs_grad_P:
+            W = 0.25 * (J - J.mT) * (
+                f_lam.unsqueeze(-2) - f_lam.unsqueeze(-1)
+            ) - 0.5 * H * (lam.unsqueeze(-1) + lam.unsqueeze(-2))
+            grad_P = ensure_sym(B @ W @ B.mT).sum_to_size(P_shape)
     return grad_P, grad_Q
 
 
@@ -187,6 +240,24 @@ def _sqrt_Z_clamped(
     """Cancellation-free ``Z_ij = sqrt(λ_i λ_j) K_ij`` where unclamped."""
     threshold = get_epsilon(lam.dtype, "eigval_sqrt")
     Z_exact = (f_lam.unsqueeze(-1) * f_lam.unsqueeze(-2)) * K
+    lo = torch.minimum(lam.unsqueeze(-1), lam.unsqueeze(-2))
+    return torch.where(lo > threshold, Z_exact, _phi_Z_general(lam, f_lam, K))
+
+
+def _power_Z_clamped(
+    lam: torch.Tensor,
+    f_lam: torch.Tensor,
+    K: torch.Tensor,
+    t_exp: torch.Tensor,
+    threshold: float,
+) -> torch.Tensor:
+    """Cancellation-free ``Z_ij = -λ_i λ_j K_{t-1,ij}`` where unclamped.
+
+    Avoids catastrophic cancellation in ``_phi_Z_general`` near ``t = 1`` and
+    matches ``_sqrt_Z_clamped`` at ``t = 0.5``.
+    """
+    K_tm1 = loewner_power(lam, t_exp - 1.0, threshold=threshold)
+    Z_exact = -(lam.unsqueeze(-1) * lam.unsqueeze(-2)) * K_tm1
     lo = torch.minimum(lam.unsqueeze(-1), lam.unsqueeze(-2))
     return torch.where(lo > threshold, Z_exact, _phi_Z_general(lam, f_lam, K))
 
@@ -224,9 +295,8 @@ class _GEVDPhi(Function):
         precond: bool,
     ):
         P_shape, Q_shape = P.shape, Q.shape
-        P_b, Q_b = torch.broadcast_tensors(P, Q)
         needs_grad = _needs_grad(ctx, 0, 1)
-        lam, A, B = _gevd(P_b, Q_b, precond=precond, compute_B=needs_grad)
+        lam, A, B = _gevd(P, Q, precond=precond, compute_B=needs_grad)
 
         f_lam = fn(lam)
         Y = _phi_reconstruct(A, f_lam)
@@ -278,16 +348,14 @@ class _GEVDGeodesic(Function):
         precond: bool = False,
     ):
         P_shape, Q_shape = P.shape, Q.shape
-        P_b, Q_b = torch.broadcast_tensors(P, Q)
+        needs_PQ = _needs_grad(ctx, 0, 1)
+        needs_any = needs_PQ or _needs_grad(ctx, 2)
+        lam, A, B = _gevd(P, Q, precond=precond, compute_B=needs_PQ)
 
         t_is_tensor = isinstance(t, torch.Tensor)
         t_orig_shape = t.shape if isinstance(t, torch.Tensor) else ()
-        t_tensor = torch.as_tensor(t, dtype=P_b.dtype, device=P_b.device)
+        t_tensor = torch.as_tensor(t, dtype=lam.dtype, device=lam.device)
         t_exp = t_tensor.unsqueeze(-1) if t_tensor.ndim > 0 else t_tensor
-
-        needs_PQ = _needs_grad(ctx, 0, 1)
-        needs_any = needs_PQ or _needs_grad(ctx, 2)
-        lam, A, B = _gevd(P_b, Q_b, precond=precond, compute_B=needs_PQ)
 
         threshold = get_epsilon(lam.dtype, "eigval_power")
         f_lam = lam.clamp(min=threshold).pow(t_exp)
@@ -312,6 +380,11 @@ class _GEVDGeodesic(Function):
 
         if needs_P or needs_Q:
             K = loewner_power(lam, t_exp, threshold=ctx.threshold)
+            Z = (
+                _power_Z_clamped(lam, f_lam, K, t_exp, ctx.threshold)
+                if needs_P
+                else None
+            )
             grad_P, grad_Q, J = _gevd_phi_backward(
                 grad_output,
                 lam,
@@ -323,14 +396,17 @@ class _GEVDGeodesic(Function):
                 needs_Q,
                 ctx.P_shape,
                 ctx.Q_shape,
+                Z=Z,
             )
         else:
             grad_P, grad_Q = None, None
-            J = ensure_sym(A @ grad_output.to(A.dtype) @ A.mT)
+            with _no_autocast(A.device):
+                J = ensure_sym(A @ grad_output.to(A.dtype) @ A.mT)
 
         grad_t = None
         if needs_t and ctx.t_is_tensor:
             diag_J = J.diagonal(dim1=-2, dim2=-1)
+            # Match matrix_power: subgradient 0 at clamped eigenvalues.
             log_lam = lam.clamp(min=ctx.threshold).log()
             term = torch.where(lam > ctx.threshold, f_lam * log_lam, 0.0)
             grad_t = (diag_J * term).sum(dim=-1).sum_to_size(ctx.t_orig_shape)
@@ -352,8 +428,7 @@ class _GEVDPsi(Function):
         precond: bool,
     ):
         P_shape, Q_shape = P.shape, Q.shape
-        P_b, Q_b = torch.broadcast_tensors(P, Q)
-        lam, A, B = _gevd(P_b, Q_b, precond=precond, compute_B=True)
+        lam, A, B = _gevd(P, Q, precond=precond, compute_B=True)
         assert B is not None
 
         f_lam = fn(lam)
@@ -397,17 +472,18 @@ class _GEVDParallelTransport(Function):
         Q: torch.Tensor,
         precond: bool = False,
     ):
+        _validate_matrix_pair(P, V)
         V_shape, P_shape, Q_shape = V.shape, P.shape, Q.shape
-        # Broadcast P, Q only with each other so batched V reuses one GEVD.
-        P_b, Q_b = torch.broadcast_tensors(P, Q)
-        lam, A, B = _gevd(P_b, Q_b, precond=precond, compute_B=True)
+        # Factor/solve (P, Q) independently of V so batched V reuses one GEVD.
+        lam, A, B = _gevd(P, Q, precond=precond, compute_B=True)
         assert B is not None
 
         threshold = get_epsilon(lam.dtype, "eigval_sqrt")
         f_lam = lam.clamp(min=threshold).sqrt()
         E = _psi_reconstruct(B, f_lam, A)
         # sym(E^T V E) == E^T sym(V) E, so V does not need a separate sym copy in forward.
-        Y = ensure_sym(E.mT @ V @ E)
+        with _no_autocast(E.device):
+            Y = ensure_sym(E.mT @ V.to(E.dtype) @ E)
 
         if _needs_grad(ctx, 0, 1, 2):
             ctx.save_for_backward(lam, A, B, f_lam, E, V)
@@ -421,31 +497,81 @@ class _GEVDParallelTransport(Function):
     def backward(ctx, grad_output):
         lam, A, B, f_lam, E, V = ctx.saved_tensors
         needs_V, needs_P, needs_Q = ctx.needs_input_grad[:3]
-        grad_out = grad_output.to(E.dtype)
-
-        grad_V = (
-            ensure_sym(E @ grad_out @ E.mT).sum_to_size(ctx.V_shape)
-            if needs_V
-            else None
-        )
-        grad_P = grad_Q = None
-        if needs_P or needs_Q:
-            E_bar = (ensure_sym(V) @ E @ (grad_out + grad_out.mT)).sum_to_size(E.shape)
-            K = loewner_sqrt(lam, threshold=ctx.threshold)
-            grad_P, grad_Q = _gevd_psi_backward(
-                E_bar,
-                lam,
-                A,
-                B,
-                f_lam,
-                K,
-                needs_P,
-                needs_Q,
-                ctx.P_shape,
-                ctx.Q_shape,
+        with _no_autocast(E.device):
+            grad_out = grad_output.to(E.dtype)
+            grad_V = (
+                ensure_sym(E @ grad_out @ E.mT).sum_to_size(ctx.V_shape)
+                if needs_V
+                else None
             )
+            grad_P = grad_Q = None
+            if needs_P or needs_Q:
+                E_bar = (
+                    ensure_sym(V.to(E.dtype)) @ E @ (grad_out + grad_out.mT)
+                ).sum_to_size(E.shape)
+                K = loewner_sqrt(lam, threshold=ctx.threshold)
+                grad_P, grad_Q = _gevd_psi_backward(
+                    E_bar,
+                    lam,
+                    A,
+                    B,
+                    f_lam,
+                    K,
+                    needs_P,
+                    needs_Q,
+                    ctx.P_shape,
+                    ctx.Q_shape,
+                )
 
         return grad_V, grad_P, grad_Q, None
+
+
+class _GEVDAirmDistance(Function):
+    """GEVD forward/backward for AIRM distance ``δ(P, Q) = ||log(Λ)||_2`` (Remark 1, Eq. 16)."""
+
+    @staticmethod
+    def forward(ctx, P: torch.Tensor, Q: torch.Tensor, precond: bool = False):
+        P_shape, Q_shape = P.shape, Q.shape
+        needs_grad = _needs_grad(ctx, 0, 1)
+        if needs_grad:
+            lam, _, B = _gevd(P, Q, precond=precond, compute_B=True)
+            assert B is not None
+        else:
+            lam = _gevd_eigvals(P, Q, precond=precond)
+
+        threshold = get_epsilon(lam.dtype, "eigval_log")
+        lam_c = lam.clamp(min=threshold)
+        log_lam = lam_c.log()
+        dist = log_lam.square().sum(dim=-1).sqrt()
+
+        if needs_grad:
+            ctx.save_for_backward(lam, B, log_lam, dist)
+            ctx.P_shape = P_shape
+            ctx.Q_shape = Q_shape
+            ctx.threshold = threshold
+        return dist
+
+    @staticmethod
+    def backward(ctx, grad_output):
+        lam, B, log_lam, dist = ctx.saved_tensors
+        needs_P, needs_Q = ctx.needs_input_grad[:2]
+        with _no_autocast(B.device):
+            grad_out = grad_output.to(B.dtype)
+            safe_dist = torch.where(dist > 0, dist, 1.0)
+            scale = torch.where(dist > 0, grad_out / safe_dist, 0.0).unsqueeze(-1)
+            w = torch.where(lam > ctx.threshold, log_lam, 0.0)
+
+            grad_P = None
+            if needs_P:
+                coeff_P = -(scale * w).unsqueeze(-2)
+                grad_P = ensure_sym((B * coeff_P) @ B.mT).sum_to_size(ctx.P_shape)
+
+            grad_Q = None
+            if needs_Q:
+                coeff_Q = (scale * w / lam.clamp(min=ctx.threshold)).unsqueeze(-2)
+                grad_Q = ensure_sym((B * coeff_Q) @ B.mT).sum_to_size(ctx.Q_shape)
+
+        return grad_P, grad_Q, None
 
 
 # --- Public API and internal AIRM entry points ---
@@ -469,7 +595,7 @@ def gevd_phi(
     Parameters
     ----------
     P : torch.Tensor
-        SPD matrix of shape ``(..., n, n)``.
+        Strictly SPD matrix of shape ``(..., n, n)``.
     Q : torch.Tensor
         Symmetric matrix broadcastable with ``P``.
     fn : callable
@@ -486,7 +612,12 @@ def gevd_phi(
     torch.Tensor
         Symmetric matrix :math:`\varphi(f, P, Q)`.
     """
-    if deriv is None and loewner_fn is None and (P.requires_grad or Q.requires_grad):
+    if (
+        deriv is None
+        and loewner_fn is None
+        and torch.is_grad_enabled()
+        and (P.requires_grad or Q.requires_grad)
+    ):
         raise ValueError(
             "gevd_phi requires either `deriv` or `loewner_fn` when inputs require gradients."
         )
@@ -511,7 +642,7 @@ def gevd_psi(
     Parameters
     ----------
     P : torch.Tensor
-        SPD matrix of shape ``(..., n, n)``.
+        Strictly SPD matrix of shape ``(..., n, n)``.
     Q : torch.Tensor
         Symmetric matrix broadcastable with ``P``.
     fn : callable
@@ -528,122 +659,65 @@ def gevd_psi(
     torch.Tensor
         Matrix :math:`\psi(f, P, Q)` (in general non-symmetric).
     """
-    if deriv is None and loewner_fn is None and (P.requires_grad or Q.requires_grad):
+    if (
+        deriv is None
+        and loewner_fn is None
+        and torch.is_grad_enabled()
+        and (P.requires_grad or Q.requires_grad)
+    ):
         raise ValueError(
             "gevd_psi requires either `deriv` or `loewner_fn` when inputs require gradients."
         )
     return _GEVDPsi.apply(P, Q, fn, deriv, loewner_fn, precond)
 
 
-def gevd_log_map(
+def _gevd_log_map(
     P: torch.Tensor, Q: torch.Tensor, *, precond: bool = False
 ) -> torch.Tensor:
-    """AIRM logarithmic map :math:`\\operatorname{Log}_P(Q) = \\varphi(\\log, P, Q)`."""
     return _GEVDPhi.apply(P, Q, _log_clamped, None, _loewner_log_clamped, None, precond)
 
 
-def gevd_exp_map(
+def _gevd_exp_map(
     P: torch.Tensor, V: torch.Tensor, *, precond: bool = False
 ) -> torch.Tensor:
-    """AIRM exponential map :math:`\\operatorname{Exp}_P(V) = \\varphi(\\exp, P, V)`."""
     return _GEVDPhi.apply(P, V, torch.exp, None, loewner_exp, None, precond)
 
 
-def gevd_geomean(
+def _gevd_geomean(
     P: torch.Tensor, Q: torch.Tensor, *, precond: bool = False
 ) -> torch.Tensor:
-    """AIRM geometric mean :math:`P \\# Q = \\varphi(\\sqrt{\\cdot}, P, Q)`."""
     return _GEVDPhi.apply(
         P, Q, _sqrt_clamped, None, _loewner_sqrt_clamped, _sqrt_Z_clamped, precond
     )
 
 
-def gevd_geodesic(
+def _gevd_geodesic(
     P: torch.Tensor,
     Q: torch.Tensor,
     t: Union[float, torch.Tensor],
     *,
     precond: bool = False,
 ) -> torch.Tensor:
-    """AIRM geodesic :math:`P \\#_t Q = \\varphi(\\lambda \\mapsto \\lambda^t, P, Q)`."""
-    if not isinstance(t, torch.Tensor) and t == 0.5:
-        return gevd_geomean(P, Q, precond=precond)
     return _GEVDGeodesic.apply(P, Q, t, precond)
 
 
-class _GEVDAirmDistance(Function):
-    """GEVD forward/backward for AIRM distance ``δ(P, Q) = ||log(Λ)||_2`` (Remark 1, Eq. 16)."""
-
-    @staticmethod
-    def forward(ctx, P: torch.Tensor, Q: torch.Tensor, precond: bool = False):
-        P_shape, Q_shape = P.shape, Q.shape
-        P_b, Q_b = torch.broadcast_tensors(P, Q)
-        needs_grad = _needs_grad(ctx, 0, 1)
-        if needs_grad:
-            lam, _, B = _gevd(P_b, Q_b, precond=precond, compute_B=True)
-            assert B is not None
-        else:
-            lam = _gevd_eigvals(P_b, Q_b, precond=precond)
-
-        threshold = get_epsilon(lam.dtype, "eigval_log")
-        lam_c = lam.clamp(min=threshold)
-        log_lam = lam_c.log()
-        dist = log_lam.square().sum(dim=-1).sqrt()
-
-        if needs_grad:
-            ctx.save_for_backward(lam, B, log_lam, dist)
-            ctx.P_shape = P_shape
-            ctx.Q_shape = Q_shape
-            ctx.threshold = threshold
-        return dist
-
-    @staticmethod
-    def backward(ctx, grad_output):
-        lam, B, log_lam, dist = ctx.saved_tensors
-        needs_P, needs_Q = ctx.needs_input_grad[:2]
-        grad_out = grad_output.to(B.dtype)
-        safe_dist = torch.where(dist > 0, dist, 1.0)
-        scale = torch.where(dist > 0, grad_out / safe_dist, 0.0).unsqueeze(-1)
-        w = torch.where(lam > ctx.threshold, log_lam, 0.0)
-
-        grad_P = None
-        if needs_P:
-            coeff_P = -(scale * w).unsqueeze(-2)
-            grad_P = ensure_sym((B * coeff_P) @ B.mT).sum_to_size(ctx.P_shape)
-
-        grad_Q = None
-        if needs_Q:
-            coeff_Q = (scale * w / lam.clamp(min=ctx.threshold)).unsqueeze(-2)
-            grad_Q = ensure_sym((B * coeff_Q) @ B.mT).sum_to_size(ctx.Q_shape)
-
-        return grad_P, grad_Q, None
-
-
-def gevd_airm_distance(
+def _gevd_airm_distance(
     P: torch.Tensor, Q: torch.Tensor, *, precond: bool = False
 ) -> torch.Tensor:
-    """AIRM geodesic distance :math:`\\delta(P, Q) = \\|\\log(\\Lambda)\\|_2` (Remark 1)."""
     return _GEVDAirmDistance.apply(P, Q, precond)
 
 
-def gevd_parallel_transport(
+def _gevd_parallel_transport(
     V: torch.Tensor,
     P: torch.Tensor,
     Q: torch.Tensor,
     *,
     precond: bool = False,
 ) -> torch.Tensor:
-    """AIRM parallel transport :math:`\\Gamma_{P \\to Q}(V)` via :math:`\\psi(\\sqrt{\\cdot}, P, Q)`."""
     return _GEVDParallelTransport.apply(V, P, Q, precond)
 
 
 __all__ = [
-    "gevd_airm_distance",
-    "gevd_exp_map",
-    "gevd_geodesic",
-    "gevd_geomean",
-    "gevd_log_map",
-    "gevd_parallel_transport",
     "gevd_phi",
     "gevd_psi",
 ]

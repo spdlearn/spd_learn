@@ -36,8 +36,10 @@ from spd_learn.functional import (
     matrix_sqrt,
     matrix_sqrt_inv,
     parallel_transport_airm,
+    transport_tangent_vector,
 )
 from spd_learn.functional.gevd import _gevd
+from spd_learn.functional.numerical import get_epsilon
 
 
 getcontext().prec = 50
@@ -149,6 +151,13 @@ def test_loewner_limits_clamping_and_numerical_context():
     assert torch.isfinite(
         loewner_power(torch.tensor([1e-10, 1e10], dtype=torch.float32), 2.0)
     ).all()
+    # Wide float32 spectrum where lo^p underflows to 0 must not return 0 off-diagonal
+    K_wide = loewner_power(torch.tensor([1e-24, 1e-12], dtype=torch.float32), 2.0)
+    torch.testing.assert_close(
+        K_wide[0, 1], torch.tensor(1e-12, dtype=torch.float32), rtol=1e-5, atol=0.0
+    )
+    with pytest.raises(ValueError, match="trailing dimension 1"):
+        loewner_power(torch.tensor([1.0, 2.0]), torch.ones(2, 3))
 
     tau = 0.5
     s = torch.tensor([0.2, 0.5, 0.5 + 1e-10, 2.0], dtype=torch.float64)
@@ -205,6 +214,17 @@ def test_loewner_limits_clamping_and_numerical_context():
         k_exact = loewner_generic(s_close, s_close.sin(), s_close.cos())[0, 1]
     torch.testing.assert_close(k_exact, 0.5 * (s_close[0].cos() + s_close[1].cos()))
     assert torch.isfinite(k_default)
+
+    # Forward snapshots loewner_cancellation_free so backward outside context matches
+    x1 = X_near.detach().clone().requires_grad_(True)
+    with NumericalContext(loewner_cancellation_free=True):
+        y1 = matrix_log.apply(0.5 * (x1 + x1.mT))
+    y1.square().sum().backward()
+    x2 = X_near.detach().clone().requires_grad_(True)
+    with NumericalContext(loewner_cancellation_free=True):
+        y2 = matrix_log.apply(0.5 * (x2 + x2.mT))
+        y2.square().sum().backward()
+    torch.testing.assert_close(x1.grad, x2.grad, rtol=0.0, atol=0.0)
 
 
 # ---------------------------------------------------------------------------
@@ -277,6 +297,54 @@ def test_gevd_edge_cases_compile_and_mixed_precision():
     )
     with pytest.raises(ValueError, match="deriv"):
         gevd_phi(P_in, P, torch.log)
+    with torch.no_grad():
+        assert torch.isfinite(gevd_phi(P_in, Q_deg, torch.log)).all()
+        assert torch.isfinite(gevd_psi(P_in, Q_deg, torch.sqrt)).all()
+    with pytest.raises(ValueError, match="square"):
+        airm_distance(torch.eye(3, 4), torch.eye(3, 4))
+
+    # Clamped exponent gradient follows subgradient-0 policy (consistent with matrix_power)
+    tau = get_epsilon(torch.float64, "eigval_power")
+    t_val = torch.tensor(-0.5, dtype=torch.float64, requires_grad=True)
+    p1 = torch.ones(1, 1, dtype=torch.float64)
+    q_tiny = torch.tensor([[tau * 0.1]], dtype=torch.float64)
+    airm_geodesic(p1, q_tiny, t_val).sum().backward()
+    torch.testing.assert_close(t_val.grad, torch.zeros_like(t_val))
+
+    # Geodesic at t=1 has exact zero grad_P (no cancellation), and 0.5 == tensor(0.5)
+    P_t1 = P.clone().requires_grad_(True)
+    Q_t1 = _mats(4, (), "spd", seed=22).requires_grad_(True)
+    airm_geodesic(P_t1, Q_t1, 1.0).square().sum().backward()
+    torch.testing.assert_close(P_t1.grad, torch.zeros_like(P_t1), atol=1e-14, rtol=0.0)
+    assert gradcheck(lambda p, q: airm_geodesic(p, q, 1.0 - 1e-7), (P_in, Q_t1))
+    P_f, Q_f = (
+        P.clone().requires_grad_(True),
+        Q_t1.detach().clone().requires_grad_(True),
+    )
+    P_t, Q_t = (
+        P.clone().requires_grad_(True),
+        Q_t1.detach().clone().requires_grad_(True),
+    )
+    y_f = airm_geodesic(P_f, Q_f, 0.5)
+    y_t = airm_geodesic(P_t, Q_t, torch.tensor(0.5, dtype=torch.float64))
+    y_f.square().sum().backward()
+    y_t.square().sum().backward()
+    torch.testing.assert_close(y_f, y_t, rtol=0.0, atol=0.0)
+    torch.testing.assert_close(P_f.grad, P_t.grad, rtol=0.0, atol=0.0)
+    torch.testing.assert_close(Q_f.grad, Q_t.grad, rtol=0.0, atol=0.0)
+
+    # Batch t in exp_map_airm when batch size == matrix dim, and transport kwargs compat
+    P_eq = _mats(3, (3,), "spd", seed=24)
+    V_eq = 0.1 * _mats(3, (3,), "sym", seed=25)
+    t_eq = torch.tensor([0.2, 0.5, 0.9], dtype=torch.float64)
+    torch.testing.assert_close(
+        exp_map_airm(P_eq, V_eq, t_eq),
+        torch.stack([exp_map_airm(P_eq[i], V_eq[i], float(t_eq[i])) for i in range(3)]),
+    )
+    torch.testing.assert_close(
+        transport_tangent_vector(S, P, Q_t1.detach(), metric="airm", n_steps=5),
+        parallel_transport_airm(S, P, Q_t1.detach()),
+    )
 
     for fn, args in [
         (airm_distance, (P_in, Q_deg)),
@@ -306,6 +374,26 @@ def test_gevd_edge_cases_compile_and_mixed_precision():
     for fn, args in [(log_map_airm, (Pf, Qf)), (parallel_transport_airm, (Vf, Pf, Qf))]:
         cloned = [a.clone().requires_grad_(True) for a in args]
         fn(*cloned).backward(cot)
+        assert all(
+            a.grad is not None
+            and a.grad.dtype == torch.float32
+            and torch.isfinite(a.grad).all()
+            for a in cloned
+        )
+
+    # Autocast forward + outside-autocast backward (standard AMP pattern)
+    for fn, args in [
+        (airm_distance, (Pf, Qf)),
+        (airm_geometric_mean, (Pf, Qf)),
+        (lambda p, q: airm_geodesic(p, q, 0.3), (Pf, Qf)),
+        (log_map_airm, (Pf, Qf)),
+        (exp_map_airm, (Pf, Vf)),
+        (parallel_transport_airm, (Vf, Pf, Qf)),
+    ]:
+        cloned = [a.clone().requires_grad_(True) for a in args]
+        with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+            loss = fn(*cloned).square().sum()
+        loss.backward()
         assert all(
             a.grad is not None
             and a.grad.dtype == torch.float32

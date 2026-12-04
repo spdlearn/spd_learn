@@ -91,10 +91,12 @@ def modeig_backward(
             f'(\\lambda_i) & \\text{if } \\lambda_i = \\lambda_j
         \\end{cases}
 
-    When ``loewner_matrix`` is not supplied, :func:`loewner_generic` uses the
+    When ``loewner_matrix`` is not supplied, :func:`loewner_generic` uses
+    :func:`~spd_learn.functional.get_loewner_threshold` by default, or the
     pairwise relative cutoff :math:`\\varepsilon^{1/3} \\max(|\\lambda_i|, |\\lambda_j|)`
-    from Appendix E.1 of :cite:p:`congedo2026newlook` and
-    ``ChainRulesSPD.jl`` :cite:p:`congedo2026chainrulesspd`.
+    when ``numerical_config.loewner_cancellation_free`` is enabled
+    (:cite:p:`congedo2026newlook`, ``ChainRulesSPD.jl``
+    :cite:p:`congedo2026chainrulesspd`).
     """
     # Autocast may return a reduced-precision matrix while eigh runs in float32.
     grad_eigenbasis = U.mT @ ensure_sym(grad_output.to(U.dtype)) @ U

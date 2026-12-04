@@ -16,6 +16,7 @@ from .autograd import (
 )
 from .loewner import (
     loewner_exp,
+    loewner_generic,
     loewner_inv_sqrt,
     loewner_log,
     loewner_power,
@@ -228,6 +229,7 @@ class matrix_log(Function):
                     UserWarning,
                 )
         ctx.save_for_backward(s, U, s_modified, clamp_min)
+        ctx.loewner_cancellation_free = numerical_config.loewner_cancellation_free
         return output
 
     @staticmethod
@@ -235,7 +237,7 @@ class matrix_log(Function):
         s, U, s_modified, clamp_min = ctx.saved_tensors
         L = (
             loewner_log(s, threshold=_matrix_log_threshold(s.dtype, clamp_min))
-            if numerical_config.loewner_cancellation_free
+            if ctx.loewner_cancellation_free
             else None
         )
         grad_X = modeig_backward(
@@ -303,12 +305,13 @@ class matrix_exp(Function):
     def forward(ctx, X):
         output, s, U, s_modified = modeig_forward(X, matrix_exp.applied_fct)
         ctx.save_for_backward(s, U, s_modified)
+        ctx.loewner_cancellation_free = numerical_config.loewner_cancellation_free
         return output
 
     @staticmethod
     def backward(ctx, grad_output):
         s, U, s_modified = ctx.saved_tensors
-        L = loewner_exp(s) if numerical_config.loewner_cancellation_free else None
+        L = loewner_exp(s) if ctx.loewner_cancellation_free else None
         return modeig_backward(
             grad_output, s, U, s_modified, matrix_exp.derivative, loewner_matrix=L
         )
@@ -463,6 +466,7 @@ class matrix_power(Function):
         exponent = torch.as_tensor(exponent, dtype=X.dtype, device=X.device)
         output, s, U, s_modified = modeig_forward(X, matrix_power.applied_fct, exponent)
         ctx.save_for_backward(s, U, s_modified, exponent)
+        ctx.loewner_cancellation_free = numerical_config.loewner_cancellation_free
         return output
 
     @staticmethod
@@ -479,7 +483,7 @@ class matrix_power(Function):
         if needs_grad_X:
             # Cancellation-free formula applies when opted in and exponent is shared
             # across all eigenvalues of each matrix (scalar or trailing dim == 1).
-            use_exact_loewner = numerical_config.loewner_cancellation_free and (
+            use_exact_loewner = ctx.loewner_cancellation_free and (
                 exponent.ndim == 0 or exponent.shape[-1] == 1
             )
             L = (
@@ -501,7 +505,8 @@ class matrix_power(Function):
         if needs_grad_exponent:
             diag_G = grad_eigenbasis.diagonal(dim1=-2, dim2=-1)
             exp_g = s_modified * torch.log(s.clamp(min=threshold))
-            # match the X-gradient: subgradient 0 at clamped eigenvalues
+            # Match the X-gradient: subgradient 0 at clamped eigenvalues to prevent
+            # exploding exponent gradients (e.g. tau^-0.5 * log(tau)) on near-singular inputs.
             exp_g = torch.where(s > threshold, exp_g, 0.0)
             grad_exponent = (diag_G * exp_g).sum_to_size(exponent.shape)
 
@@ -550,6 +555,7 @@ class matrix_sqrt(Function):
     def forward(ctx, X):
         output, s, U, s_modified = modeig_forward(X, matrix_sqrt.applied_fct)
         ctx.save_for_backward(s, U, s_modified)
+        ctx.loewner_cancellation_free = numerical_config.loewner_cancellation_free
         return output
 
     @staticmethod
@@ -557,7 +563,7 @@ class matrix_sqrt(Function):
         s, U, s_modified = ctx.saved_tensors
         L = (
             loewner_sqrt(s, threshold="eigval_sqrt")
-            if numerical_config.loewner_cancellation_free
+            if ctx.loewner_cancellation_free
             else None
         )
         return modeig_backward(
@@ -600,6 +606,7 @@ class matrix_inv_sqrt(Function):
     def forward(ctx, X):
         output, s, U, s_modified = modeig_forward(X, matrix_inv_sqrt.applied_fct)
         ctx.save_for_backward(s, U, s_modified)
+        ctx.loewner_cancellation_free = numerical_config.loewner_cancellation_free
         return output
 
     @staticmethod
@@ -607,7 +614,7 @@ class matrix_inv_sqrt(Function):
         s, U, s_modified = ctx.saved_tensors
         L = (
             loewner_inv_sqrt(s, threshold="eigval_inv_sqrt")
-            if numerical_config.loewner_cancellation_free
+            if ctx.loewner_cancellation_free
             else None
         )
         return modeig_backward(
@@ -650,32 +657,38 @@ class matrix_sqrt_inv(Function):
             scaled = scaled.contiguous()
         output_invsqrt = scaled @ U.mT
         ctx.save_for_backward(s, U, s_sqrt, s_invsqrt)
+        ctx.loewner_cancellation_free = numerical_config.loewner_cancellation_free
         return output_sqrt, output_invsqrt
 
     @staticmethod
     def backward(ctx, grad_output_sqrt, grad_output_invsqrt):
         s, U, s_sqrt, s_invsqrt = ctx.saved_tensors
-        if not numerical_config.loewner_cancellation_free:
-            grad_X = None
-            if grad_output_sqrt is not None:
-                grad_X = modeig_backward(
-                    grad_output_sqrt, s, U, s_sqrt, matrix_sqrt.derivative
-                )
-            if grad_output_invsqrt is not None:
-                term = modeig_backward(
-                    grad_output_invsqrt, s, U, s_invsqrt, matrix_inv_sqrt.derivative
-                )
-                grad_X = term if grad_X is None else grad_X + term
-            return grad_X
+        use_cf = ctx.loewner_cancellation_free
         total_eig = None
-        if grad_output_sqrt is not None:
-            L_sqrt = loewner_sqrt(s, threshold="eigval_sqrt")
-            g_sqrt_eig = U.mT @ ensure_sym(grad_output_sqrt.to(U.dtype)) @ U
-            total_eig = L_sqrt * g_sqrt_eig
-        if grad_output_invsqrt is not None:
-            L_invsqrt = loewner_inv_sqrt(s, threshold="eigval_inv_sqrt")
-            g_invsqrt_eig = U.mT @ ensure_sym(grad_output_invsqrt.to(U.dtype)) @ U
-            term = L_invsqrt * g_invsqrt_eig
+        for grad_out, s_mod, deriv_fn, loewner_fn, thresh in (
+            (
+                grad_output_sqrt,
+                s_sqrt,
+                matrix_sqrt.derivative,
+                loewner_sqrt,
+                "eigval_sqrt",
+            ),
+            (
+                grad_output_invsqrt,
+                s_invsqrt,
+                matrix_inv_sqrt.derivative,
+                loewner_inv_sqrt,
+                "eigval_inv_sqrt",
+            ),
+        ):
+            if grad_out is None:
+                continue
+            L = (
+                loewner_fn(s, threshold=thresh)
+                if use_cf
+                else loewner_generic(s, s_mod, deriv_fn(s), cancellation_free=False)
+            )
+            term = L * (U.mT @ ensure_sym(grad_out.to(U.dtype)) @ U)
             total_eig = term if total_eig is None else total_eig + term
         if total_eig is None:
             return None
