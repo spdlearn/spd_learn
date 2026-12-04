@@ -78,7 +78,7 @@ jobs:
           success() &&
           steps.cache-data.outputs.cache-hit != 'true' &&
           github.event_name == 'push' &&
-          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+          github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: |

@@ -15,6 +15,9 @@ permissions:
   contents: write
   pull-requests: write
 
+env:
+  UV_TORCH_BACKEND: cpu
+
 jobs:
   build_docs:
     runs-on: ${{ matrix.os }}
@@ -24,28 +27,26 @@ jobs:
         os: [ "ubuntu-latest" ]
         python-version: ["3.11"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
 
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10
         with:
           python-version: ${{ matrix.python-version }}
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v5
-        with:
           enable-cache: true
           cache-dependency-glob: "pyproject.toml"
 
       - name: Install dependencies
-        run: uv pip install --system -e .[all]
+        run: uv pip install --system -e ".[docs,brain]" "pytest<9.1" sybil
 
       - name: Test documentation code blocks
         run: pytest docs/ -v
 
-      - name: Create/Restore Data Caches
+      - name: Restore data caches
         id: cache-data
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/mne_data
@@ -54,16 +55,73 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-data
 
-      - name: Restore Sphinx-Gallery Cache
-        uses: actions/cache@v4
+      - name: Restore Sphinx-Gallery cache
+        id: cache-gallery
+        uses: actions/cache/restore@v6
         with:
           path: docs/source/generated/
-          key: ${{ runner.os }}-gallery-${{ hashFiles('examples/**/*.py') }}
+          key: ${{ runner.os }}-gallery-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-gallery-
 
-      - name: Build Docs
-        run: make -C docs html
+      - name: Select gallery examples
+        id: gallery
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          mode=full
+          filename_pattern=
+
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            mapfile -t changed_files < <(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+
+            if printf '%s\n' "${changed_files[@]}" | grep -Eq '^(spd_learn/|docs/source/conf\.py$|pyproject\.toml$)'; then
+              mode=full
+            else
+              runnable_examples=()
+              shared_example_changed=false
+
+              for file in "${changed_files[@]}"; do
+                [[ "$file" == examples/*.py ]] || continue
+                case "$(basename "$file")" in
+                  plot_*|tutorial_*) runnable_examples+=("$file") ;;
+                  *) shared_example_changed=true ;;
+                esac
+              done
+
+              if [[ "$shared_example_changed" == "true" ]]; then
+                mode=full
+              elif ((${#runnable_examples[@]} == 0)); then
+                mode=skip
+              else
+                mode=selective
+                filename_pattern=$(
+                  python -c 'import re, sys; print(r"/(?:%s)" % "|".join(re.escape(path.removeprefix("examples/")) for path in sys.argv[1:]))' \
+                    "${runnable_examples[@]}"
+                )
+              fi
+            fi
+          fi
+
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "filename_pattern=$filename_pattern" >> "$GITHUB_OUTPUT"
+
+      - name: Check documentation warnings
+        run: make -C docs html-strict-noplot
+
+      - name: Build gallery
+        if: steps.gallery.outputs.mode != 'skip'
+        env:
+          GALLERY_MODE: ${{ steps.gallery.outputs.mode }}
+          FILENAME_PATTERN: ${{ steps.gallery.outputs.filename_pattern }}
+        run: |
+          if [[ "$GALLERY_MODE" == "selective" ]]; then
+            make -C docs html SPHINXOPTS="-j auto -D 'sphinx_gallery_conf.filename_pattern=$FILENAME_PATTERN'"
+          else
+            make -C docs html
+          fi
 
       - name: Generate notebooks from examples (Colab)
         run: |
@@ -77,9 +135,33 @@ jobs:
             python .github/scripts/convert_to_notebook.py --input "$f" --output "$out_path"
           done
 
+      - name: Save data caches
+        if: >-
+          success() &&
+          steps.cache-data.outputs.cache-hit != 'true' &&
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/mne_data
+            ~/nilearn_data
+          key: ${{ runner.os }}-data-v1
+
+      - name: Save Sphinx-Gallery cache
+        if: >-
+          success() &&
+          steps.cache-gallery.outputs.cache-hit != 'true' &&
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: docs/source/generated/
+          key: ${{ runner.os }}-gallery-${{ github.sha }}
+
       # Upload documentation as artifact for all builds
       - name: Upload documentation artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: documentation-html
           path: ./docs/build/html/
@@ -106,7 +188,7 @@ jobs:
       - name: Comment PR with Preview Link
         if: github.event_name == 'pull_request'
         continue-on-error: true
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const previewUrl = '${{ steps.deploy-preview.outputs.preview_url }}' || '';
@@ -167,16 +249,16 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Download docs artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: documentation-html
           path: ./docs/build/html
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: ./docs/build/html
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

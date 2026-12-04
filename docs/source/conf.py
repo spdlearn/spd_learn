@@ -1,6 +1,8 @@
 # Copyright (c) 2024-now SPD Learn Developers
 # SPDX-License-Identifier: BSD-3-Clause
 
+import os
+
 import spd_learn
 
 
@@ -70,9 +72,13 @@ autodoc_default_options = {
 # and undefined labels from PyTorch autograd docstrings
 suppress_warnings = [
     "autosummary",
+    "config.cache",
+    "intersphinx.external",
     "ref.ref",
+    "ref.citation",
     "bibtex.duplicate_citation",
     "bibtex.duplicate_label",
+    "sphinx_gallery.dependency",
 ]
 
 
@@ -81,14 +87,16 @@ numpydoc_show_class_members = False  # Don't show members in class docstring
 numpydoc_class_members_toctree = False
 
 # -- Intersphinx configuration ------------------------------------------------
-intersphinx_mapping = {
-    "python": ("https://docs.python.org/3", None),
-    "numpy": ("https://numpy.org/doc/stable/", None),
-    "scipy": ("https://docs.scipy.org/doc/scipy/", None),
-    "torch": ("https://docs.pytorch.org/docs/stable/", None),
-    "matplotlib": ("https://matplotlib.org/stable/", None),
-    "sklearn": ("https://scikit-learn.org/stable/", None),
-}
+intersphinx_mapping = {}
+if os.environ.get("SPHINX_DISABLE_INTERSPHINX") != "1":
+    intersphinx_mapping = {
+        "python": ("https://docs.python.org/3", None),
+        "numpy": ("https://numpy.org/doc/stable/", None),
+        "scipy": ("https://docs.scipy.org/doc/scipy/", None),
+        "torch": ("https://docs.pytorch.org/docs/stable/", None),
+        "matplotlib": ("https://matplotlib.org/stable/", None),
+        "sklearn": ("https://scikit-learn.org/stable/", None),
+    }
 
 # GitHub repository info for edit buttons and Colab integration
 github_user = "spdlearn"
@@ -285,7 +293,6 @@ sphinx_gallery_conf = {
     "backreferences_dir": "gen_modules/backreferences",
     "inspect_global_variables": True,
     "doc_module": ("spd_learn", "numpy", "scipy", "matplotlib"),
-    "reference_url": {"spd_learn": None},
     "matplotlib_animations": (
         True,
         "jshtml",
@@ -521,7 +528,6 @@ def linkcode_resolve(domain, info):
     """
     import importlib
     import inspect
-    import os
 
     if domain != "py":
         return None
