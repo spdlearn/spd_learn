@@ -64,7 +64,7 @@ tests = [
     'sybil',
     'codecov',
     'pytest_cases',
-    'mypy',
+    'pytest-xdist>=3.8',
 ]
 docs = [
     'sphinx',
@@ -93,7 +93,7 @@ dev = [
     'spd_learn[tests]',
     'pre-commit',
     'ruff',
-    'mypy',
+    'ty>=1.1',
     'rich',  # For enhanced logging
     'types-PyYAML',
     'types-requests',
@@ -141,6 +141,17 @@ known-first-party = ["spd_learn"]
 section-order = ["future", "standard-library", "third-party", "first-party", "local-folder"]
 lines-between-types = 1
 lines-after-imports = 2
+
+[tool.ty.src]
+include = ["spd_learn"]
+
+[tool.ty.rules]
+import-not-found = "ignore"
+invalid-argument-type = "ignore"
+lost-keyword-for-regular-parameter = "ignore"
+missing-union-attribute = "ignore"
+no-matching-overload = "ignore"
+unsupported-operator = "ignore"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

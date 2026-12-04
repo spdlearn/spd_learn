@@ -26,25 +26,24 @@ repos:
       - id: trailing-whitespace
       - id: check-case-conflict
       - id: mixed-line-ending
-      - id: check-case-conflict
       - id: forbid-new-submodules
       - id: pretty-format-json
         args: ["--autofix", "--no-sort-keys", "--indent=4"]
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.0
+    rev: v0.17.6
     hooks:
       # Run ruff linter
-      - id: ruff
+      - id: ruff-check
         args: ["--fix"]
         types_or: [python, pyi, jupyter]
       # Run ruff linter with preview for numpy deprecations
-      - id: ruff
+      - id: ruff-check
         name: ruff lint spd-learn preview
         args: ["--fix", "--preview", "--select=NPY201"]
         files: ^spd_learn/
       # Run ruff linter for docs and examples (relaxed rules)
-      - id: ruff
+      - id: ruff-check
         name: ruff lint docs and examples
         args: ["--ignore=D103,D400,E402", "--fix"]
         files: ^docs/|^examples/
@@ -71,22 +70,11 @@ repos:
           - black==24.10.0
         exclude: ^.github|CONTRIBUTING.md
 
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.19.1
+  - repo: https://github.com/astral-sh/ty-pre-commit
+    rev: v1.1.0
     hooks:
-      - id: mypy
-        files: ^spd_learn/
-        exclude: \.svg$|^tests/|^examples/|^docs/
-        args:
-          - --ignore-missing-imports
-          - --no-strict-optional
-          - --warn-unused-ignores
-        additional_dependencies:
-          - types-PyYAML
-          - types-requests
-          - torch
-          - numpy
-        verbose: true
+      - id: ty
+        args: ["--isolated", "--no-sync", "--no-python-downloads"]
 
   # Sphinx documentation linting
   - repo: https://github.com/sphinx-contrib/sphinx-lint
