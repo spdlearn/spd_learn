@@ -69,6 +69,46 @@
                 "lineCount": 1
             }
         ],
+        "spd_learn/functional/gevd.py": [
+            {
+                "rule": "incompatible-method-override",
+                "startColumn": 8,
+                "endColumn": 34,
+                "lineCount": 1
+            },
+            {
+                "rule": "incompatible-method-override",
+                "startColumn": 8,
+                "endColumn": 34,
+                "lineCount": 1
+            },
+            {
+                "rule": "incompatible-method-override",
+                "startColumn": 8,
+                "endColumn": 34,
+                "lineCount": 1
+            },
+            {
+                "rule": "incompatible-method-override",
+                "startColumn": 8,
+                "endColumn": 34,
+                "lineCount": 1
+            },
+            {
+                "rule": "incompatible-method-override",
+                "startColumn": 8,
+                "endColumn": 34,
+                "lineCount": 1
+            }
+        ],
+        "spd_learn/functional/loewner.py": [
+            {
+                "rule": "invalid-argument-type",
+                "startColumn": 34,
+                "endColumn": 43,
+                "lineCount": 1
+            }
+        ],
         "spd_learn/functional/metrics/bures_wasserstein.py": [
             {
                 "rule": "incompatible-method-override",
