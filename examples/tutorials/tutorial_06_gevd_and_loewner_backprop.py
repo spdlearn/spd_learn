@@ -283,13 +283,23 @@ interactive_invariance_widget()
 #    divergence :math:`\sum_k (\log\tfrac{1+\lambda_k}{2} - \tfrac{1}{2}\log\lambda_k)`
 #    all depend only on :math:`\Lambda`.
 # 2. **Symmetric congruence maps (Proposition 1)**:
-#    :math:`\varphi(f, P, Q) = P f(P^{-1} Q) = A^\top f(\Lambda) A` gives
-#    geodesics (:math:`\lambda^t`), geometric means (:math:`\sqrt{\lambda}`),
-#    :math:`\Log{P}` (:math:`\log\lambda`), and :math:`\Exp{P}` (:math:`e^\lambda`).
+#
+#    .. math::
+#
+#       \varphi(f, P, Q) = P f(P^{-1} Q) = A^\top f(\Lambda) A
+#
+#    gives geodesics (:math:`\lambda^t`), geometric means
+#    (:math:`\sqrt{\lambda}`), :math:`\Log{P}` (:math:`\log\lambda`), and
+#    :math:`\Exp{P}` (:math:`e^\lambda`).
 # 3. **Transport maps (Corollary 1)**:
-#    :math:`\psi(f, P, Q) = f(P^{-1} Q) = B f(\Lambda) A` yields the
-#    non-symmetric transport matrix :math:`T = \psi(\sqrt{\cdot}, P, Q)` in one
-#    step, so :math:`P_{P \to Q}(S) = T^\top S T`.
+#
+#    .. math::
+#
+#       \psi(f, P, Q) = f(P^{-1} Q) = B f(\Lambda) A
+#
+#    yields the non-symmetric transport matrix
+#    :math:`T = \psi(\sqrt{\cdot}, P, Q)` in one step, so
+#    :math:`P_{P \to Q}(S) = T^\top S T`.
 #
 # Along an entire geodesic :math:`\gamma(t) = A^\top \Lambda^t A`, the basis
 # :math:`A` never moves; only the scalar eigenvalues :math:`\lambda_k^t` scale
@@ -514,12 +524,19 @@ for name, fn, args in [
 # behavior and opt in via :class:`~spd_learn.functional.NumericalContext`
 # (``loewner_cancellation_free=True``).
 #
-# Second, when sensor channels span wide amplitude scales (:math:`\kappa(P)`
-# from :math:`10^2` to :math:`10^{16}`), the classical two-EVD path loses
-# precision linearly with :math:`\kappa(P)` (Fig. 1B). Cholesky-reduced GEVD,
-# with or without Jacobi diagonal preconditioning (``precond=True``,
-# normalizing :math:`P` by :math:`D = \operatorname{diag}(P)^{-1/2}`), holds
-# machine precision across all 16 orders of magnitude.
+# Second, when sensor channels span wide amplitude scales, :math:`P` becomes
+# ill-conditioned. Writing
+# :math:`\kappa_2(M) = \lambda_{\max}(M) / \lambda_{\min}(M)` for the usual
+# 2-norm condition number, we rescale well-conditioned pairs by diagonal
+# channel gains :math:`W` (:math:`P \mapsto W P W`, :math:`Q \mapsto W Q W`) and
+# sweep :math:`\kappa_2(W^2)` from :math:`10^2` to :math:`10^{16}`. The
+# condition number of the rescaled matrix follows it:
+# :math:`\kappa_2(W P W)` stays within a factor :math:`\kappa_2(P) \le 5` of
+# :math:`\kappa_2(W^2)`. The classical two-EVD path loses precision linearly
+# with this condition number (Fig. 1B). Cholesky-reduced GEVD, with or without
+# Jacobi diagonal preconditioning (``precond=True``, normalizing :math:`P` by
+# :math:`D = \operatorname{diag}(P)^{-1/2}`), holds machine precision across
+# the whole range.
 
 I4 = torch.eye(4, dtype=torch.float64)
 with NumericalContext(loewner_cancellation_free=True):
@@ -613,7 +630,7 @@ for idx, (name, stable_fn, naive_fn, dec_fn, mk) in enumerate(loewner_specs):
         }
     )
 
-# Panel B: 5-seed heteroscedastic channel-scaling audit across cond(P) in [1e2, 1e16]
+# Panel B: 5-seed heteroscedastic channel-scaling audit, gains W with cond(W^2) in [1e2, 1e16]
 conds = np.logspace(2, 16, 8)
 evd_e, raw_e, pre_e = np.zeros((5, 8)), np.zeros((5, 8)), np.zeros((5, 8))
 for s_idx, sd in enumerate((70, 72, 74, 76, 78)):
@@ -682,7 +699,7 @@ plot_series_comparison(
             "label": "GEVD + Jacobi",
         },
     ],
-    xlabel=r"Channel-scaling condition number $\kappa(P)$",
+    xlabel=r"Condition number of channel gains $\kappa_2(W^2)$",
     ylabel="Relative error in AIRM distance",
     panel_title="Channel scaling",
     logx=True,
@@ -700,17 +717,23 @@ plt.show()
 # reference arithmetic as the relative eigenvalue gap :math:`\delta` shrinks
 # from :math:`10^{-1}` to :math:`10^{-15}` (dashed: naive subtraction; solid:
 # cancellation-free formulas). B. Relative error in AIRM distance on
-# :math:`12 \times 12` SPD matrices scaled by diagonal channel gains up to
-# :math:`\kappa(P) = 10^{16}` (lines: median across :math:`n = 5` random seeds;
+# :math:`12 \times 12` SPD matrices rescaled by diagonal channel gains
+# :math:`W` with 2-norm condition number up to
+# :math:`\kappa_2(W^2) = 10^{16}` (lines: median across :math:`n = 5` random seeds;
 # shaded bands: interquartile range; horizontal dashed line: ``float64``
 # machine epsilon).
 #
 # 6. Removing extra eigendecompositions cuts forward-backward runtime nearly in half
 # ----------------------------------------------------------------------------------
 #
-# We now benchmark forward-plus-backward CPU latency on batches of
-# :math:`16 \times 32 \times 32` ``float32`` matrices across four core maps,
-# comparing classical two-EVD formulas against pure PyTorch unified GEVD.
+# We now benchmark forward-plus-backward CPU latency on batches of 16
+# ``float32`` matrices, comparing classical two-EVD formulas against pure
+# PyTorch unified GEVD: first across four core maps at
+# :math:`32 \times 32` (Fig. 2A), then for the logarithmic map and parallel
+# transport as the matrix size grows from :math:`8 \times 8` to
+# :math:`128 \times 128` (Fig. 2B). Latency in both paths grows roughly
+# linearly with batch size, so we hold the batch fixed and vary the matrix
+# size.
 #
 # For extra speed gains beyond pure PyTorch, we have also experimentally
 # implemented `spd-ops <https://github.com/spdlearn/spd-ops>`_, a separate
@@ -725,75 +748,77 @@ plt.show()
 # Scoping ``with spd_ops.enabled():`` around the training loop activates these
 # experimental kernels (Fig. 2).
 
-P_b = torch.from_numpy(
-    make_matrices(16, 32, "spd", rs=80, evals_low=1.0, evals_high=20.0)
-).float()
-Q_b = torch.from_numpy(
-    make_matrices(16, 32, "spd", rs=81, evals_low=1.0, evals_high=20.0)
-).float()
-V_b = torch.from_numpy(
-    make_matrices(16, 32, "sym", rs=82, evals_low=0.1, evals_high=0.4)
-).float()
 
-bench_specs = [
-    (
-        "log_map",
-        lambda p, q: (lambda ps, pis: ps @ matrix_log.apply(pis @ q @ pis) @ ps)(
-            *matrix_sqrt_inv.apply(p)
+def make_bench_specs(n):
+    """Return ``(name, EVD fn, GEVD fn, inputs)`` for a batch of 16 n x n matrices."""
+    P_b, Q_b = (
+        torch.from_numpy(
+            make_matrices(16, n, "spd", rs=rs, evals_low=1.0, evals_high=20.0)
+        ).float()
+        for rs in (80, 81)
+    )
+    V_b = torch.from_numpy(
+        make_matrices(16, n, "sym", rs=82, evals_low=0.1, evals_high=0.4)
+    ).float()
+    return [
+        (
+            "log_map",
+            lambda p, q: (lambda ps, pis: ps @ matrix_log.apply(pis @ q @ pis) @ ps)(
+                *matrix_sqrt_inv.apply(p)
+            ),
+            log_map_airm,
+            (P_b, Q_b),
         ),
-        log_map_airm,
-        (P_b, Q_b),
-    ),
-    (
-        "exp_map",
-        lambda p, v: (lambda ps, pis: ps @ matrix_exp.apply(pis @ v @ pis) @ ps)(
-            *matrix_sqrt_inv.apply(p)
+        (
+            "exp_map",
+            lambda p, v: (lambda ps, pis: ps @ matrix_exp.apply(pis @ v @ pis) @ ps)(
+                *matrix_sqrt_inv.apply(p)
+            ),
+            exp_map_airm,
+            (P_b, V_b),
         ),
-        exp_map_airm,
-        (P_b, V_b),
-    ),
-    (
-        "geodesic",
-        lambda p, q: (
-            lambda ps, pis: ps @ matrix_power.apply(pis @ q @ pis, 0.35) @ ps
-        )(*matrix_sqrt_inv.apply(p)),
-        lambda p, q: airm_geodesic(p, q, 0.35),
-        (P_b, Q_b),
-    ),
-    (
-        "transport",
-        lambda p, q: (
-            lambda qs, qis: (lambda e: e.mT @ V_b @ e)(
-                qis @ matrix_power.apply(qis @ p @ qis, -0.5) @ qs
-            )
-        )(*matrix_sqrt_inv.apply(q)),
-        lambda p, q: parallel_transport_airm(V_b, p, q),
-        (P_b, Q_b),
-    ),
-]
+        (
+            "geodesic",
+            lambda p, q: (
+                lambda ps, pis: ps @ matrix_power.apply(pis @ q @ pis, 0.35) @ ps
+            )(*matrix_sqrt_inv.apply(p)),
+            lambda p, q: airm_geodesic(p, q, 0.35),
+            (P_b, Q_b),
+        ),
+        (
+            "transport",
+            lambda p, q: (
+                lambda qs, qis: (lambda e: e.mT @ V_b @ e)(
+                    qis @ matrix_power.apply(qis @ p @ qis, -0.5) @ qs
+                )
+            )(*matrix_sqrt_inv.apply(q)),
+            lambda p, q: parallel_transport_airm(V_b, p, q),
+            (P_b, Q_b),
+        ),
+    ]
 
+
+def time_ms(fn, inputs, use_ops=False):
+    """Return ``(median, q25, q75)`` forward+backward latency in ms (4 warmups, 11 timed)."""
+    times = []
+    with spd_ops.enabled() if use_ops else nullcontext():
+        for step_idx in range(15):
+            xs = [t.detach().clone().requires_grad_(True) for t in inputs]
+            t0 = time.perf_counter()
+            fn(*xs).sum().backward()
+            if step_idx >= 4:
+                times.append((time.perf_counter() - t0) * 1e3)
+    return tuple(float(v) for v in np.percentile(times, [50, 25, 75]))
+
+
+# Panel A: four core maps at 16 x 32 x 32
 op_names, evd_ms, gevd_ms, ops_ms = [], [], [], []
-for name, fn_evd, fn_gevd, inputs in bench_specs:
+for name, fn_evd, fn_gevd, inputs in make_bench_specs(32):
     op_names.append(name)
-    runs = [(evd_ms, fn_evd, False), (gevd_ms, fn_gevd, False)]
+    evd_ms.append(time_ms(fn_evd, inputs))
+    gevd_ms.append(time_ms(fn_gevd, inputs))
     if HAS_SPD_OPS:
-        runs.append((ops_ms, fn_gevd, True))
-    for store, fn, use_ops in runs:
-        times = []
-        with spd_ops.enabled() if use_ops else nullcontext():
-            for step_idx in range(15):
-                xs = [t.detach().clone().requires_grad_(True) for t in inputs]
-                t0 = time.perf_counter()
-                fn(*xs).sum().backward()
-                if step_idx >= 4:
-                    times.append((time.perf_counter() - t0) * 1e3)
-        store.append(
-            (
-                float(np.median(times)),
-                float(np.percentile(times, 25)),
-                float(np.percentile(times, 75)),
-            )
-        )
+        ops_ms.append(time_ms(fn_gevd, inputs, use_ops=True))
 
 groups = [
     {"label": "Classical EVD", "iqr": evd_ms, "baseline": True},
@@ -802,27 +827,80 @@ groups = [
 if HAS_SPD_OPS:
     groups.append({"label": "Unified GEVD + spd-ops (exp.)", "iqr": ops_ms})
 
+# Panel B: speedup over the EVD baseline versus matrix size, same hue per
+# implementation as panel A, one line style per map
+sizes = np.array([8, 16, 32, 64, 128])
+impls = [("PyTorch", False)] + ([("+ spd-ops", True)] if HAS_SPD_OPS else [])
+size_ops = {"log_map": ("o", "-"), "transport": ("s", "--")}
+gains = {(op, impl): [] for op in size_ops for impl, _ in impls}
+for n in sizes:
+    for name, fn_evd, fn_gevd, inputs in make_bench_specs(int(n)):
+        if name not in size_ops:
+            continue
+        e_med, e_lo, e_hi = time_ms(fn_evd, inputs)
+        for impl, use_ops in impls:
+            g_med, g_lo, g_hi = time_ms(fn_gevd, inputs, use_ops=use_ops)
+            gains[name, impl].append((e_med / g_med, e_lo / g_hi, e_hi / g_lo))
+
+size_series = [
+    {
+        "y": [g[0] for g in gains[op, impl]],
+        "low": [g[1] for g in gains[op, impl]],
+        "high": [g[2] for g in gains[op, impl]],
+        "color_idx": impl_idx,
+        "marker": size_ops[op][0],
+        "ls": size_ops[op][1],
+        "label": f"{op} ({impl})",
+    }
+    for impl_idx, (impl, _) in enumerate(impls)
+    for op in size_ops
+]
+
 top_series = ops_ms if HAS_SPD_OPS else gevd_ms
-fig, ax = plt.subplots(figsize=(7.2, 3.8))
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.4, 4.0))
 plot_grouped_bars(
     op_names,
     groups,
     ylabel="Forward + backward latency (ms)",
-    panel_title="CPU latency (batch 16 × 32 × 32, float32)",
+    panel_title="Latency at 16 × 32 × 32",
     speedups=[f"{e[0] / g[0]:.2f}x" for e, g in zip(evd_ms, top_series)],
-    ax=ax,
+    ax=ax1,
 )
-style_axes(ax, grid_axis="y")
-fig.tight_layout()
+# One legend column fits the half-width panel
+ax1.legend(loc="upper left", frameon=False, fontsize=8.2)
+plot_series_comparison(
+    sizes,
+    size_series,
+    xlabel=r"Matrix size $n$ (batch of 16, $n \times n$)",
+    ylabel="Speedup over classical EVD (×)",
+    panel_title="Speedup vs. matrix size",
+    logx=True,
+    hlines=[(1.0, "Classical EVD")],
+    legend_loc="upper left",
+    legend_ncol=2,
+    ax=ax2,
+)
+ax2.set_ylim(top=1.0 + 1.25 * (ax2.get_ylim()[1] - 1.0))  # headroom for the legend
+ax2.set_xscale("log", base=2)
+ax2.set_xticks(sizes, labels=[str(n) for n in sizes])
+style_axes((ax1, ax2), panel_letters=("A", "B"), grid_axis="y")
+fig.tight_layout(w_pad=2.8)
 plt.show()
 
 
 ######################################################################
-# **Figure 2. Forward-plus-backward CPU latency across core AIRM operations.**
-# Bars show median runtime over :math:`n = 11` timed iterations (after 4 warmup
-# runs) for batches of :math:`16 \times 32 \times 32` ``float32`` matrices;
-# error bars indicate the interquartile range, and labels above the rightmost
-# bars report the speedup relative to the classical EVD baseline.
+# **Figure 2. Forward-plus-backward CPU latency and its scaling with matrix
+# size.** A. Median runtime over :math:`n = 11` timed iterations (after 4
+# warmup runs) for batches of :math:`16 \times 32 \times 32` ``float32``
+# matrices across four core AIRM operations; error bars indicate the
+# interquartile range, and labels above the rightmost bars report the speedup
+# relative to the classical EVD baseline. B. Speedup over the classical EVD
+# baseline (ratio of median latencies; horizontal dashed line: parity) for the
+# logarithmic map and parallel transport as the matrix size grows from
+# :math:`8 \times 8` to :math:`128 \times 128` at a fixed batch of 16. Shaded
+# bands span the ratios of opposite latency quartiles (EVD lower over GEVD
+# upper, and EVD upper over GEVD lower), a conservative range rather than an
+# interquartile range of the ratio.
 #
 # Summary and Practical Limits
 # ----------------------------
