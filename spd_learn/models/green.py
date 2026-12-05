@@ -150,13 +150,21 @@ class Green(nn.Module):
         self.spd_layers = nn.Sequential(*spd_layers_list)
 
         vectorized_dim = int(current_spd_dim * (current_spd_dim + 1) / 2)
+        if n_freqs_effective > 1 and pool_method == real_covariance:
+            feat_dim = n_freqs_effective * vectorized_dim
+        else:
+            feat_dim = vectorized_dim
+
         # The spectral derivative stays finite at repeated eigenvalues.
-        proj = nn.Sequential(LogEig(upper=True, autograd=False))
+        proj = nn.Sequential(
+            LogEig(upper=True, autograd=False),
+            nn.Flatten(start_dim=1),
+        )
 
         if logref == "logeuclid":
             proj.append(
                 BatchReNorm(
-                    num_features=vectorized_dim,
+                    num_features=feat_dim,
                     momentum=momentum,
                     rebias=False,
                     renorm=True,
@@ -165,11 +173,6 @@ class Green(nn.Module):
             )
 
         self.proj = proj
-
-        if n_freqs_effective > 1 and pool_method == real_covariance:
-            feat_dim = n_freqs_effective * vectorized_dim
-        else:
-            feat_dim = vectorized_dim
 
         layers: List[nn.Module] = []
         all_dims = [feat_dim] + list(hidden_dim or []) + [n_outputs]
@@ -206,6 +209,5 @@ class Green(nn.Module):
         X_cov = self.cov_layer(X_conv)
         X_spd = self.spd_layers(X_cov)
         X_proj = self.proj(X_spd)
-        X_flat = torch.flatten(X_proj, start_dim=1)
-        output = self.head(X_flat)
+        output = self.head(X_proj)
         return output
