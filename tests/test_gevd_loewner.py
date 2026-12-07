@@ -442,9 +442,9 @@ def test_gevd_mps_parity_with_cpu():
             torch.testing.assert_close(xm.grad.cpu(), xc.grad, rtol=1e-3, atol=1e-3)
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA graphs")
-def test_cholesky_reduce_capture_handles_failed_batch_member():
-    Q = torch.eye(3, device="cuda").repeat(2, 1, 1)
+@pytest.mark.gpu
+def test_cholesky_reduce_capture_handles_failed_batch_member(cuda_device):
+    Q = torch.eye(3, device=cuda_device).repeat(2, 1, 1)
     P = Q.clone()
     _cholesky_reduce(P, Q)
 
