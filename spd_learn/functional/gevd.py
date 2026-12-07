@@ -30,6 +30,7 @@ import torch
 
 from torch.autograd import Function
 
+from .backend import eigh, eigvalsh
 from .loewner import (
     loewner_exp,
     loewner_generic,
@@ -114,7 +115,7 @@ def _gevd(
 ) -> Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]:
     """Generalized eigendecomposition ``Q B = P B Λ`` with ``P = A^T A``, ``B = A^{-1}``."""
     L, C, d, d_inv = _cholesky_reduce(P, Q, precond=precond)
-    lam, U = torch.linalg.eigh(C)
+    lam, U = eigh(C)
 
     # Keep A = (L @ U)^T in the linalg work dtype even inside torch.autocast.
     with _no_autocast(L.device):
@@ -136,7 +137,7 @@ def _gevd_eigvals(
 ) -> torch.Tensor:
     """Compute generalized eigenvalues of ``(Q, P)`` without eigenvectors."""
     _, C, _, _ = _cholesky_reduce(P, Q, precond=precond)
-    return torch.linalg.eigvalsh(C)
+    return eigvalsh(C)
 
 
 def _phi_reconstruct(A: torch.Tensor, f_lam: torch.Tensor) -> torch.Tensor:
