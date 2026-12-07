@@ -1,3 +1,4 @@
+:og\:description: Mathematical notation used across the SPD Learn documentation and source code: SPD manifolds, symmetric matrices, tangent spaces, metrics and distances.
 :html_theme.sidebar_secondary.remove: true
 
 .. _notation:

@@ -13,7 +13,8 @@
   <a href="https://spdlearn.org/">Docs</a> •
   <a href="https://spdlearn.org/installation.html">Install</a> •
   <a href="https://spdlearn.org/generated/auto_examples/index.html">Examples</a> •
-  <a href="https://spdlearn.org/api.html">API</a>
+  <a href="https://spdlearn.org/api.html">API</a> •
+  <a href="https://spdlearn.org/papers.html">Papers</a>
 </p>
 
 <p align="center">
@@ -37,7 +38,9 @@ A PyTorch library providing differentiable Riemannian operations and neural netw
 
 ## Model Architectures
 
-State-of-the-art deep learning models for SPD matrix data.
+State-of-the-art deep learning models for SPD matrix data. Each one is a
+PyTorch implementation of a published paper; see
+[all papers implemented in SPD Learn](https://spdlearn.org/papers.html).
 
 | Model | Description | Tags |
 |-------|-------------|------|

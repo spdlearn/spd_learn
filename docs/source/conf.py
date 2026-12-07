@@ -2,8 +2,12 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import os
+import sys
 
 import spd_learn
+
+
+sys.path.insert(0, os.path.abspath("_ext"))
 
 
 project = "spd_learn"
@@ -32,6 +36,8 @@ extensions = [
     "matplotlib.sphinxext.plot_directive",
     "sphinx_sitemap",  # SEO: Generate sitemap.xml
     "sphinxext.opengraph",  # SEO: Open Graph metadata for social previews
+    "papers",  # papers.rst table: paper <-> class <-> example (_ext/papers.py)
+    "seo",  # SEO: JSON-LD, API descriptions, llms-full.txt (_ext/seo.py)
 ]
 
 # -- BibTeX configuration -----------------------------------------------------
@@ -344,7 +350,16 @@ html_baseurl = "https://spdlearn.org/"
 # Fix sitemap URLs - current deployment is single-version at root,
 # so don't prefix with language/version directories
 sitemap_url_scheme = "{link}"
-sitemap_excludes = [f"{page}.html" for page in html_additional_pages]
+# Utility pages and redirects are marked noindex.
+sitemap_excludes = [
+    "search.html",
+    "genindex.html",
+    "py-modindex.html",
+    "*sg_execution_times.html",
+] + [f"{page}.html" for page in html_additional_pages]
+
+# Short <title> suffix: "Page — SPD Learn" instead of "Page — SPD Learn 0.2.1 documentation"
+html_title = "SPD Learn"
 
 # Point 7: Copy root-level site files (robots.txt, BingSiteAuth.xml, etc.)
 html_extra_path = ["_extra"]
@@ -354,6 +369,36 @@ ogp_site_url = "https://spdlearn.org/"
 ogp_image = "https://spdlearn.org/_static/spd_learn.png"
 ogp_description_length = 200
 ogp_type = "website"
+ogp_custom_meta_tags = ['<meta name="twitter:card" content="summary" />']
+
+# Curated descriptions for gallery pages (Sphinx-Gallery output can't carry a
+# :og:description: field). Most-cited pages per Bing Copilot / search data.
+seo_page_descriptions = {
+    "generated/auto_examples/tutorials/tutorial_01_spd_concepts": (
+        "What is a symmetric positive definite (SPD) matrix? A hands-on introduction to SPD matrices and why Riemannian geometry matters for machine learning."
+    ),
+    "generated/auto_examples/tutorials/tutorial_02_building_blocks": (
+        "Building blocks of SPD neural networks in PyTorch: CovLayer, Shrinkage, BiMap, ReEig and LogEig, with the math and geometric intuition behind each layer."
+    ),
+    "generated/auto_examples/tutorials/tutorial_03_eeg_classification": (
+        "End-to-end EEG motor imagery classification with SPD neural networks: data loading, model selection, training and evaluation with SPD Learn."
+    ),
+    "generated/auto_examples/tutorials/tutorial_04_numerical_precision": (
+        "Numerical precision and stability for SPD networks: how ReEig eigenvalue thresholds and data regularization affect training stability in SPD Learn."
+    ),
+    "generated/auto_examples/tutorials/tutorial_05_batch_normalization": (
+        "Batch normalization on SPD manifolds: train SPDNet with and without Riemannian and Lie group batch normalization, and compare the AIM, LEM and LCM metrics."
+    ),
+    "generated/auto_examples/applied_examples/plot_source_free_domain": (
+        "SPDIM in PyTorch: reproduce source-free unsupervised domain adaptation for EEG on SPD manifolds (Li et al., ICLR 2025) with SPD Learn."
+    ),
+    "generated/auto_examples/paper_reproductions/liebn_batch_normalization": (
+        'Reproduce the HDM05 and Radar experiments from "A Lie Group Approach to Riemannian Batch Normalization" with SPD Learn, then run LieBN on AFEW.'
+    ),
+    "generated/auto_examples/applied_examples/plot_eegspdnet": (
+        "EEG motor imagery classification with EEGSPDNet in PyTorch: channel-specific convolution combined with SPD matrix learning for robust EEG decoding."
+    ),
+}
 
 # -- Linkcheck configuration -------------------------------------------------
 
@@ -581,6 +626,10 @@ def linkcode_resolve(domain, info):
         relpath = os.path.relpath(sourcefile, repo_root)
     except ValueError:
         return None
+    if relpath.startswith("..") or "site-packages" in relpath.split(os.sep):
+        relpath = (
+            None  # installed dependency (e.g. pyRiemann re-exports), not repo code
+        )
 
     # Build the line number anchor
     linespec = ""
@@ -590,15 +639,20 @@ def linkcode_resolve(domain, info):
     except (OSError, TypeError):
         pass
 
+    if relpath is None:
+        return _external_source_url(sourcefile, linespec)
     return f"https://github.com/{github_user}/{github_repo}/blob/{github_version}/{relpath}{linespec}"
 
 
-def _fix_index_canonical_url(app, pagename, templatename, context, doctree):
-    """Strip index.html from canonical URLs so Google indexes clean directory URLs."""
-    pageurl = context.get("pageurl", "")
-    if pageurl and pageurl.endswith("/index.html"):
-        context["pageurl"] = pageurl[: -len("index.html")]
+def _external_source_url(sourcefile, linespec):
+    """Link pyRiemann re-exports to pyRiemann's GitHub at the installed release tag."""
+    import pyriemann
 
-
-def setup(app):
-    app.connect("html-page-context", _fix_index_canonical_url)
+    marker = f"{os.sep}pyriemann{os.sep}"
+    if marker not in sourcefile:
+        return None
+    sub = sourcefile.split(marker, 1)[1].replace(os.sep, "/")
+    tag = f"v{pyriemann.__version__}"
+    return (
+        f"https://github.com/pyRiemann/pyRiemann/blob/{tag}/pyriemann/{sub}{linespec}"
+    )
