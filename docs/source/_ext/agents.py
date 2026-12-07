@@ -98,10 +98,23 @@ def model_lines(base: str, docnames) -> list[str]:
     return lines
 
 
-def _head_link(app, pagename, templatename, context, doctree):
+def _write_page(app, pagename, templatename, context, doctree):
     if doctree is None or seo.is_noindex(pagename):
         return
-    href = urljoin(app.config.html_baseurl, md_name(pagename))
+    base = app.config.html_baseurl
+    url = seo.strip_index(urljoin(base, f"{pagename}.html"))
+    # Sphinx has resolved :doc: and :ref: destinations at this point.
+    doc = doctree.deepcopy()
+    for ref in list(doc.findall(nodes.reference)):
+        href = ref.get("refuri") or ("#" + ref["refid"] if ref.get("refid") else None)
+        if href and ref.astext():
+            ref[:] = [nodes.Text(f"[{ref.astext()}]({urljoin(url, href)})")]
+    target = Path(app.outdir) / md_name(pagename)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        f"<!-- Source: {url} -->\n\n{to_markdown(doc)}\n", encoding="utf-8"
+    )
+    href = urljoin(base, md_name(pagename))
     context["metatags"] = context.get("metatags", "") + (
         f'<link rel="alternate" type="text/markdown" href="{href}" />\n'
     )
@@ -111,14 +124,6 @@ def _write_outputs(app, exception):
     if exception or app.builder.format != "html":
         return
     out, env, base = Path(app.outdir), app.env, app.config.html_baseurl
-    for docname in env.found_docs:
-        if seo.is_noindex(docname):
-            continue
-        url = seo.strip_index(urljoin(base, f"{docname}.html"))
-        text = to_markdown(env.get_doctree(docname))
-        target = out / md_name(docname)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(f"<!-- Source: {url} -->\n\n{text}\n", encoding="utf-8")
     llms = out / "llms.txt"
     if llms.exists():
         models = "\n".join(model_lines(base, env.found_docs))
@@ -133,6 +138,6 @@ def _write_outputs(app, exception):
 
 
 def setup(app):
-    app.connect("html-page-context", _head_link, priority=650)
+    app.connect("html-page-context", _write_page, priority=650)
     app.connect("build-finished", _write_outputs)
     return {"parallel_read_safe": True, "parallel_write_safe": True}

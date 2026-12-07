@@ -112,6 +112,13 @@ def _check_files(root: Path) -> list[str]:
         errors.append("missing Markdown mirror for the SPDNet page")
     if 'type="text/markdown"' not in (root / "index.html").read_text():
         errors.append("index.html lacks the Markdown alternate link")
+    gallery = "generated/auto_examples/paper_reproductions/"
+    tutorial = f"]({SITE}{gallery}tutorial_07_msa_similarity.html)"
+    for mirror in ("papers.md", gallery + "index.md"):
+        if tutorial not in (root / mirror).read_text():
+            errors.append(f"{mirror}: missing Markdown link to the MSA walkthrough")
+    if "](https://arxiv.org/abs/2603.28764)" not in (root / "papers.md").read_text():
+        errors.append("papers.md: missing link to the MSA paper")
     if (root / "_static" / "robots.txt").exists():
         errors.append("stale _static/robots.txt")
     if f"Sitemap: {SITE}sitemap.xml" not in (root / "robots.txt").read_text():
