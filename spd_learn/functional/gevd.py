@@ -90,7 +90,17 @@ def _cholesky_reduce(
         d = d_inv.reciprocal()
         P_sym = P_sym * d.unsqueeze(-1) * d.unsqueeze(-2)
 
-    L_p = torch.linalg.cholesky(P_sym)
+    if (
+        P_sym.is_cuda
+        and not torch.compiler.is_compiling()
+        and torch.cuda.is_current_stream_capturing()
+    ):
+        # A captured graph cannot copy Cholesky status to the host to raise an
+        # exception. Invalidate only failed factors, including on later replays.
+        L_p, info = torch.linalg.cholesky_ex(P_sym, check_errors=False)
+        L_p = L_p.masked_fill((info != 0)[..., None, None], float("nan"))
+    else:
+        L_p = torch.linalg.cholesky(P_sym)
     batch_shape = torch.broadcast_shapes(P.shape[:-2], Q.shape[:-2])
     mat_shape = (*batch_shape, P.shape[-1], P.shape[-1])
     L = L_p.expand(mat_shape)
@@ -353,9 +363,13 @@ class _GEVDGeodesic(Function):
         needs_any = needs_PQ or _needs_grad(ctx, 2)
         lam, A, B = _gevd(P, Q, precond=precond, compute_B=needs_PQ)
 
-        t_is_tensor = isinstance(t, torch.Tensor)
-        t_orig_shape = t.shape if isinstance(t, torch.Tensor) else ()
-        t_tensor = torch.as_tensor(t, dtype=lam.dtype, device=lam.device)
+        if isinstance(t, torch.Tensor):
+            t_orig_shape = t.shape
+            t_tensor = t.to(lam)
+        else:
+            # Fill on device so a scalar momentum needs no host transfer during capture.
+            t_orig_shape = ()
+            t_tensor = lam.new_full((), t)
         t_exp = t_tensor.unsqueeze(-1) if t_tensor.ndim > 0 else t_tensor
 
         threshold = get_epsilon(lam.dtype, "eigval_power")
@@ -370,7 +384,7 @@ class _GEVDGeodesic(Function):
             ctx.P_shape = P_shape
             ctx.Q_shape = Q_shape
             ctx.t_orig_shape = t_orig_shape
-            ctx.t_is_tensor = t_is_tensor
+            ctx.t_is_tensor = isinstance(t, torch.Tensor)
             ctx.threshold = threshold
         return Y
 

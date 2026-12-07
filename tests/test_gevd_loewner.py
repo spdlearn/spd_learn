@@ -38,7 +38,7 @@ from spd_learn.functional import (
     parallel_transport_airm,
     transport_tangent_vector,
 )
-from spd_learn.functional.gevd import _gevd
+from spd_learn.functional.gevd import _cholesky_reduce, _gevd
 from spd_learn.functional.numerical import get_epsilon
 
 
@@ -440,3 +440,26 @@ def test_gevd_mps_parity_with_cpu():
         torch.testing.assert_close(ym.cpu(), yc, rtol=1e-4, atol=1e-4)
         for xc, xm in zip(xs_c, xs_m):
             torch.testing.assert_close(xm.grad.cpu(), xc.grad, rtol=1e-3, atol=1e-3)
+
+
+@pytest.mark.gpu
+def test_cholesky_reduce_capture_handles_failed_batch_member(cuda_device):
+    Q = torch.eye(3, device=cuda_device).repeat(2, 1, 1)
+    P = Q.clone()
+    _cholesky_reduce(P, Q)
+
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        L, C, _, _ = _cholesky_reduce(P, Q)
+
+    P[0, 0, 0] = -1
+    with pytest.raises(torch.linalg.LinAlgError):
+        _cholesky_reduce(P, Q)
+    graph.replay()
+    assert L[0].isnan().all()
+    torch.testing.assert_close(C[1], Q[1])
+
+    P.copy_(4 * Q)
+    graph.replay()
+    torch.testing.assert_close(L, 2 * Q)
+    torch.testing.assert_close(C, Q / 4)
