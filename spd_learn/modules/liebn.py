@@ -215,6 +215,9 @@ class SPDBatchNormLie(nn.Module):
     torch.Size([8, 4, 4])
     """
 
+    running_mean: torch.Tensor
+    running_var: torch.Tensor
+
     def __init__(
         self,
         num_features,
