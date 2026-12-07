@@ -168,6 +168,8 @@ def _check_site(root: Path) -> list[str]:
     papers = (root / "papers.html").read_text()
     if papers.count("<tr") < 26 or "Tensor-CSPNet" not in papers:
         errors.append("papers.html: table missing or too short")
+    if '<span class="doc">.. _' in papers:
+        errors.append("papers.html: a gallery link shows a raw Sphinx label")
     return errors
 
 

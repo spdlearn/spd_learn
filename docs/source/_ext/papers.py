@@ -102,21 +102,18 @@ def implementations() -> dict[str, str]:
 
 
 @cache
-def examples() -> dict[str, list[tuple[str, str]]]:
-    """``cite key -> [(docname, title)]`` for gallery examples that cite it first."""
-    found: dict[str, list[tuple[str, str]]] = {}
+def examples() -> dict[str, list[str]]:
+    """Map each citation key to the gallery documents that cite it first."""
+    found: dict[str, list[str]] = {}
     for path in sorted(EXAMPLES.rglob("*.py")):
         doc = ast.get_docstring(ast.parse(path.read_text(encoding="utf-8"))) or ""
         keys = cite_keys(doc)
         if keys:
-            title = next(
-                (line.strip() for line in doc.splitlines() if line.strip()), ""
-            )
             docname = (
                 "generated/auto_examples/"
                 + path.relative_to(EXAMPLES).with_suffix("").as_posix()
             )
-            found.setdefault(keys[0], []).append((docname, title))
+            found.setdefault(keys[0], []).append(docname)
     return found
 
 
@@ -130,12 +127,8 @@ def paper_for(qualname: str) -> Paper | None:
     return papers().get(key) if key else None
 
 
-def _rst_text(text: str) -> str:
-    return re.sub(r"[`<>*|]", "", text)
-
-
 def table_rst(
-    rows: list[tuple[Paper, list[str], list[tuple[str, str]]]],
+    rows: list[tuple[Paper, list[str], list[str]]],
 ) -> list[str]:
     """``list-table`` lines: paper | authors | venue, year | classes + examples."""
     lines = [
@@ -151,8 +144,8 @@ def table_rst(
     for paper, classes, exs in rows:
         title = f"`{paper.title} <{paper.url}>`__" if paper.url else paper.title
         used = [f":class:`~{q}`" for q in classes]
-        # descriptive anchor text (Google SEO starter guide): the example's title
-        used += [f":doc:`{_rst_text(title)} </{doc}>`" for doc, title in exs]
+        # Sphinx supplies the gallery page's title when the link has no caption.
+        used += [f":doc:`/{doc}`" for doc in exs]
         lines += [
             f"   * - {title}",
             f"     - {paper.short_authors}",
@@ -162,7 +155,7 @@ def table_rst(
     return lines
 
 
-def collect_rows() -> list[tuple[Paper, list[str], list[tuple[str, str]]]]:
+def collect_rows() -> list[tuple[Paper, list[str], list[str]]]:
     by_key: dict[str, list[str]] = {}
     for qualname, key in implementations().items():
         by_key.setdefault(key, []).append(qualname)
@@ -181,7 +174,7 @@ class PapersTable(SphinxDirective):
     def run(self) -> list[nodes.Node]:
         built = self.env.found_docs  # skip examples the gallery doesn't build
         rows = [
-            (paper, classes, [e for e in exs if e[0] in built])
+            (paper, classes, [doc for doc in exs if doc in built])
             for paper, classes, exs in collect_rows()
         ]
         rows = [r for r in rows if r[1] or r[2]]

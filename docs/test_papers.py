@@ -65,7 +65,7 @@ def test_table_rst_rows(tmp_path):
         (
             paper,
             ["spd_learn.models.SPDNet"],
-            [("generated/auto_examples/x", "Reproducing <LieBN> `Table 4`")],
+            ["generated/auto_examples/x"],
         )
     ]
     lines = papers.table_rst(rows)
@@ -74,7 +74,7 @@ def test_table_rst_rows(tmp_path):
         in lines
     )
     assert (
-        "     - :class:`~spd_learn.models.SPDNet`, :doc:`Reproducing LieBN Table 4 </generated/auto_examples/x>`"
+        "     - :class:`~spd_learn.models.SPDNet`, :doc:`/generated/auto_examples/x`"
         in lines
     )
 
