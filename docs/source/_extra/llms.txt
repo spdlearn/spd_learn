@@ -9,11 +9,17 @@ Key notes for LLMs:
 - Requires Python 3.11+ and PyTorch 2.0+.
 - Licensed under BSD-3-Clause.
 
+## Machine-readable
+- [Full documentation text](https://spdlearn.org/llms-full.txt): Every page, including the full API reference, as plain text in one file
+- [Sitemap](https://spdlearn.org/sitemap.xml): All indexable pages
+- [Citation](https://github.com/spdlearn/spd_learn/blob/main/CITATION.cff): How to cite SPD Learn (CFF)
+
 ## Getting Started
 - [Installation](https://spdlearn.org/installation.html): Install via pip, from source, and optional dependencies
 - [User Guide](https://spdlearn.org/user_guide.html): Practical introduction to SPD matrices and building models
 
 ## API Reference
+- [Papers implemented](https://spdlearn.org/papers.html): Every published paper SPD Learn implements, linked to its class and example
 - [API Reference](https://spdlearn.org/api.html): Full API — functional ops, modules (layers), models, and utilities
 
 ## Theory & Background

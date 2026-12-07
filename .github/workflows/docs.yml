@@ -125,6 +125,9 @@ jobs:
             make -C docs html
           fi
 
+      - name: Check SEO / AI-discovery metadata
+        run: python docs/check_seo.py docs/build/html
+
       - name: Generate notebooks from examples (Colab)
         run: |
           set -euo pipefail
@@ -264,3 +267,23 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
+
+      # IndexNow: tell Bing/Yandex/Seznam/Naver which URLs changed (Bing feeds
+      # ChatGPT search and Copilot). Key file: docs/source/_extra/4c9649472ccf41c09f1a9ee8dfc850f2.txt
+      - name: Ping IndexNow
+        continue-on-error: true
+        env:
+          INDEXNOW_KEY: 4c9649472ccf41c09f1a9ee8dfc850f2
+        run: |
+          python3 - <<'PY'
+          import json, os, re, urllib.request
+          sitemap = open("docs/build/html/sitemap.xml", encoding="utf-8").read()
+          urls = re.findall(r"<loc>([^<]+)</loc>", sitemap)
+          key = os.environ["INDEXNOW_KEY"]
+          body = json.dumps({"host": "spdlearn.org", "key": key,
+              "keyLocation": f"https://spdlearn.org/{key}.txt", "urlList": urls[:10000]})
+          req = urllib.request.Request("https://api.indexnow.org/indexnow", body.encode(),
+              {"Content-Type": "application/json; charset=utf-8"})
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              print(f"IndexNow: {resp.status} for {len(urls)} URLs")
+          PY
