@@ -1,6 +1,7 @@
+:og:description: SPD Learn is a PyTorch library for deep learning on symmetric positive definite (SPD) matrices, with Riemannian layers and SPDNet-style models for EEG and fMRI.
 :html_theme.sidebar_secondary.remove:
 
-.. title:: SPD Learn - Deep Learning on Riemannian Manifolds
+.. title:: Riemannian Deep Learning on SPD Matrices in PyTorch
 
 .. raw:: html
 

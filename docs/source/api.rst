@@ -1,3 +1,5 @@
+:og:description: API reference for SPD Learn: functional Riemannian operations on SPD matrices, PyTorch layers in spd_learn.modules, and complete models in spd_learn.models.
+
 =============
 API Reference
 =============

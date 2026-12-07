@@ -13,11 +13,17 @@ maintainers = [
 ]
 
 keywords = [
-    "python",
-    "deep-learning",
-    "pytorch",
+    "spd",
     "spdnet",
-    "torch",
+    "symmetric-positive-definite",
+    "riemannian-geometry",
+    "geometric-deep-learning",
+    "covariance-matrices",
+    "eeg",
+    "brain-computer-interface",
+    "neuroimaging",
+    "pytorch",
+    "deep-learning",
 ]
 classifiers = [
     "Intended Audience :: Science/Research",
@@ -52,6 +58,7 @@ Documentation = "https://spdlearn.org"
 Source = "https://github.com/spdlearn/spd_learn"
 Issues = "https://github.com/spdlearn/spd_learn/issues"
 Changelog = "https://github.com/spdlearn/spd_learn/blob/main/CHANGELOG.md"
+Citation = "https://github.com/spdlearn/spd_learn/blob/main/CITATION.cff"
 
 [project.optional-dependencies]
 tests = [
@@ -78,6 +85,7 @@ docs = [
     'memory_profiler',
     'ipython',
     'sphinx_design',
+    'pyyaml',  # docs/source/_ext/seo.py reads CITATION.cff
     'sphinx-autodoc-typehints',
     'hydra-core',
     'omegaconf',

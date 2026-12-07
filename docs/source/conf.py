@@ -2,8 +2,12 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import os
+import sys
 
 import spd_learn
+
+
+sys.path.insert(0, os.path.abspath("_ext"))
 
 
 project = "spd_learn"
@@ -32,6 +36,7 @@ extensions = [
     "matplotlib.sphinxext.plot_directive",
     "sphinx_sitemap",  # SEO: Generate sitemap.xml
     "sphinxext.opengraph",  # SEO: Open Graph metadata for social previews
+    "seo",  # SEO: JSON-LD, API descriptions, llms-full.txt (_ext/seo.py)
 ]
 
 # -- BibTeX configuration -----------------------------------------------------
@@ -332,6 +337,21 @@ html_baseurl = "https://spdlearn.org/"
 # Fix sitemap URLs - current deployment is single-version at root,
 # so don't prefix with language/version directories
 sitemap_url_scheme = "{link}"
+# Utility pages carry noindex (see _ext/seo.py); keep them out of the sitemap too
+sitemap_excludes = [
+    "search.html",
+    "genindex.html",
+    "py-modindex.html",
+    "sg_execution_times.html",
+    "generated/auto_examples/sg_execution_times.html",
+    "generated/auto_examples/tutorials/sg_execution_times.html",
+    "generated/auto_examples/howto/sg_execution_times.html",
+    "generated/auto_examples/visualizations/sg_execution_times.html",
+    "generated/auto_examples/applied_examples/sg_execution_times.html",
+]
+
+# Short <title> suffix: "Page — SPD Learn" instead of "Page — SPD Learn 0.2.1 documentation"
+html_title = "SPD Learn"
 
 # Point 7: Copy root-level site files (robots.txt, BingSiteAuth.xml, etc.)
 html_extra_path = ["_extra"]
@@ -341,6 +361,7 @@ ogp_site_url = "https://spdlearn.org/"
 ogp_image = "https://spdlearn.org/_static/spd_learn.png"
 ogp_description_length = 200
 ogp_type = "website"
+ogp_custom_meta_tags = ['<meta name="twitter:card" content="summary" />']
 
 # -- Linkcheck configuration -------------------------------------------------
 
@@ -578,14 +599,3 @@ def linkcode_resolve(domain, info):
         pass
 
     return f"https://github.com/{github_user}/{github_repo}/blob/{github_version}/{relpath}{linespec}"
-
-
-def _fix_index_canonical_url(app, pagename, templatename, context, doctree):
-    """Strip index.html from canonical URLs so Google indexes clean directory URLs."""
-    pageurl = context.get("pageurl", "")
-    if pageurl and pageurl.endswith("/index.html"):
-        context["pageurl"] = pageurl[: -len("index.html")]
-
-
-def setup(app):
-    app.connect("html-page-context", _fix_index_canonical_url)

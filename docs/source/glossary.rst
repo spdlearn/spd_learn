@@ -1,3 +1,5 @@
+:og:description: Glossary of SPD Learn terms: SPD matrices, Riemannian manifolds, tangent spaces, Fréchet means, LogEig, SPD batch normalization and other key concepts.
+
 .. _glossary:
 
 ========

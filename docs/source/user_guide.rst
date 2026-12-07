@@ -1,3 +1,5 @@
+:og:description: A practical introduction to deep learning on SPD matrices with SPD Learn: what SPD matrices are, why Riemannian geometry matters, and the network modules.
+
 .. _user_guide:
 
 ==========

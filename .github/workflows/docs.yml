@@ -125,6 +125,9 @@ jobs:
             make -C docs html
           fi
 
+      - name: Check SEO / AI-discovery metadata
+        run: python docs/check_seo.py docs/build/html
+
       - name: Generate notebooks from examples (Colab)
         run: |
           set -euo pipefail

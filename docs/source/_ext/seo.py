@@ -1,0 +1,188 @@
+# Copyright (c) 2024-now SPD Learn Developers
+# SPDX-License-Identifier: BSD-3-Clause
+
+"""Search-engine and AI-discovery metadata for spdlearn.org.
+
+- canonical / og:url without ``index.html``
+- meta + og description for API pages (docstring summary)
+- noindex on utility pages
+- JSON-LD: SoftwareSourceCode (home), BreadcrumbList (all pages)
+- ``llms-full.txt``: plain text of every indexable page, for LLM agents
+"""
+
+import html
+import json
+import re
+
+from pathlib import Path
+from urllib.parse import urljoin
+
+from docutils import nodes
+from sphinx import addnodes
+
+
+NOINDEX_PAGES = {"search", "genindex", "py-modindex"}
+CITATION = Path(__file__).resolve().parents[3] / "CITATION.cff"
+
+
+def strip_index(url: str) -> str:
+    return url[: -len("index.html")] if url.endswith("/index.html") else url
+
+
+def is_noindex(pagename: str) -> bool:
+    return pagename in NOINDEX_PAGES or pagename.endswith("sg_execution_times")
+
+
+def api_description(doctree, limit: int = 160) -> str | None:
+    content = next(doctree.findall(addnodes.desc_content), None)
+    para = next(content.findall(nodes.paragraph), None) if content else None
+    if para is None:
+        return None
+    text = " ".join(para.astext().split())
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+
+
+def software_json_ld(base_url: str, version: str, citation: dict | None) -> dict:
+    citation = citation or {}
+    data = {
+        "@context": "https://schema.org",
+        "@type": "SoftwareSourceCode",
+        "name": "SPD Learn",
+        "description": " ".join(citation.get("abstract", "").split()) or None,
+        "url": base_url,
+        "codeRepository": citation.get("repository-code"),
+        "programmingLanguage": "Python",
+        "runtimePlatform": "PyTorch",
+        "license": "https://opensource.org/licenses/BSD-3-Clause",
+        "version": version,
+        "keywords": citation.get("keywords"),
+    }
+    authors = [
+        {
+            "@type": "Person",
+            "givenName": a.get("given-names"),
+            "familyName": a.get("family-names"),
+            **({"@id": a["orcid"]} if a.get("orcid") else {}),
+        }
+        for a in citation.get("authors", [])
+    ]
+    if authors:
+        data["author"] = authors
+    return {k: v for k, v in data.items() if v is not None}
+
+
+def breadcrumb_json_ld(items: list[tuple[str, str]]) -> dict:
+    return {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+            {"@type": "ListItem", "position": i, "name": name, "item": url}
+            for i, (name, url) in enumerate(items, start=1)
+        ],
+    }
+
+
+def json_ld_tag(data: dict) -> str:
+    body = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
+    return f'<script type="application/ld+json">{body}</script>'
+
+
+def _load_citation() -> dict | None:
+    try:
+        import yaml
+
+        return yaml.safe_load(CITATION.read_text())
+    except (ImportError, OSError, ValueError) as error:
+        # ponytail: JSON-LD just loses the author list; build must not fail on it
+        print(f"seo: CITATION.cff not used ({error})")
+        return None
+
+
+_OG_DESC = re.compile(r'<meta property="og:description" content="([^"]*)" />')
+_META_DESC = re.compile(r'<meta name="description" content="[^"]*" />\n?')
+
+
+def sync_description(tags: str) -> str:
+    """Make ``meta description`` equal ``og:description``.
+
+    sphinxext-opengraph applies a page's ``:og:description:`` field only to the
+    og tag; the meta description stays scraped from the first paragraph.
+    """
+    og = _OG_DESC.search(tags)
+    if not og:
+        return tags
+    meta = f'<meta name="description" content="{og.group(1)}" />\n'
+    return _META_DESC.sub("", tags) + meta
+
+
+def _plain(markup: str) -> str:
+    return html.unescape(re.sub(r"<[^>]+>", "", markup))
+
+
+def _meta(attr: str, key: str, value: str) -> str:
+    return f'<meta {attr}="{key}" content="{html.escape(value)}" />\n'
+
+
+def _on_page(app, pagename, templatename, context, doctree):
+    base = app.config.html_baseurl
+    pageurl = strip_index(context.get("pageurl") or urljoin(base, f"{pagename}.html"))
+    context["pageurl"] = pageurl
+    tags = context.get("metatags", "")
+    tags = tags.replace(
+        f'property="og:url" content="{urljoin(base, pagename)}.html"',
+        f'property="og:url" content="{pageurl}"',
+    )
+    if is_noindex(pagename):
+        tags += _meta("name", "robots", "noindex, follow")
+    elif doctree is not None and 'property="og:description"' not in tags:
+        desc = api_description(doctree)
+        if desc:
+            tags += _meta("name", "description", desc)
+            tags += _meta("property", "og:description", desc)
+    tags = sync_description(tags)
+    crumbs = [("SPD Learn", base)]
+    crumbs += [
+        (_plain(p["title"]), strip_index(urljoin(pageurl, p["link"])))
+        for p in context.get("parents", [])
+    ]
+    if pagename != "index" and context.get("title"):
+        crumbs.append((_plain(context["title"]), pageurl))
+        tags += json_ld_tag(breadcrumb_json_ld(crumbs))
+    if pagename == "index":
+        tags += json_ld_tag(
+            software_json_ld(base, app.config.release, _load_citation())
+        )
+    context["metatags"] = tags
+
+
+def doc_text(doctree) -> str:
+    """Plain text of a doctree without comments, raw HTML or blank-line runs."""
+    doc = doctree.deepcopy()
+    for node in list(doc.findall(lambda n: isinstance(n, (nodes.comment, nodes.raw)))):
+        node.parent.remove(node)
+    return re.sub(r"\n\s*\n(\s*\n)+", "\n\n", doc.astext()).strip()
+
+
+def _write_llms_full(app, exception):
+    if exception or app.builder.format != "html":
+        return
+    base, env = app.config.html_baseurl, app.env
+    chunks = []
+    for docname in sorted(env.found_docs, key=lambda d: (d != "index", d)):
+        if is_noindex(docname):
+            continue
+        title = env.titles[docname].astext() if docname in env.titles else docname
+        url = strip_index(urljoin(base, f"{docname}.html"))
+        chunks.append(
+            f"# {title}\nURL: {url}\n\n{doc_text(env.get_doctree(docname))}\n"
+        )
+    Path(app.outdir, "llms-full.txt").write_text("\n\n".join(chunks), encoding="utf-8")
+
+
+def setup(app):
+    # priority 600: run after sphinxext-opengraph (500) has filled metatags
+    app.connect("html-page-context", _on_page, priority=600)
+    app.connect("build-finished", _write_llms_full)
+    return {"parallel_read_safe": True, "parallel_write_safe": True}

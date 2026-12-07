@@ -1,3 +1,5 @@
+:og:description: Answers to common SPD Learn questions: SPD Learn vs pyRiemann, NaNs in training, BiMap dimensions, GPU memory, and use with MOABB, Nilearn and scikit-learn.
+
 .. _faq:
 
 ==========================
