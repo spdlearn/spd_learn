@@ -711,7 +711,7 @@ print(f"\nSPDNet: {spdnet_cv['mean'] * 100:.1f}% +/- {spdnet_cv['std'] * 100:.1f
 #
 # **Problem: NaN losses or diverging training**
 #
-# - Solution 1: Reduce learning rate (try 1e-5)
+# - Solution 1: Reduce the learning rate to 1e-5
 # - Solution 2: Increase gradient clipping threshold
 # - Solution 3: Check for NaN/Inf in input data
 # - Solution 4: Add small epsilon to covariance matrices for numerical stability
@@ -721,7 +721,7 @@ print(f"\nSPDNet: {spdnet_cv['mean'] * 100:.1f}% +/- {spdnet_cv['std'] * 100:.1f
 # - Solution 1: Verify data loading and label encoding
 # - Solution 2: Check that train/test split is correct
 # - Solution 3: Increase model capacity (more filters)
-# - Solution 4: Try longer training with early stopping
+# - Solution 4: Train longer with early stopping
 #
 # **Problem: Large gap between train and test accuracy (overfitting)**
 #
@@ -793,7 +793,7 @@ If your model isn't working:
 #
 # **Next Steps**:
 #
-# - Try TensorCSPNet with FilterBankMotorImagery for multi-frequency analysis
+# - Use TensorCSPNet with FilterBankMotorImagery for multi-frequency analysis
 # - Explore domain adaptation with TSMNet's SPDBatchNormMeanVar
 # - Implement your own preprocessing pipeline for specific needs
 #

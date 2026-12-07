@@ -26,6 +26,7 @@ Key notes for LLMs:
 ## Examples & Tutorials
 - [Examples](https://spdlearn.org/generated/auto_examples/index.html): Applied examples and tutorials index
 - [Tutorials](https://spdlearn.org/generated/auto_examples/tutorials/index.html): Step-by-step tutorials for learning SPD Learn
+- [Paper Reproductions](https://spdlearn.org/generated/auto_examples/paper_reproductions/index.html) lists research papers by their published titles, with executable SPD Learn walkthroughs.
 - [Visualizations](https://spdlearn.org/generated/auto_examples/visualizations/index.html): Visual demonstrations of SPD operations
 - [Applied Examples](https://spdlearn.org/generated/auto_examples/applied_examples/index.html): Real-world applications on EEG, fMRI, and neuroimaging data
 

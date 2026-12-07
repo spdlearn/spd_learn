@@ -53,7 +53,6 @@ plot_rcparams = {
 }
 
 templates_path = ["_templates"]
-exclude_patterns = []
 
 # -- Autosummary configuration ------------------------------------------------
 autosummary_generate = True
@@ -195,7 +194,19 @@ release = spd_learn.__version__
 # The full version, including alpha/beta/rc tags.
 version = ".".join(release.split(".")[:2])
 
-exclude_patterns = ["build", "Thumbs.db", ".DS_Store"]
+# Keep published links working when a paper moves to its own gallery. An
+# incremental Sphinx-Gallery build can still contain the old generated RST.
+html_additional_pages = {
+    f"generated/auto_examples/{old_section}/{name}": "paper_redirect.html"
+    for old_section, name in (
+        ("applied_examples", "liebn_batch_normalization"),
+        ("tutorials", "tutorial_06_gevd_and_loewner_backprop"),
+        ("tutorials", "tutorial_07_msa_similarity"),
+    )
+}
+exclude_patterns = ["build", "Thumbs.db", ".DS_Store"] + [
+    f"{page}.rst" for page in html_additional_pages
+]
 
 html_theme = "pydata_sphinx_theme"
 switcher_version_match = "dev" if release.endswith("dev0") else version
@@ -236,12 +247,13 @@ html_theme_options = {
     # Note: We only specify auto_examples pattern; other pages use default sidebar
     "secondary_sidebar_items": {
         "user_guide": [],  # Remove secondary sidebar from user guide
-        "generated/auto_examples/tutorials/tutorial_06_gevd_and_loewner_backprop": [],
         "generated/auto_examples/**": [
             "page-toc",
             "sg_download_links",
             "sg_launcher_links",
         ],
+        "generated/auto_examples/paper_reproductions/tutorial_06_gevd_and_loewner_backprop": [],
+        "generated/auto_examples/paper_reproductions/tutorial_07_msa_similarity": [],
     },
     "footer_start": ["copyright"],
 }
@@ -282,10 +294,10 @@ sphinx_gallery_conf = {
     # Point 3: Image optimization - compress images and reduce thumbnail size
     "compress_images": ("images", "thumbnails"),
     "thumbnail_size": (400, 280),  # Smaller thumbnails for faster loading
-    # Order: tutorials, how-to guides, visualizations, then applied examples
     "subsection_order": ExplicitOrder(
         [
             "../../examples/tutorials",
+            "../../examples/paper_reproductions",
             "../../examples/howto",
             "../../examples/visualizations",
             "../../examples/applied_examples",
@@ -300,7 +312,7 @@ sphinx_gallery_conf = {
     ),  # Embed animations as JavaScript (no ffmpeg needed)
     # Include both plot_* files and tutorial_* files
     "filename_pattern": r"/(plot_|tutorial_)",
-    "ignore_pattern": r"(__init__|spd_visualization_utils|gevd_tutorial_utils)\.py",
+    "ignore_pattern": r"(__init__|spd_visualization_utils|gevd_tutorial_utils|msa_tutorial_utils)\.py",
     # Reset torch default dtype between examples to prevent float64 leakage
     "reset_modules": ("matplotlib", "seaborn", _reset_torch_defaults),
     # Show signature link template (includes Colab launcher)
@@ -332,6 +344,7 @@ html_baseurl = "https://spdlearn.org/"
 # Fix sitemap URLs - current deployment is single-version at root,
 # so don't prefix with language/version directories
 sitemap_url_scheme = "{link}"
+sitemap_excludes = [f"{page}.html" for page in html_additional_pages]
 
 # Point 7: Copy root-level site files (robots.txt, BingSiteAuth.xml, etc.)
 html_extra_path = ["_extra"]
