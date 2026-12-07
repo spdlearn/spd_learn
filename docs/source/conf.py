@@ -619,6 +619,10 @@ def linkcode_resolve(domain, info):
         relpath = os.path.relpath(sourcefile, repo_root)
     except ValueError:
         return None
+    if relpath.startswith("..") or "site-packages" in relpath.split(os.sep):
+        relpath = (
+            None  # installed dependency (e.g. pyRiemann re-exports), not repo code
+        )
 
     # Build the line number anchor
     linespec = ""
@@ -628,4 +632,20 @@ def linkcode_resolve(domain, info):
     except (OSError, TypeError):
         pass
 
+    if relpath is None:
+        return _external_source_url(sourcefile, linespec)
     return f"https://github.com/{github_user}/{github_repo}/blob/{github_version}/{relpath}{linespec}"
+
+
+def _external_source_url(sourcefile, linespec):
+    """Link pyRiemann re-exports to pyRiemann's GitHub at the installed release tag."""
+    import pyriemann
+
+    marker = f"{os.sep}pyriemann{os.sep}"
+    if marker not in sourcefile:
+        return None
+    sub = sourcefile.split(marker, 1)[1].replace(os.sep, "/")
+    tag = f"v{pyriemann.__version__}"
+    return (
+        f"https://github.com/pyRiemann/pyRiemann/blob/{tag}/pyriemann/{sub}{linespec}"
+    )

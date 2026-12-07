@@ -238,3 +238,16 @@ def test_add_missing_alt():
         in out
     )
     assert '<img src="a.png" alt="kept">' in out
+
+
+def test_fix_sitemap_matches_canonicals():
+    xml = (
+        "<url><loc>https://spdlearn.org/index.html</loc></url>"
+        "<url><loc>https://spdlearn.org/background/index.html</loc></url>"
+        "<url><loc>https://spdlearn.org/api.html</loc></url>"
+    )
+    out = seo.fix_sitemap(xml)
+    assert "<loc>https://spdlearn.org/</loc>" in out
+    assert "<loc>https://spdlearn.org/background/</loc>" in out
+    assert "<loc>https://spdlearn.org/api.html</loc>" in out
+    assert "index.html" not in out

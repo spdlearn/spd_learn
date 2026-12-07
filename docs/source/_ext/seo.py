@@ -295,6 +295,24 @@ def doc_text(doctree) -> str:
     return re.sub(r"\n\s*\n(\s*\n)+", "\n\n", doc.astext()).strip()
 
 
+def fix_sitemap(xml: str) -> str:
+    """``.../index.html`` -> ``.../`` so sitemap URLs equal the canonical URLs."""
+    return re.sub(r"<loc>([^<]*/)index\.html</loc>", r"<loc>\1</loc>", xml)
+
+
+def _post_build(app, exception):
+    if exception or app.builder.format != "html":
+        return
+    out = Path(app.outdir)
+    sitemap = out / "sitemap.xml"
+    if sitemap.exists():
+        sitemap.write_text(
+            fix_sitemap(sitemap.read_text(encoding="utf-8")), encoding="utf-8"
+        )
+    # pydata-sphinx-theme ships a raw Jinja macro file; it is not a page
+    (out / "_static" / "webpack-macros.html").unlink(missing_ok=True)
+
+
 def _write_llms_full(app, exception):
     if exception or app.builder.format != "html":
         return
@@ -316,4 +334,6 @@ def setup(app):
     app.add_config_value("seo_page_descriptions", {}, "html")
     app.connect("html-page-context", _on_page, priority=600)
     app.connect("build-finished", _write_llms_full)
+    # priority 600: after sphinx-sitemap (500) has written sitemap.xml
+    app.connect("build-finished", _post_build, priority=600)
     return {"parallel_read_safe": True, "parallel_write_safe": True}

@@ -85,6 +85,10 @@ def _check_files(root: Path) -> list[str]:
     errors = []
     sitemap = (root / "sitemap.xml").read_text()
     errors += [f"sitemap lists {b}" for b in SITEMAP_BANNED if b in sitemap]
+    if "index.html</loc>" in sitemap:
+        errors.append("sitemap lists index.html URLs (canonicals are directory URLs)")
+    if (root / "_static" / "webpack-macros.html").exists():
+        errors.append("theme template _static/webpack-macros.html shipped as a page")
     full = root / "llms-full.txt"
     if not full.exists() or full.stat().st_size < 50_000:
         errors.append("llms-full.txt missing or < 50 kB")
@@ -110,7 +114,7 @@ def _indexable_pages(root: Path):
 
 def _check_site(root: Path) -> list[str]:
     """Google SEO starter guide: unique titles and descriptions; images with alt."""
-    titles, descs, no_alt = {}, {}, []
+    titles, descs, no_alt, errors_src = {}, {}, [], []
     for rel, page in _indexable_pages(root):
         title = " ".join(
             re.search(r"<title>(.*?)</title>", page, re.S).group(1).split()
@@ -119,6 +123,8 @@ def _check_site(root: Path) -> list[str]:
         desc = _meta(page, "name", "description")
         if desc:
             descs.setdefault(desc, []).append(rel)
+        if "site-packages" in page:
+            errors_src.append(rel)
         no_alt += [
             rel for img in re.findall(r"<img\b[^>]*>", page) if " alt=" not in img
         ]
@@ -128,6 +134,10 @@ def _check_site(root: Path) -> list[str]:
     errors += [
         f"duplicate description on {p[:3]}" for d, p in descs.items() if len(p) > 1
     ]
+    if errors_src:
+        errors.append(
+            f"{len(errors_src)} pages link into site-packages, e.g. {errors_src[:3]}"
+        )
     if no_alt:
         errors.append(
             f"{len(no_alt)} <img> without alt, e.g. {sorted(set(no_alt))[:3]}"
