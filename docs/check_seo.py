@@ -16,6 +16,7 @@ from pathlib import Path
 
 SITE = "https://spdlearn.org/"
 API_PAGE = "generated/airm/spd_learn.functional.airm_distance.html"
+MODEL_PAGE = "generated/spd_learn.models.SPDNet.html"
 DESCRIBED_PAGES = [
     "index",
     "installation",
@@ -64,6 +65,12 @@ def _check_descriptions(root: Path) -> list[str]:
     errors = []
     if not _meta((root / API_PAGE).read_text(), "name", "description"):
         errors.append(f"{API_PAGE}: no meta description")
+    model = (root / MODEL_PAGE).read_text()
+    desc = _meta(model, "name", "description") or ""
+    if not desc or desc.startswith("Bases"):
+        errors.append(f"{MODEL_PAGE}: bad description {desc!r}")
+    if "<title>SPDNet (spd_learn.models)" not in model:
+        errors.append(f"{MODEL_PAGE}: title does not lead with SPDNet")
     for name in DESCRIBED_PAGES:
         desc = _meta((root / f"{name}.html").read_text(), "name", "description") or ""
         if not 110 <= len(desc) <= 160:

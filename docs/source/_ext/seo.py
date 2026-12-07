@@ -35,13 +35,38 @@ def is_noindex(pagename: str) -> bool:
 
 def api_description(doctree, limit: int = 160) -> str | None:
     content = next(doctree.findall(addnodes.desc_content), None)
-    para = next(content.findall(nodes.paragraph), None) if content else None
-    if para is None:
+    # Docstring body only (direct children), minus the "Bases: Module" line
+    # that :show-inheritance: puts first; numpydoc sections are nested deeper.
+    paras = [
+        " ".join(c.astext().split())
+        for c in (content.children if content else [])
+        if isinstance(c, nodes.paragraph) and not c.astext().startswith("Bases:")
+    ]
+    if not paras:
         return None
-    text = " ".join(para.astext().split())
+    text = paras[0]
+    for extra in paras[1:]:
+        if len(text) >= 110:
+            break
+        text = f"{text} {extra}"
     if len(text) <= limit:
         return text
     return text[: limit - 1].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+
+
+API_NAME = re.compile(r"^spd_learn(\.\w+)*\.(\w+)$")
+
+
+def api_title(pagename: str, title: str) -> str | None:
+    """``spd_learn.models.SPDNet`` -> ``SPDNet (spd_learn.models)``.
+
+    Searchers type the short name; lead the <title> with it.
+    """
+    match = API_NAME.match(title) if pagename.startswith("generated/") else None
+    if not match:
+        return None
+    module, _, name = title.rpartition(".")
+    return f"{name} ({module})"
 
 
 def software_json_ld(base_url: str, version: str, citation: dict | None) -> dict:
@@ -142,6 +167,9 @@ def _on_page(app, pagename, templatename, context, doctree):
             tags += _meta("name", "description", desc)
             tags += _meta("property", "og:description", desc)
     tags = sync_description(tags)
+    short = api_title(pagename, _plain(context.get("title") or ""))
+    if short:
+        context["title"] = short
     crumbs = [("SPD Learn", base)]
     crumbs += [
         (_plain(p["title"]), strip_index(urljoin(pageurl, p["link"])))

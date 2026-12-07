@@ -43,8 +43,28 @@ def test_strip_index_nested():
 
 
 def test_api_description_first_paragraph():
-    doc = _api_doctree("Compute the AIRM\n  distance.", "Second paragraph.")
-    assert seo.api_description(doc) == "Compute the AIRM distance."
+    long = (
+        "Compute the AIRM\n  distance between two batches of SPD matrices, " + "x" * 60
+    )
+    doc = _api_doctree(long, "Second paragraph.")
+    assert seo.api_description(doc).startswith("Compute the AIRM distance between")
+    assert "Second" not in seo.api_description(doc)
+
+
+def test_api_description_joins_short_summary():
+    doc = _api_doctree("EE(G) SPDNet.", "SPDNet variant for EEG with filter banks.")
+    assert seo.api_description(doc) == (
+        "EE(G) SPDNet. SPDNet variant for EEG with filter banks."
+    )
+
+
+def test_api_description_ignores_nested_paragraphs():
+    doc = _api_doctree("Short.")
+    content = next(doc.findall(addnodes.desc_content))
+    field = nodes.field_list()
+    field += nodes.paragraph(text="n_chans : int")
+    content += field
+    assert seo.api_description(doc) == "Short."
 
 
 def test_api_description_escapes_and_truncates():
@@ -137,3 +157,21 @@ def test_doc_text_drops_comments_raw_and_blank_runs():
     assert "numpydoc" not in text and "<div" not in text
     assert "\n\n\n" not in text
     assert len(list(doc.findall(nodes.comment))) == 1  # input untouched
+
+
+def test_api_description_skips_bases_line():
+    doc = _api_doctree("Bases: Module", "Riemannian network for SPD matrices.")
+    assert seo.api_description(doc) == "Riemannian network for SPD matrices."
+
+
+def test_api_title_short_name_first():
+    page = "generated/spd_learn.models.SPDNet"
+    assert seo.api_title(page, "spd_learn.models.SPDNet") == "SPDNet (spd_learn.models)"
+    nested = "generated/airm/spd_learn.functional.airm_distance"
+    title = seo.api_title(nested, "spd_learn.functional.airm_distance")
+    assert title == "airm_distance (spd_learn.functional)"
+
+
+def test_api_title_leaves_other_pages():
+    assert seo.api_title("faq", "Frequently Asked Questions") is None
+    assert seo.api_title("generated/auto_examples/index", "Examples") is None
