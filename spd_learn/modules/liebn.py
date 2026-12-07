@@ -215,9 +215,6 @@ class SPDBatchNormLie(nn.Module):
     torch.Size([8, 4, 4])
     """
 
-    running_mean: torch.Tensor
-    running_var: torch.Tensor
-
     def __init__(
         self,
         num_features,
@@ -257,6 +254,8 @@ class SPDBatchNormLie(nn.Module):
         )
         self.shift = nn.Parameter(torch.empty((), device=device, dtype=dtype))
 
+        self.running_mean: torch.Tensor
+        self.running_var: torch.Tensor
         if metric == "AIM":
             self.register_buffer(
                 "running_mean",
