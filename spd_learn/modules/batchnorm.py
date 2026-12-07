@@ -153,6 +153,8 @@ class SPDBatchNormMean(nn.Module):
         plt.show()
     """
 
+    running_mean: torch.Tensor
+
     def __init__(
         self,
         num_features,
@@ -188,7 +190,7 @@ class SPDBatchNormMean(nn.Module):
 
     def reset_running_stats(self) -> None:
         self.running_mean.zero_()
-        self.running_mean[0].fill_diagonal_(1)
+        self.running_mean.diagonal(dim1=-2, dim2=-1).fill_(1.0)
 
     @torch.no_grad()
     def reset_parameters(self) -> None:
@@ -207,10 +209,12 @@ class SPDBatchNormMean(nn.Module):
                 self.bias.copy_(identity)
 
     def _compute_batch_mean(self, input):
-        return ensure_sym(frechet_mean(input, max_iter=self.n_iter))
+        X_flat = input.reshape(-1, self.num_features, self.num_features)
+        return ensure_sym(frechet_mean(X_flat, max_iter=self.n_iter))
 
     def _update_running_mean(self, mean):
-        self.running_mean = airm_geodesic(self.running_mean, mean, self.momentum)
+        new_mean = airm_geodesic(self.running_mean, mean, self.momentum)
+        self.running_mean.copy_(new_mean.detach())
 
     def forward(self, input):
         """Forward pass of the Riemannian Batch Normalization layer.
@@ -218,8 +222,9 @@ class SPDBatchNormMean(nn.Module):
         Parameters
         ----------
         input : torch.Tensor
-            Input tensor of shape `(batch_size, h, n, n)`, where each slice
-            along the batch dimension is an SPD matrix.
+            Input tensor of shape `(batch_size, ..., n, n)`, where each
+            `n x n` slice is an SPD matrix and all leading dimensions share
+            normalization statistics.
 
         Returns
         -------
@@ -418,6 +423,9 @@ class SPDBatchNormMeanVar(nn.Module):
         plt.show()
     """
 
+    running_mean: torch.Tensor
+    running_var: torch.Tensor
+
     def __init__(
         self,
         num_features,
@@ -468,7 +476,7 @@ class SPDBatchNormMeanVar(nn.Module):
 
     def reset_running_stats(self) -> None:
         self.running_mean.zero_()
-        self.running_mean[0].fill_diagonal_(1)
+        self.running_mean.diagonal(dim1=-2, dim2=-1).fill_(1.0)
         self.running_var.fill_(1.0)
 
     @torch.no_grad()
@@ -512,8 +520,9 @@ class SPDBatchNormMeanVar(nn.Module):
         Parameters
         ----------
         input : torch.Tensor
-            Input tensor of shape `(batch_size, h, n, n)`, where each slice
-            along the batch dimension is an SPD matrix.
+            Input tensor of shape `(batch_size, ..., n, n)`, where each
+            `n x n` slice is an SPD matrix and all leading dimensions share
+            normalization statistics.
 
         Returns
         -------
@@ -523,35 +532,27 @@ class SPDBatchNormMeanVar(nn.Module):
         """
         input = ensure_sym(input)
         if self.training:
-            batch_mean = ensure_sym(frechet_mean(input, max_iter=self.n_iter))
+            input_flat = input.reshape(-1, self.num_features, self.num_features)
+            batch_mean = ensure_sym(frechet_mean(input_flat, max_iter=self.n_iter))
 
-            if input.shape[0] > 1:
+            if input_flat.shape[0] > 1:
                 # Scalar dispersion: mean squared Frobenius norm of log at the mean (a single scalar, not variance matrix)
                 mean_inv_sqrt = matrix_inv_sqrt.apply(batch_mean)
-                centered = ensure_sym(spd_centering(input, mean_inv_sqrt))
+                centered = ensure_sym(spd_centering(input_flat, mean_inv_sqrt))
                 # Kobler et al. (Eq. 6): P2 L166-175
                 tangent = matrix_log.apply(centered)
                 # At the Fréchet mean, the tangent mean is zero (use zeros explicitly)
                 tangent_ref = torch.zeros_like(tangent[:1])
                 batch_var = tangent_space_variance(tangent, tangent_ref)
-                run_var = (
-                    1.0 - self.momentum
-                ) * self.running_var + self.momentum * batch_var
             else:
                 # ponytail: uses running_var at batch_size=1, use GroupNorm for B=1
                 batch_var = self.running_var.clone()
-                run_var = self.running_var.clone()
-
-            # Momentum running stats (geodesic update for mean)
-            run_mean = airm_geodesic(self.running_mean, batch_mean, self.momentum)
 
             norm_mean = batch_mean
             norm_var = batch_var
         else:
-            run_mean = ensure_sym(self.running_mean)
-            run_var = self.running_var
-            norm_mean = run_mean
-            norm_var = run_var
+            norm_mean = ensure_sym(self.running_mean)
+            norm_var = self.running_var
 
         # Kobler et al. (Eq. 10): P3 L241-250 — transport to identity (centering)
         mean_inv_sqrt = matrix_inv_sqrt.apply(norm_mean)
@@ -572,8 +573,16 @@ class SPDBatchNormMeanVar(nn.Module):
             output = ensure_sym(spd_rebiasing(output, bias_sqrt))
 
         if self.training:
-            self.running_mean = run_mean.detach()
-            self.running_var = run_var.detach()
+            with torch.no_grad():
+                run_mean = airm_geodesic(
+                    self.running_mean, batch_mean.detach(), self.momentum
+                )
+                self.running_mean.copy_(run_mean.detach())
+                if input_flat.shape[0] > 1:
+                    self.running_var.lerp_(
+                        batch_var.detach().to(dtype=self.running_var.dtype),
+                        self.momentum,
+                    )
 
         return output
 
@@ -596,6 +605,8 @@ class BatchReNorm(nn.Module):
     renorm : bool, default=False
         If `True`, the layer uses re-normalization.
     """
+
+    running_mean: torch.Tensor
 
     def __init__(
         self,
@@ -640,7 +651,7 @@ class BatchReNorm(nn.Module):
         Parameters
         ----------
         input : torch.Tensor
-            Input tensor of shape `(batch_size, [h,] d)`, where `d` is the
+            Input tensor of shape `(batch_size, ..., d)`, where `d` is the
             number of features.
 
         Returns
@@ -649,11 +660,12 @@ class BatchReNorm(nn.Module):
             Normalized tensor of the same shape as the input.
         """
         if self.training:
-            mean = input.mean(dim=0, keepdim=True)
+            dims = tuple(range(input.ndim - 1))
+            mean = input.mean(dim=dims)
             with torch.no_grad():
-                self.running_mean = (
-                    1 - self.momentum
-                ) * self.running_mean + self.momentum * mean
+                self.running_mean.lerp_(
+                    mean.detach().to(dtype=self.running_mean.dtype), self.momentum
+                )
         else:
             mean = self.running_mean
 
@@ -814,9 +826,8 @@ class SPDBatchNormBW(SPDBatchNormMean):
         return ensure_sym(batch_mean.reshape(1, self.num_features, self.num_features))
 
     def _update_running_mean(self, mean: torch.Tensor) -> None:
-        self.running_mean = bures_wasserstein_geodesic(
-            self.running_mean, mean, self.momentum
-        )
+        new_mean = bures_wasserstein_geodesic(self.running_mean, mean, self.momentum)
+        self.running_mean.copy_(new_mean.detach())
 
     def forward(self, input: torch.Tensor) -> torch.Tensor:
         """Forward pass of Bures-Wasserstein Riemannian Batch Normalization."""
@@ -911,9 +922,9 @@ class SPDBatchNormCholesky(nn.Module):
             dims = tuple(range(Z.ndim - 2))
             mu_Z = Z.mean(dim=dims).reshape(1, self.num_features, self.num_features)
             with torch.no_grad():
-                self.running_mean = (
-                    1.0 - self.momentum
-                ) * self.running_mean + self.momentum * mu_Z.detach()
+                self.running_mean.lerp_(
+                    mu_Z.detach().to(dtype=self.running_mean.dtype), self.momentum
+                )
             if Z[..., 0, 0].numel() > 1:
                 var_Z = (
                     Z.var(dim=dims, unbiased=False).reshape(
@@ -922,9 +933,9 @@ class SPDBatchNormCholesky(nn.Module):
                     + self.eps
                 )
                 with torch.no_grad():
-                    self.running_var = (
-                        1.0 - self.momentum
-                    ) * self.running_var + self.momentum * var_Z.detach()
+                    self.running_var.lerp_(
+                        var_Z.detach().to(dtype=self.running_var.dtype), self.momentum
+                    )
                 norm_mean, norm_var = mu_Z, var_Z
             else:
                 norm_mean, norm_var = mu_Z, self.running_var + self.eps
