@@ -242,6 +242,7 @@ html_theme_options = {
             "sg_download_links",
             "sg_launcher_links",
         ],
+        "generated/auto_examples/tutorials/tutorial_07_msa_similarity": [],
     },
     "footer_start": ["copyright"],
 }
@@ -300,7 +301,7 @@ sphinx_gallery_conf = {
     ),  # Embed animations as JavaScript (no ffmpeg needed)
     # Include both plot_* files and tutorial_* files
     "filename_pattern": r"/(plot_|tutorial_)",
-    "ignore_pattern": r"(__init__|spd_visualization_utils|gevd_tutorial_utils)\.py",
+    "ignore_pattern": r"(__init__|spd_visualization_utils|gevd_tutorial_utils|msa_tutorial_utils)\.py",
     # Reset torch default dtype between examples to prevent float64 leakage
     "reset_modules": ("matplotlib", "seaborn", _reset_torch_defaults),
     # Show signature link template (includes Colab launcher)

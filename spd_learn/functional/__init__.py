@@ -232,6 +232,15 @@ from .parallel_transport import (
 )
 from .regularize import ledoit_wolf, shrinkage_covariance, trace_normalization
 from .riemannian_pgd import spd_rpgd_attack
+from .similarity import (
+    hilbert_distance,
+    metric_similarity_analysis,
+    msa_distance,
+    msa_similarity,
+    pullback_metric,
+    spectral_ratio_distance,
+    spectral_ratio_similarity,
+)
 from .spdtransnet import (
     log_tokens_to_spd,
     spd_to_log_tokens,
@@ -332,6 +341,14 @@ __all__ = [
     "loewner_log",
     "loewner_power",
     "loewner_sqrt",
+    # Representation similarity (MSA)
+    "spectral_ratio_distance",
+    "spectral_ratio_similarity",
+    "hilbert_distance",
+    "pullback_metric",
+    "msa_distance",
+    "msa_similarity",
+    "metric_similarity_analysis",
     # Vectorization utilities
     "vec_batch",
     "unvec_batch",
