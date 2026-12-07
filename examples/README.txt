@@ -1,6 +1,5 @@
-Examples and Tutorials
-======================
+Examples
+========
 
-Tutorials, how-to guides, visualizations and applied examples for deep learning
-on SPD matrices with SPD Learn: from first concepts to reproducing published
-models on EEG, fMRI, and other neuroimaging data.
+Learn the basics in the tutorials, reproduce a result from a paper, or
+run an SPD Learn model on EEG and fMRI data.

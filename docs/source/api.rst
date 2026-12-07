@@ -284,6 +284,25 @@ Distances between linear subspaces, computed from principal angles.
    grassmann_distance
 
 
+Representation Similarity (MSA)
+-------------------------------
+Geometry-aware similarity of neural representations through their SPD
+pullback metrics: the spectral-ratio and Hilbert distances and Metric
+Similarity Analysis :cite:p:`caycogajic2026geometry`. See
+:ref:`tutorial-msa-similarity`.
+
+.. autosummary::
+   :toctree: generated/similarity
+
+   spectral_ratio_distance
+   spectral_ratio_similarity
+   hilbert_distance
+   pullback_metric
+   msa_distance
+   msa_similarity
+   metric_similarity_analysis
+
+
 Fréchet Derivatives
 -------------------
 Directional (Fréchet) derivatives of the matrix logarithm and exponential,

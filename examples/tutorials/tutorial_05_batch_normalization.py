@@ -34,13 +34,8 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from spd_learn.modules import (
-    BiMap,
-    LogEig,
-    ReEig,
-    SPDBatchNormLie,
-    SPDBatchNormMeanVar,
-)
+from spd_learn.models import SPDNet
+from spd_learn.modules import SPDBatchNormLie, SPDBatchNormMeanVar
 
 
 torch.manual_seed(42)
@@ -86,32 +81,27 @@ print(
 
 
 ######################################################################
-# A Simple SPDNet
-# ----------------
+# Where normalization enters SPDNet
+# ---------------------------------
 #
-# We define a minimal SPDNet with one BiMap layer, optional batch
-# normalization, ReEig activation, and a LogEig + linear classifier.
+# We change one thing between runs of :class:`~spd_learn.models.SPDNet`.
+# The baseline sends the output of the bilinear layer straight to
+# ``ReEig``. The other models normalize it first.
 #
 
 
-class SimpleSPDNet(nn.Module):
-    """Minimal SPDNet with optional batch normalization."""
-
-    def __init__(self, n_in, n_out, n_classes, bn=None):
-        super().__init__()
-        self.bimap = BiMap(n_in, n_out)
-        self.bn = bn
-        self.reeig = ReEig()
-        self.logeig = LogEig(upper=False, flatten=True)
-        self.classifier = nn.Linear(n_out**2, n_classes)
-
-    def forward(self, x):
-        x = self.bimap(x)
-        if self.bn is not None:
-            x = self.bn(x)
-        x = self.reeig(x)
-        x = self.logeig(x)
-        return self.classifier(x)
+def make_model(normalization=None):
+    model = SPDNet(
+        input_type="cov",
+        n_chans=8,
+        subspacedim=4,
+        n_outputs=3,
+        threshold=None,
+        upper=False,
+    )
+    if normalization is not None:
+        model.reeig = nn.Sequential(normalization, model.reeig)
+    return model
 
 
 def train_model(model, X_train, y_train, X_test, y_test, epochs=150, lr=5e-3):
@@ -146,7 +136,7 @@ def train_model(model, X_train, y_train, X_test, y_test, epochs=150, lr=5e-3):
 #
 
 torch.manual_seed(42)
-model_none = SimpleSPDNet(8, 4, 3, bn=None)
+model_none = make_model()
 losses_none, accs_none = train_model(model_none, X_train, y_train, X_test, y_test)
 print(f"No BN: final accuracy = {accs_none[-1][1]:.1%}")
 
@@ -162,7 +152,7 @@ print(f"No BN: final accuracy = {accs_none[-1][1]:.1%}")
 #
 
 torch.manual_seed(42)
-model_rbn = SimpleSPDNet(8, 4, 3, bn=SPDBatchNormMeanVar(4, momentum=0.1))
+model_rbn = make_model(SPDBatchNormMeanVar(4, momentum=0.1))
 losses_rbn, accs_rbn = train_model(model_rbn, X_train, y_train, X_test, y_test)
 print(f"SPDBatchNormMeanVar: final accuracy = {accs_rbn[-1][1]:.1%}")
 
@@ -185,13 +175,13 @@ print(f"SPDBatchNormMeanVar: final accuracy = {accs_rbn[-1][1]:.1%}")
 # - **LEM** (Log-Euclidean Metric): Closed-form mean, fast computation.
 # - **LCM** (Log-Cholesky Metric): Cholesky-based, numerically stable.
 #
-# Let's try all three:
+# We train the same model with each of the three metrics.
 #
 
 liebn_results = {}
 for metric in ["AIM", "LEM", "LCM"]:
     torch.manual_seed(42)
-    model = SimpleSPDNet(8, 4, 3, bn=SPDBatchNormLie(4, metric=metric))
+    model = make_model(SPDBatchNormLie(4, metric=metric))
     losses, accs = train_model(model, X_train, y_train, X_test, y_test)
     liebn_results[metric] = (losses, accs)
     print(f"LieBN ({metric}): final accuracy = {accs[-1][1]:.1%}")
@@ -364,8 +354,8 @@ for metric in ["AIM", "LEM", "LCM"]:
 #
 #    - :ref:`howto-add-batchnorm` -- Add BN to an existing pipeline
 #    - :ref:`howto-choose-metric` -- Decision guide for metric selection
-#    - :ref:`liebn-batch-normalization` -- Full benchmark reproduction
-#      across HDM05, Radar, and AFEW datasets
+#    - :ref:`liebn-batch-normalization` compares the Table 4 results on HDM05
+#      and Radar, with an additional experiment on AFEW.
 #    - :class:`~spd_learn.modules.SPDBatchNormLie` -- API reference
 #    - :class:`~spd_learn.modules.SPDBatchNormMeanVar` -- API reference
 #

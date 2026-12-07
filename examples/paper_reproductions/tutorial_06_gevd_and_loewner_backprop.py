@@ -23,6 +23,9 @@ A New Look at the Riemannian Manifold of Positive Definite Matrices
    PyTorch API: :mod:`spd_learn.functional` (:func:`~spd_learn.functional.gevd_phi`,
    :func:`~spd_learn.functional.gevd_psi`, :func:`~spd_learn.functional.loewner_log`)
 
+.. meta::
+   :description: Work through the generalized eigenvalue decomposition and gradient formulas from Congedo, Bhatia and Bouchard's paper in SPD Learn.
+
 .. grid:: 1 1 3 3
    :gutter: 3
 
@@ -66,7 +69,7 @@ PyTorch alongside our experimental companion package
 
 import time
 
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from decimal import Decimal, getcontext
 
 import matplotlib.pyplot as plt
@@ -105,13 +108,10 @@ from spd_learn.functional import (
 )
 
 
-try:
+spd_ops = None
+with suppress(ImportError):
     import spd_ops
-
-    HAS_SPD_OPS = True
-except ImportError:
-    spd_ops = None  # type: ignore[assignment]
-    HAS_SPD_OPS = False
+HAS_SPD_OPS = spd_ops is not None
 
 enable_style()
 _ = torch.manual_seed(42)
@@ -945,6 +945,10 @@ plt.show()
 #    - :ref:`tutorial-numerical-precision` -- Choosing float32 vs float64 and stability thresholds
 #    - :ref:`numerical_stability` -- Numerical stability reference guide
 #    - `spd-ops <https://github.com/spdlearn/spd-ops>`_ -- Experimental C++/Metal/Triton kernels
+#
+# To run the downloaded example or notebook, place
+# :download:`gevd_tutorial_utils.py <../../../../../examples/paper_reproductions/gevd_tutorial_utils.py>`
+# in the same directory.
 #
 # References
 # ----------

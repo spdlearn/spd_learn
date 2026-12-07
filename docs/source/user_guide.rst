@@ -1148,6 +1148,7 @@ Next Steps
 ==========
 
 - **Tutorials**: See the :ref:`tutorials <sphx_glr_generated_auto_examples_tutorials>` for hands-on examples
+- :ref:`paper-reproductions` walks through published experiments with SPD Learn.
 - **Visualizations**: Explore :ref:`layer animations <sphx_glr_generated_auto_examples_visualizations>` to build intuition
 - **API Reference**: Check the :doc:`api` for detailed documentation
 

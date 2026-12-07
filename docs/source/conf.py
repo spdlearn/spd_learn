@@ -59,7 +59,6 @@ plot_rcparams = {
 }
 
 templates_path = ["_templates"]
-exclude_patterns = []
 
 # -- Autosummary configuration ------------------------------------------------
 autosummary_generate = True
@@ -201,7 +200,19 @@ release = spd_learn.__version__
 # The full version, including alpha/beta/rc tags.
 version = ".".join(release.split(".")[:2])
 
-exclude_patterns = ["build", "Thumbs.db", ".DS_Store"]
+# Keep published links working when a paper moves to its own gallery. An
+# incremental Sphinx-Gallery build can still contain the old generated RST.
+html_additional_pages = {
+    f"generated/auto_examples/{old_section}/{name}": "paper_redirect.html"
+    for old_section, name in (
+        ("applied_examples", "liebn_batch_normalization"),
+        ("tutorials", "tutorial_06_gevd_and_loewner_backprop"),
+        ("tutorials", "tutorial_07_msa_similarity"),
+    )
+}
+exclude_patterns = ["build", "Thumbs.db", ".DS_Store"] + [
+    f"{page}.rst" for page in html_additional_pages
+]
 
 html_theme = "pydata_sphinx_theme"
 switcher_version_match = "dev" if release.endswith("dev0") else version
@@ -242,12 +253,13 @@ html_theme_options = {
     # Note: We only specify auto_examples pattern; other pages use default sidebar
     "secondary_sidebar_items": {
         "user_guide": [],  # Remove secondary sidebar from user guide
-        "generated/auto_examples/tutorials/tutorial_06_gevd_and_loewner_backprop": [],
         "generated/auto_examples/**": [
             "page-toc",
             "sg_download_links",
             "sg_launcher_links",
         ],
+        "generated/auto_examples/paper_reproductions/tutorial_06_gevd_and_loewner_backprop": [],
+        "generated/auto_examples/paper_reproductions/tutorial_07_msa_similarity": [],
     },
     "footer_start": ["copyright"],
 }
@@ -288,10 +300,10 @@ sphinx_gallery_conf = {
     # Point 3: Image optimization - compress images and reduce thumbnail size
     "compress_images": ("images", "thumbnails"),
     "thumbnail_size": (400, 280),  # Smaller thumbnails for faster loading
-    # Order: tutorials, how-to guides, visualizations, then applied examples
     "subsection_order": ExplicitOrder(
         [
             "../../examples/tutorials",
+            "../../examples/paper_reproductions",
             "../../examples/howto",
             "../../examples/visualizations",
             "../../examples/applied_examples",
@@ -306,7 +318,7 @@ sphinx_gallery_conf = {
     ),  # Embed animations as JavaScript (no ffmpeg needed)
     # Include both plot_* files and tutorial_* files
     "filename_pattern": r"/(plot_|tutorial_)",
-    "ignore_pattern": r"(__init__|spd_visualization_utils|gevd_tutorial_utils)\.py",
+    "ignore_pattern": r"(__init__|spd_visualization_utils|gevd_tutorial_utils|msa_tutorial_utils)\.py",
     # Reset torch default dtype between examples to prevent float64 leakage
     "reset_modules": ("matplotlib", "seaborn", _reset_torch_defaults),
     # Show signature link template (includes Colab launcher)
@@ -338,18 +350,13 @@ html_baseurl = "https://spdlearn.org/"
 # Fix sitemap URLs - current deployment is single-version at root,
 # so don't prefix with language/version directories
 sitemap_url_scheme = "{link}"
-# Utility pages carry noindex (see _ext/seo.py); keep them out of the sitemap too
+# Utility pages and redirects are marked noindex.
 sitemap_excludes = [
     "search.html",
     "genindex.html",
     "py-modindex.html",
-    "sg_execution_times.html",
-    "generated/auto_examples/sg_execution_times.html",
-    "generated/auto_examples/tutorials/sg_execution_times.html",
-    "generated/auto_examples/howto/sg_execution_times.html",
-    "generated/auto_examples/visualizations/sg_execution_times.html",
-    "generated/auto_examples/applied_examples/sg_execution_times.html",
-]
+    "*sg_execution_times.html",
+] + [f"{page}.html" for page in html_additional_pages]
 
 # Short <title> suffix: "Page — SPD Learn" instead of "Page — SPD Learn 0.2.1 documentation"
 html_title = "SPD Learn"
@@ -385,8 +392,8 @@ seo_page_descriptions = {
     "generated/auto_examples/applied_examples/plot_source_free_domain": (
         "SPDIM in PyTorch: reproduce source-free unsupervised domain adaptation for EEG on SPD manifolds (Li et al., ICLR 2025) with SPD Learn."
     ),
-    "generated/auto_examples/applied_examples/liebn_batch_normalization": (
-        'Reproducing LieBN, "A Lie Group Approach to Riemannian Batch Normalization" (Chen et al., ICLR 2024): SPDNet results on HDM05, Radar and AFEW.'
+    "generated/auto_examples/paper_reproductions/liebn_batch_normalization": (
+        'Reproduce the HDM05 and Radar experiments from "A Lie Group Approach to Riemannian Batch Normalization" with SPD Learn, then run LieBN on AFEW.'
     ),
     "generated/auto_examples/applied_examples/plot_eegspdnet": (
         "EEG motor imagery classification with EEGSPDNet in PyTorch: channel-specific convolution combined with SPD matrix learning for robust EEG decoding."

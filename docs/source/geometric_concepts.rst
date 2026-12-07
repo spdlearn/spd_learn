@@ -857,7 +857,7 @@ The LieBN forward pass follows five steps:
 
    :ref:`tutorial-batch-normalization` — Hands-on tutorial comparing all BN strategies,
    :ref:`howto-add-batchnorm` — Quick integration guide,
-   :ref:`liebn-batch-normalization` — Full benchmark reproduction across 3 datasets
+   :ref:`liebn-batch-normalization` for the Table 4 experiments on HDM05 and Radar
 
 
 References
