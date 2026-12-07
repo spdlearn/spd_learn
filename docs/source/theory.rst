@@ -1,4 +1,4 @@
-:og:description: Mathematical foundations of SPD Learn: background on SPD data and Riemannian geometry, geometric concepts, numerical stability, notation and glossary.
+:og\:description: Mathematical foundations of SPD Learn: background on SPD data and Riemannian geometry, geometric concepts, numerical stability, notation and glossary.
 :html_theme.sidebar_secondary.remove: true
 
 .. _theory:

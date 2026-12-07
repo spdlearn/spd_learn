@@ -1,4 +1,4 @@
-:og:description: Introduction to the Riemannian geometry of SPD matrices for EEG/MEG and deep learning: the SPD manifold, metrics, tangent spaces, and exp/log maps.
+:og\:description: Introduction to the Riemannian geometry of SPD matrices for EEG/MEG and deep learning: the SPD manifold, metrics, tangent spaces, and exp/log maps.
 :html_theme.sidebar_secondary.remove: true
 
 .. _geometric_concepts:

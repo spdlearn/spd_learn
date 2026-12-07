@@ -1,4 +1,4 @@
-:og:description: Concise background for SPD Learn users: how EEG and fMRI data become SPD matrices, the essential Riemannian geometry, and the SPDNet pipeline.
+:og\:description: Concise background for SPD Learn users: how EEG and fMRI data become SPD matrices, the essential Riemannian geometry, and the SPDNet pipeline.
 
 .. _background:
 

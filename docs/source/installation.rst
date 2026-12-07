@@ -1,4 +1,4 @@
-:og:description: Install SPD Learn with pip or from source. Requires Python 3.11+ and PyTorch 2.0+, with pyRiemann for SPD geometry and optional extras for EEG and neuroimaging.
+:og\:description: Install SPD Learn with pip or from source. Requires Python 3.11+ and PyTorch 2.0+, with pyRiemann for SPD geometry and optional extras for EEG and neuroimaging.
 
 .. _installation:
 

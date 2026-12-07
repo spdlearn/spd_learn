@@ -1,4 +1,4 @@
-:og:description: Numerical stability for SPD matrix learning: small eigenvalues, ill-conditioning, gradients of eigendecomposition, and mixed-precision training.
+:og\:description: Numerical stability for SPD matrix learning: small eigenvalues, ill-conditioning, gradients of eigendecomposition, and mixed-precision training.
 
 .. _numerical_stability:
 
