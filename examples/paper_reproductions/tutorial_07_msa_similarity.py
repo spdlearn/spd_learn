@@ -7,22 +7,23 @@ r"""
 Geometry-Aware Similarity Metrics for Neural Representations on Riemannian and Statistical Manifolds
 ====================================================================================================
 
-Suppose you train two networks to tell which of five slices of a disk
-contains a point. Both get more than 99 out of 100 test points right.
-Pick a point inside one slice. Move it a little toward the center,
-then start again and move it the same distance sideways. Both moves
-can leave the label unchanged.
+Split a disk into five slices. Two networks learn to tell which slice
+a point falls in. Both get more than 99 out of 100 test points right.
+Pick a point well inside one slice. You can move it a little in any
+direction and the correct answer stays the same.
 
 Does each network react more when you move toward the center, or when
 you move sideways toward the next slice?
 
-Accuracy counts how often each network chose the right slice. To see
-what changed inside, record the activity of its hidden units. This
-pattern of numbers is the network's **representation** of the point.
+Each hidden unit gives you a number for that point. Together, those
+numbers are the layer's *representation* of the point. You can read
+them again after each move, even if the network still picks the same
+slice.
 
-Cayco-Gajic and Pellegrino compare how these numbers change for
-small steps in different directions. They call their method **metric
-similarity analysis (MSA)**. Their starting example uses graph paper
+Cayco-Gajic and Pellegrino compare two layers by measuring how much
+their numbers change for the same small steps. They call this
+*metric similarity analysis* (MSA). They first illustrate it with a
+sheet of graph paper
 :cite:p:`caycogajic2026geometry`.
 
 .. card::
@@ -47,23 +48,23 @@ similarity analysis (MSA)**. Their starting example uses graph paper
 1. Rolling the paper keeps a right angle
 ----------------------------------------
 
-Draw a triangle with a square corner on a sheet of graph paper.
-Roll the paper into a tube. Two edges of the paper come closer
-together. The corner you drew is still a right angle.
+On graph paper, draw a triangle with one 90° corner. Mark that corner
+with a dot and wrap the sheet around a mug. The edges come closer
+together, but the angle at the dot stays the same.
 
-Find the same corner on the last sheet in Figure 1. This sheet
-lies flat. Someone has pulled its top and bottom rows wider.
-The corner has narrowed from 90° to 49°.
+Keep a second copy flat. Leave the middle row alone and make the
+rows wider as you move away from the middle. On this sheet the same
+corner measures 49° (Figure 1).
 
-Each bar compares one changed sheet with the original, using the same
-441 dots. A score of 1 means the sheets match on that measure.
+The bars compare the same 441 dots on each sheet. Linear centered
+kernel alignment (CKA) compares where the dots sit in space. It gives
+the higher score to the flat, stretched sheet. The paper calls this an
+*extrinsic* comparison.
 
-- Where do the dots sit in space? Linear centered kernel alignment
-  (CKA) compares their layout. The two flat sheets score closest.
-  The paper calls this the *extrinsic* view.
-- What happens if you take a tiny step along the paper? MSA checks
-  whether one direction stretches more than another. The roll gets a
-  perfect score. This is the *intrinsic* view.
+For an *intrinsic* comparison, measure along the paper. MSA checks
+whether a small step stretches more in one direction than in another.
+Bending the paper preserves the length of a step in every direction,
+so the rolled sheet scores 1, a perfect match.
 
 .. dropdown:: How the code bends, stretches and scores the sheets
 
@@ -150,15 +151,15 @@ plt.show()
 
 ######################################################################
 # `Figure 1 <../../../_images/sphx_glr_tutorial_07_msa_similarity_001.png>`__.
-# The dot marks the same corner on all three sheets. Read the bars
-# on the right in pairs. CKA gives the rolled sheet 0.755 and the
-# stretched sheet 0.916. MSA gives them 1.000 and 0.618.
+# The dot marks the same corner on all three sheets. CKA gives the
+# roll a similarity of 0.755 and the flat stretch 0.916. MSA reverses
+# that order, scoring the roll 1.000 and the stretch 0.618.
 #
 # Why compare positions at all? Two brain recordings rarely pick up
 # the very same neurons. In 2008, Kriegeskorte and colleagues asked
-# which pictures produced similar brain responses. They could compare
-# that pattern across recordings. They called the method
-# **representational similarity analysis (RSA)**
+# which pictures produced similar patterns of activity. They then
+# compared those similarities across recordings.
+# They called the method *representational similarity analysis* (RSA)
 # :cite:p:`kriegeskorte2008representational`.
 #
 # In 2019, Kornblith and colleagues used CKA to match layers in
@@ -166,9 +167,9 @@ plt.show()
 # layers that responded alike without having to match individual
 # units across the two networks :cite:p:`kornblith2019similarity`.
 #
-# Slide **Bend** from 100% to 0% and watch the corner angle. Then
-# choose **Widen** and slide back to 100%. Which move makes the corner
-# narrower?
+# Move **Bend** from 100% to 0% and watch the angle as the sheet
+# unrolls. Switch to **Widen** and move back to 100% to see the
+# corner narrow.
 #
 # .. only:: not html
 #
@@ -180,36 +181,35 @@ demo.interactive_sheet_widget(points)
 ######################################################################
 # .. dropdown:: How the authors drew their sheets
 #
-#    The authors rolled the sheet loosely. From the end you see a
-#    spiral. Our tube looks like a circle from the end.
+#    Look at the roll from one end. In the paper it looks like a
+#    spiral. Here it looks like a circle.
 #
-#    The authors' flat sheet keeps its outline. Only the grid lines
-#    inside move. In our drawing the top and bottom rows grow wider.
+#    On their flat sheet the authors held the edges in place and
+#    moved the grid lines inside. Our top and bottom rows can grow
+#    wider.
 #
 #    To compare positions, the authors turned one set of dots until
 #    the two sets lined up as closely as possible. This is called
 #    *Procrustes alignment*. We used linear CKA. Both measures give
 #    the higher score to the stretched sheet.
 #
-# On paper you can measure the corner with a protractor. In a network
-# you can change one input a little and read how much each output
-# moves. A **pullback metric** records what those small moves tell us
-# about lengths and angles.
+# You could measure the corner on paper with a protractor. For a
+# network, change the input a little and read how much the outputs
+# move. The *pullback metric* turns those readings into lengths and angles.
 #
 # 2. Two small steps tell us how a layer stretches an input
 # ---------------------------------------------------------
 #
-# Suppose two sensors record independent signals. You can turn up
-# either one. A layer of :class:`~spd_learn.models.SPDNet` mixes the
-# two signals into two new channels. How much does each channel
-# change when you turn up the first sensor? What about the second?
+# Suppose two sensors record independent signals. A layer of
+# :class:`~spd_learn.models.SPDNet` mixes them into two output channels.
+# Turn up one sensor at a time and watch both output readings.
 #
-# We measure each signal's power by its variance. In Figure 2 a small
-# step right raises the first sensor's log power. A step up raises the
-# second's. The middle panel shows the same two steps after we read the
-# log power of each output channel. An arrow's length tells us how
-# much the readings change. If the two arrows point nearly the same
-# way, turning up either sensor changes the readings in a similar way.
+# Here a signal's power is its variance. In Figure 2 a step to the
+# right raises the first sensor's log power. A step up raises the
+# second's. The middle panel shows the log power in the two output
+# channels. Each arrow shows what happens when you turn up one sensor.
+# If the arrows point in nearly the same direction, the two readings
+# change in similar proportions whichever sensor you turn up.
 #
 # The input covariance matrix :math:`C` holds the two powers
 # :math:`e^u,e^v` on its diagonal. Its other entries are zero because
@@ -224,10 +224,10 @@ demo.interactive_sheet_widget(points)
 #    W=\frac{1}{\sqrt5}\begin{pmatrix}2&-1\\1&2\end{pmatrix},\quad
 #    Y=W^\top C(p)W,\quad h(p)=(\log Y_{11},\log Y_{22}).
 #
-# The first column of the **Jacobian** :math:`J` tells us how fast
+# The first column of the *Jacobian* :math:`J` tells us how fast
 # each output changes as we move right. The second does the same
 # for a step up. For any input arrow :math:`a`, the output arrow is
-# :math:`Ja`, its **pushforward**. The **pullback metric** :math:`G`
+# :math:`Ja`, its *pushforward*. The pullback metric :math:`G`
 # records the dot products of the two columns. It lets us measure
 # the length of either output arrow and the angle between them.
 # For two input arrows :math:`a,b`, the code uses
@@ -238,16 +238,16 @@ demo.interactive_sheet_widget(points)
 #    G(p)=J(p)^\top J(p),\qquad
 #    \langle J(p)a,J(p)b\rangle=a^\top G(p)b .
 #
-# The diagonal entries are the squared lengths of the right and up
-# arrows. The off-diagonal entry tells us how much they point the same
-# way. Zero means a right angle.
+# The diagonal entries of :math:`G` give the squared lengths of the
+# output arrows for unit steps right and up. The off-diagonal entry
+# is their dot product. If it is zero, the arrows meet at a right angle.
 #
-# Even on a rolled sheet, two coordinates locate a dot in a small
-# patch. Such a surface is an **input manifold**. A **chart** is the
-# rule that assigns the coordinates. When every nonzero input arrow
-# gives a nonzero hidden arrow, the pullback is a **symmetric positive
-# definite (SPD)** matrix. A network gives us one of these matrices
-# at each input. See :ref:`spd-concepts-tutorial`.
+# Two coordinates locate a dot on a patch of the rolled sheet, even
+# though the sheet sits in three-dimensional space. A surface like
+# this is an *input manifold*. A *chart* assigns coordinates to the
+# points in a patch. Wherever every nonzero input arrow moves the
+# output, :math:`G` is a *symmetric positive definite* (SPD) matrix.
+# See :ref:`spd-concepts-tutorial`.
 #
 # .. dropdown:: What the paper means by an input manifold and an immersion
 #
@@ -317,19 +317,20 @@ plt.show()
 # 3. Two extreme stretches tell us when the local rulers disagree
 # ---------------------------------------------------------------
 #
-# Take the same small step through two networks. One may stretch it
-# twice as far as the other. Take a step sideways. If every direction
-# gives the same factor, the networks still agree on the shape of a
-# small patch. If the factor depends on direction, they see the patch
-# differently. The paper measures that disagreement with two numbers.
+# Suppose a step to the right changes one network's hidden response
+# twice as much as the other's. If you get that same factor for a step
+# in any direction, the layers give a small patch the same shape at
+# different sizes. If the factor depends on direction, the shape
+# changes too.
 #
-# At one input, call the two rulers :math:`G` and :math:`G'`.
-# A **generalized eigenvalue decomposition (GEVD)** picks out input
-# arrows :math:`v_i`. For each arrow, :math:`\lambda_i` tells us how
-# many times larger its squared length is under :math:`G` than under
-# :math:`G'`. With :math:`m` input coordinates there are :math:`m`
-# such values. The largest and smallest give the extremes over all
-# possible directions.
+# Each network's pullback matrix acts as a ruler at that point. Call
+# the two matrices :math:`G` and :math:`G'`. A *generalized eigenvalue
+# decomposition* (GEVD) finds directions :math:`v_i` and a number
+# :math:`\lambda_i` for each. That number is the squared length of the
+# arrow measured by :math:`G` divided by its squared length measured
+# by :math:`G'`. With :math:`m` input coordinates there are :math:`m`
+# such numbers. The first and last in the ordering below give the
+# largest and smallest ratios over all directions.
 #
 # .. math::
 #
@@ -357,10 +358,10 @@ plt.show()
 #    d_H=\log(\lambda_1/\lambda_m),\qquad
 #    d_{\mathrm{SR}}=1-\exp(-d_H/2).
 #
-# What if a third direction changes while the extremes stay fixed?
-# The **affine-invariant Riemannian metric (AIRM)** uses every
-# relative stretch. We will compare its distance with the spectral
-# ratio on two little matrices where only the middle value moves.
+# In three dimensions the middle stretch can change while the
+# extremes stay fixed. The spectral ratio misses that change. The
+# *affine-invariant Riemannian metric* (AIRM) uses all three stretches.
+# Panel D shows what happens when only the middle one changes.
 #
 # .. dropdown:: The matrices and distances used in Figure 3
 #
@@ -422,14 +423,15 @@ plt.show()
 # `Figure 3 <../../../_images/sphx_glr_tutorial_07_msa_similarity_003.png>`__.
 # Start in panel D. Moving the middle value from 2 to 7
 # leaves the spectral-ratio distance at 0.750. The AIRM distance rises
-# from 2.299 to 2.931. In panel A the two dark ridges come from two
-# phases with the same cosine and hence the same matrix. In panel B
-# only the diagonal pairs match. Panel C shows what happens when
-# every arrow grows by the same factor. The spectral ratio stays at zero.
+# from 2.299 to 2.931. In panel A, angles with the same cosine give
+# identical matrices, so there are two dark ridges. In panel B each
+# stretch matches only itself, giving one dark diagonal. The pure
+# scaling line in panel C stays at zero as every arrow grows by the
+# same factor.
 #
-# The explorer lets you rotate one ellipse while the dashed one stays
-# fixed. Then choose **Scale both axes**. The ellipse visibly grows.
-# Which readouts stay at zero?
+# Rotate the orange ellipse against the dashed one. Then choose
+# **Scale both axes** and move the slider. Only the affine-invariant
+# distance picks up the change in size.
 #
 # .. dropdown:: What the three controls change
 #
@@ -456,12 +458,12 @@ plt.show()
 demo.interactive_metric_widget()
 
 ######################################################################
-# A **conformal** change multiplies lengths at one input by the same
-# positive factor in every direction. That factor may vary from dot
-# to dot. The spectral ratio gives zero to such a pair of rulers.
-# Mathematicians call this a **pseudodistance**. It is nonnegative
-# and symmetric, vanishes on identical inputs and obeys the triangle
-# inequality. Distinct rulers can also have distance zero.
+# A *conformal* change multiplies lengths at one input by the same
+# positive factor in every direction. That factor can vary from dot
+# to dot. Two different rulers can therefore have spectral-ratio
+# distance zero. This makes it a *pseudodistance*. It is nonnegative
+# and symmetric, gives zero for identical rulers and obeys the
+# triangle inequality.
 #
 # .. list-table:: Which changes can the spectral ratio detect?
 #    :header-rows: 1
@@ -498,8 +500,9 @@ demo.interactive_metric_widget()
 #    s(A)=(A_{11},\sqrt2\,A_{12},A_{22}),\qquad
 #    h_1(p)=s(C(p)),\quad h_2(p)=s(W^\top C(p)W),\quad W^\top W=I .
 #
-# We expect the two rulers to agree at every input. With these weights
-# in double precision the mean distance should be below :math:`10^{-12}`.
+# With the full covariance, this rotation should give zero distance
+# at every input. In double precision we expect roundoff to keep the
+# mean below :math:`10^{-12}`.
 
 
 rotation_error = spd.metric_similarity_analysis(
@@ -511,17 +514,18 @@ print(f"SPDNet basis rotation   MSA distance = {rotation_error.item():.2e}")
 # 4. Two classifiers learn the same sectors and stretch the disk differently
 # --------------------------------------------------------------------------
 #
-# Return to the five slices of the disk. Pick a point and slide it
-# outward along a straight line from the center. Its label stays the
-# same all the way to the rim. A network could largely ignore that
-# movement, or its hidden units could respond strongly to it. We can
-# now measure which movements each trained network amplifies.
+# Pick a point in one of the five slices and slide it straight out
+# toward the rim. The correct label stays the same the whole way.
+# To see how the hidden units respond to that move, we train two
+# versions of the classifier.
 #
 # Each classifier has one hidden layer. A fixed matrix :math:`Q` sends
 # the input :math:`p` into 100 dimensions. Its columns have unit
-# length and are perpendicular, so this step preserves distances. The
-# learned weights :math:`W_1,W_2` and bias :math:`b` give a vector
-# of hidden responses :math:`h(p)` and five output scores
+# length and are perpendicular, so this step preserves distances. Each
+# hidden unit uses :math:`\tanh`, an S-shaped curve that flattens near
+# :math:`-1` and :math:`1`. The learned weights :math:`W_1,W_2`
+# and bias :math:`b` give a vector of hidden responses :math:`h(p)`
+# and five output scores
 # :math:`\ell(p)`, one for each sector.
 #
 # .. math::
@@ -532,10 +536,10 @@ print(f"SPDNet basis rotation   MSA distance = {rotation_error.item():.2e}")
 # The paper starts the hidden weights at two different scales. At the
 # small scale of 0.1 (*rich*), many units start on the sloping part
 # of :math:`\tanh`. At the large scale of 10 (*lazy*), more units
-# reach the flatter parts of the curve, near :math:`-1` and :math:`1`.
-# There a small input change has a smaller effect.
-# We train two random seeds at each scale. Networks with the same seed
-# start from the same random draws and differ only in the hidden scale.
+# start near its flat ends, where a small step changes the output less.
+# We train each version twice. For a given random seed, both versions
+# start with the same random draws. Only the scale of the hidden
+# weights changes.
 #
 # .. dropdown:: How the four networks are initialized
 #
@@ -623,9 +627,9 @@ def train_disk_net(sigma, seed):
 
 
 ######################################################################
-# For a new point, predict the sector with the largest output score.
-# We test the four networks on the same 4,096 fresh points. Each
-# correct guess contributes one to the count.
+# We give all four networks the same 4,096 new points. Each network
+# predicts the slice with the largest output score. Its accuracy is
+# the fraction of points it labels correctly.
 #
 # .. math::
 #
@@ -647,17 +651,15 @@ print(
 ######################################################################
 # Both rich networks get 4,085 of the 4,096 labels right (99.73%).
 # The lazy networks get 4,067 (99.29%) and 4,082 (99.66%) right.
-# A correct label tells us which output score was largest. It tells
-# us little about how the hidden responses change around that input.
-# A single average could also hide one patch of unusually large
-# disagreement. We first locate those patches on a map.
+# To see where the hidden layers differ, we put their measurements
+# back on the map. As in Appendix A3.2, the map covers the whole
+# square :math:`[-1,1]^2`. Its corners lie outside the training disk.
 #
-# As in Appendix A3.2, train on the disk and measure the hidden geometry
-# on the whole square :math:`[-1,1]^2`, including its untrained corners.
-# At a point :math:`p`, let :math:`G_i(p)` be the pullback metric
-# of network :math:`i`. Its area factor :math:`a_i` tells us how
-# much hidden area a small patch of input occupies. The local distance
-# :math:`\delta_{ij}` compares how two networks stretch its directions.
+# At a point :math:`p`, network :math:`i` has pullback matrix
+# :math:`G_i(p)`. Its area factor :math:`a_i` tells us how much a
+# tiny patch grows or shrinks in that layer. The local distance
+# :math:`\delta_{ij}` compares how two networks stretch the same patch
+# in different directions.
 #
 # .. math::
 #
@@ -681,10 +683,11 @@ print(
 #    \widehat S_{\mathrm{MSA}}=1-\widehat d_{\mathrm{MSA}}.
 #    \end{aligned}
 #
-# Random draws from the chosen volume also permit an ordinary average.
-# For a weighted grid, use the same nonnegative weights for every
-# pair and divide by their positive sum. Averaging this way preserves
-# the pointwise pseudodistance inequalities (Theorem 2.4).
+# If you sample inputs according to the volume you want to measure,
+# you can use a simple average. On a weighted grid, use the same
+# nonnegative weights for every pair and divide by their sum, which
+# must be positive. The average then keeps the properties of a
+# pseudodistance, including the triangle inequality (Theorem 2.4).
 #
 # .. dropdown:: How the hidden meshes are drawn
 #
@@ -713,11 +716,10 @@ print(
 #       h\longmapsto
 #       \bigl(v_1^\top(h-\bar h),\;v_2^\top(h-\bar h)\bigr).
 #
-# We compute the four fields once, in double precision. To answer
-# the opening question, pick :math:`p=(0,0.8)`, directly above the
-# center of the disk. Here right is sideways and down points toward
-# the center. The diagonal entries of each local ruler give the two
-# squared lengths. For equal small steps their hidden length ratio is
+# We compute all four metric fields in double precision. At the point
+# :math:`p=(0,0.8)`, right is sideways and down is toward the center.
+# The square roots of the diagonal entries of :math:`G` give the
+# response lengths per unit step in those directions. Their ratio is
 #
 # .. math::
 #
@@ -755,17 +757,16 @@ plt.show()
 
 ######################################################################
 # `Figure 4 <../../../_images/sphx_glr_tutorial_07_msa_similarity_004.png>`__.
-# Start with the two arrows near the top of the disk in panel B.
-# At that point, a small sideways step changes the first rich network's
-# response **1.17 times** as much as an equally long step toward the
-# center. In the first lazy network the factor is **2.00**.
-# Both respond more strongly to sideways movement here.
+# The two arrows near the top of panel B start at the same point.
+# In the first rich network, a small sideways step changes the hidden
+# response 1.17 times as much as an equal step toward the center.
+# In the first lazy network, the sideways step has twice the effect.
 #
-# The background color compares the two rulers over all directions.
-# The dashed rays divide the five sectors. Distance is 0.051 at the
-# center. The largest sampled distance on the disk, 0.528, lies within
-# one degree of a boundary on the rim. Large values also run along
-# the rim between boundaries.
+# Dark orange marks points where the networks stretch a small patch
+# into different shapes. The dashed lines mark the slice boundaries.
+# The distance is 0.051 at the center. The largest sampled distance
+# on the disk, 0.528, lies within one degree of a boundary on the rim.
+# Large values also run along the rim between boundaries.
 #
 # Panel A uses the two directions in which the rich network's responses
 # vary most, its first two principal components (PC 1 and PC 2).
@@ -775,26 +776,25 @@ plt.show()
 # scale for both area factors. Their peaks on the square are 65 and 397.
 #
 # In the paper's networks, rich features stretch space near class
-# boundaries (Fig. A11). Our strongest pattern runs from center to rim.
+# boundaries (Fig. A11). On our distance map the center and the rim
+# differ most clearly.
 # The authors also compare networks before and after training. They
 # find that lazy features stay close to random initialization (Fig. A12).
-# Our trained networks make a narrower point. Their activation clouds
-# have linear CKA near 0.99, yet their local rulers differ across
-# the disk.
+# Here we compare the two networks after training. Linear CKA gives
+# their hidden responses a similarity near 0.99, even with the
+# differences visible on the map.
 
 ######################################################################
 # 5. The choice of distance changes the size of the regime gap
 # ------------------------------------------------------------
 #
-# How large is the difference we saw on the disk? Train the same
-# network twice and the random seed alone can change what its units
-# learn. Start with that seed-to-seed difference. Then compare it
-# with what happens when we also change the training regime.
+# Two rich networks trained the same way can learn different weights.
+# To see how much the starting scale matters, compare the first rich
+# network with the second, then with the two lazy networks.
 #
 # The authors allow “pre-existing distances on the SPD cone, like
-# the AIRM or Hilbert metric” (Section 2). We can measure the regime
-# gap four ways on the same trained networks and inputs. Which answer
-# matters depends on whether an overall change of scale counts.
+# the AIRM or Hilbert metric” (Section 2). Here we compare the same
+# four networks on the same 441 inputs using four choices of distance.
 #
 # An entry in the MSA matrix averages local distances. An entry in
 # the CKA matrix uses all the activations together. Write :math:`H_i`
@@ -885,9 +885,9 @@ plt.show()
 
 ######################################################################
 # `Figure 5 <../../../_images/sphx_glr_tutorial_07_msa_similarity_005.png>`__.
-# R1 and R2 denote the two rich seeds, L1 and L2 the
-# two lazy seeds. Solid boxes enclose comparisons within each regime.
-# The dotted outer border encloses all four models on the same task.
+# R1 and R2 are the two rich networks. L1 and L2 are the lazy ones.
+# The solid boxes group networks that started at the same scale.
+# All four learned the same task, shown by the dotted outer border.
 # The paper's Figure 6 also varies the task and stage of training.
 #
 # Read across the first row of panels A and B. MSA distance grows
@@ -896,10 +896,9 @@ plt.show()
 # lazy seeds is 0.08. In this run the rich and lazy networks are
 # farther from each other than two seeds within either regime.
 #
-# In panel C, “other regime” averages R1's distances to L1 and L2.
-# “Same regime” compares R1 to R2, and “same model” compares R1 to
-# itself. We plot :math:`1-C_{ij}` so that zero means agreement
-# for every curve. The table gives the individual pairs.
+# Panel C follows R1 across those comparisons. We plot
+# :math:`1-C_{ij}` so zero means agreement for every curve. The table
+# gives R1's distance to one network from each regime.
 #
 # .. list-table:: Mean pointwise distance from rich seed 1
 #    :header-rows: 1
@@ -940,7 +939,7 @@ plt.show()
 #    The function measures inverse area (inverse volume in higher
 #    dimensions). Even comparing a metric to itself gives
 #    :math:`f(G,G)=1/\sqrt{\det G}`, which varies with its scale.
-#    This explains why it cannot serve as a local distance. The full
+#    A local distance would give zero for this comparison. The full
 #    alignment has separate normalization factors for the two fields.
 
 for name, row in ref_distances.items():
@@ -950,25 +949,27 @@ for name, row in ref_distances.items():
 # 6. Matching the scales fixes the distance between two Fisher metrics
 # --------------------------------------------------------------------
 #
-# So far we paired each input with the same point on the disk. The
-# choice is less obvious when two models predict distributions. Suppose
-# two researchers describe their measurement errors as “scale one.”
-# One fits a Gaussian. The other fits a Laplace distribution, which
-# gives more weight to large errors. For the Gaussian, scale one means
-# a standard deviation of one. For the Laplace, it means :math:`\sqrt 2`.
-# Do we compare the reported scales or the same spread?
+# Each point on the disk gave us a pair of hidden responses, one
+# from each network. How do we pair two models of measurement error?
+# Suppose one researcher fits a Gaussian bell curve and another fits
+# a Laplace distribution, which gives more weight to very large errors.
+# Both report a scale of 1. That gives the Gaussian a standard deviation
+# of 1 and the Laplace a standard deviation of :math:`\sqrt 2`.
 #
-# Pick a center and a scale. Together they specify a distribution.
-# The collection of these distributions is a **statistical manifold**.
-# Now hold one observed error :math:`x` fixed. How much would a small
-# change in the center or scale change its log density? The two
-# rates of change make up the **score** :math:`u_\eta(x)`, where
-# :math:`\eta` stands for the two parameters.
+# Within either family, a center and a scale pick out one distribution.
+# They act as coordinates on a *statistical manifold*, a space where
+# each point stands for a distribution. A small step changes the
+# center or scale.
 #
-# Multiply the score by its transpose to get a matrix, as we did
-# with the Jacobian in Figure 2. One observation gives a matrix of
-# rank at most one. Its average over observations drawn from the
-# model is the **Fisher information**, which can have full rank.
+# Take one observed error :math:`x`. Its density :math:`p_\eta(x)`
+# depends on the center and scale, written together as :math:`\eta`.
+# The *score* :math:`u_\eta(x)` gives the two rates at which the log
+# density changes when you adjust one setting at a time.
+#
+# Multiply the score by its transpose. For one observation this
+# gives a matrix of rank at most one. Average those matrices over
+# errors drawn from the model and you get the *Fisher information*,
+# which can have full rank.
 #
 # .. math::
 #
@@ -976,11 +977,13 @@ for name, row in ref_distances.items():
 #    F(\eta)=\mathbb E_{X\sim p_\eta}
 #              \bigl[u_\eta(X)u_\eta(X)^\top\bigr].
 #
-# For a regular, identifiable model this gives a Riemannian metric.
-# First pair distributions with the same location :math:`\mu` and
-# the same numerical value :math:`s>0` of their native scales. Write
-# :math:`b` for the Laplace scale, so this choice sets :math:`b=s`.
-# In the order (location, scale) their Fisher matrices are
+# In a regular, identifiable family such as these, a positive definite
+# Fisher matrix gives a Riemannian metric. With it we can measure a
+# small change in the center or scale. First give both distributions
+# the same center :math:`\mu`.
+# Call the Gaussian scale :math:`s>0` and set the Laplace scale
+# :math:`b=s` to match it. The first row and column below refer to
+# the center, the second to the scale.
 #
 # .. math::
 #
@@ -989,9 +992,9 @@ for name, row in ref_distances.items():
 #
 # A small location change therefore has the same squared length in
 # both models. For the same change in scale the Gaussian gives twice
-# the squared length. The common factor :math:`s^{-2}` drops out of
-# the two matrices. Their generalized eigenvalues are 1 and 2 at
-# every location and scale.
+# the squared length. The factor :math:`s^{-2}` cancels when we
+# divide matching diagonal entries. The generalized eigenvalues are
+# 1 and 2 at every center and scale.
 #
 # .. math::
 #
@@ -1017,7 +1020,7 @@ for name, row in ref_distances.items():
 #    variance two. For the Laplace, :math:`|w|` has mean and variance
 #    one. Reflection about :math:`\mu` makes the two cross terms zero.
 #
-# Now pair the distributions by **standard deviation**, as in the
+# Now pair the distributions by standard deviation, as in the
 # paper's Figure 8. Keep the Gaussian scale at :math:`s`, and set
 # the Laplace scale to :math:`b=s/\sqrt 2`. A unit step in the
 # shared :math:`s` coordinate changes :math:`b` by only
@@ -1033,9 +1036,10 @@ for name, row in ref_distances.items():
 #
 # The two relative eigenvalues are now :math:`1/2` and 2, so the
 # spectral-ratio distance is :math:`1-\sqrt{(1/2)/2}=0.5`.
-# The comparison changes because we paired different distributions.
-# Relabeling the coordinates of both families together would preserve
-# the distance, just as relabeling both sheets preserved their angle.
+# At Gaussian scale 1, we now compare with a Laplace scale of
+# :math:`1/\sqrt 2`. Choosing a different Laplace distribution
+# changes the distance. Giving the same pairs new coordinates would
+# preserve it.
 #
 # We check seven scales from 0.5 to 2. The matrices are diagonal,
 # so we can also read their relative eigenvalues from the ratios
@@ -1059,67 +1063,69 @@ plt.show()
 
 ######################################################################
 # `Figure 6 <../../../_images/sphx_glr_tutorial_07_msa_similarity_006.png>`__.
-# In panels A and B, doubling the native scale halves
-# each ellipse axis. The Gaussian stays elongated in the scale direction
-# and the Laplace remains circular. In panel C the dashed lines give the
-# analytic predictions. Every marker is a distance computed from two
-# matrices. Matching native scales gives a spectral-ratio distance of
-# 0.293 at every point. Matching standard deviations gives 0.500.
+# In panels A and B, doubling the reported scale halves each ellipse
+# axis. The Gaussian ellipse stays longer in the scale direction.
+# The Laplace ellipses stay circular. In panel C the symbols mark
+# distances calculated from the matrices. The dashed lines give the
+# predictions. Matching the reported scales gives a spectral-ratio
+# distance of 0.293 at all seven scales. Matching standard deviations
+# gives 0.500.
 #
-# The authors also followed Fisher geometry over diffusion time and
-# guidance strength in Stable Diffusion XL. They compared residual
-# layers of ResNet18 on a curved slice of ImageNet. These larger
-# experiments used an A100 GPU and are not reproduced here (Fig. 10
-# and App. A3.5 of :cite:t:`caycogajic2026geometry`).
+# For the authors' larger experiments, see Figure 10 and Appendix
+# A3.5 of :cite:t:`caycogajic2026geometry`. They used an A100 GPU to
+# follow Fisher geometry across diffusion times and guidance strengths
+# in Stable Diffusion XL and to compare residual layers of ResNet18 on
+# a curved slice of ImageNet.
 
 ######################################################################
-# Summary and Practical Limits
+# Summary and practical limits
 # ----------------------------
 #
-# - Linear CKA gave the higher score to the stretched sheet. MSA
-#   gave the roll a perfect score. Its grid kept the same lengths
-#   and angles as the original.
-# - At the marked point on the disk, both classifiers respond more to
-#   a sideways step than to one toward the center. The effect is
-#   stronger in the lazy network, even though both get over 99% of
-#   the labels right. Across the square the four networks group by
-#   training regime.
-# - At equal native scale, the spectral-ratio distance between the two
-#   Fisher matrices stays at :math:`1-1/\sqrt 2` everywhere. At equal
-#   standard deviation it is 0.5.
+# Both disk classifiers get the slice right more than 99% of the
+# time. At the marked point, a sideways step changes the rich
+# network's hidden response about 17% more than a step toward the
+# center. In the lazy network, the sideways step has twice the effect.
 #
-# For a new pair of networks, four choices affect what the score means.
+# To make the same comparison with your own networks, start with
+# inputs you can match. You need to know which small steps you can
+# take from each input. In practice this usually means working with
+# a few input coordinates, like the two coordinates on the disk.
+# You also need a layer you can differentiate. With recorded responses
+# alone, fitting such a map may take many closely spaced measurements.
+# RSA and linear CKA can compare the matched responses directly, even
+# when the measurements are sparse.
 #
-# - **Access and inputs.** Identify corresponding points on a known,
-#   usually low-dimensional manifold. Differentiation needs a white-box
-#   representation map. Fitting one to recorded activations may need
-#   dense sampling. Linear CKA and representational similarity analysis
-#   (RSA) can work directly with sparse matched activations.
-# - **Measure.** Choose which inputs should count. A sample average
-#   emphasizes frequently sampled inputs. Draw from the intended
-#   volume or supply integration weights for that volume.
-# - **Rank.** Check that the Jacobian has independent columns. A lost
-#   input direction makes the pullback singular. Adding a small number
-#   to the diagonal (``jitter``) changes the measured geometry. The
-#   examples here use zero jitter.
-# - **Information retained.** Proportional metrics have zero
-#   spectral-ratio distance. In one dimension every pair is
-#   proportional. In three or more dimensions a middle eigenvalue can
-#   move without changing the distance to a reference. Inspect area
-#   or volume to recover scale, or use AIRM for the full spectrum.
+# Where you sample matters. If half your points lie near the rim,
+# that region gets half the weight in a simple average. Sample
+# according to the volume you want to measure, or weight the
+# points to give each region its intended share.
 #
-# Appendix A2.1 of the supplied preprint describes a forthcoming
-# package. We checked the formulas against analytic examples,
-# invariances and the ordering of the reduced experiment.
+# Check for directions the layer cannot sense. If a nonzero input
+# arrow gives no change to first order, the Jacobian has dependent
+# columns and the pullback is singular. Adding a small number to
+# the diagonal (``jitter``) changes the lengths you measure. These
+# examples use zero jitter.
 #
-# :func:`~spd_learn.functional.pullback_metric` takes derivatives at
-# many inputs in one call. SPDNet's bilinear layer supports this.
-# Its full classifier currently needs a separate derivative at each input.
+# If one layer stretches every direction by the same factor relative
+# to the other, the spectral-ratio distance is zero. In one
+# dimension all positive definite metrics are proportional, so every
+# pair scores zero.
+# In three or more dimensions the middle eigenvalues can change
+# while the extremes stay fixed. Read the area or volume factor if
+# overall size matters. Use AIRM if you need all the relative stretches.
 #
-# Choose the readings that answer your question. In our
-# :class:`~spd_learn.models.SPDNet` example, reading just the two
-# output powers turned a right angle into 59°. Keeping the full
-# covariance preserved the angle.
+# In :class:`~spd_learn.models.SPDNet`, reading just the two log
+# powers gave a 59° angle at the marked point. Comparing the full
+# covariance matrices before and after the layer preserved the original 90°.
+# :func:`~spd_learn.functional.pullback_metric` can take derivatives
+# for many inputs at once through this bilinear layer. The full
+# classifier currently needs a separate derivative at each input.
+#
+# In Appendix A2.1 the authors describe plans to release their code.
+# For this reproduction we checked the distances against examples we
+# could work out by hand. We also checked which changes leave the
+# distances unchanged and whether the disk networks group by training
+# regime.
 #
 # .. seealso::
 #
