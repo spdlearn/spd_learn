@@ -14,13 +14,13 @@ paper by Ziheng Chen, Yue Song, Yunmei Liu and Nicu Sebe, presented at the
 2024 International Conference on Learning Representations
 :cite:p:`chen2024liebn`.
 
-We compare seven settings on HDM05 and six on Radar. Both use the paper's
-ten random train/test splits and report batch-mean accuracy. We also run
-seven settings on AFEW, an additional dataset. Its split stays fixed
-while we vary the model's starting weights across ten runs.
+We compare seven settings on HDM05 and six on Radar, with ten runs per
+setting. Each Radar run draws a new train/test split. On HDM05 we keep
+one split for all ten runs. The authors drew new splits on both datasets.
+We also run seven settings on AFEW using its supplied split.
 
 .. meta::
-   :description: Reproduce the HDM05 and Radar SPDNet experiments from Table 4 of Chen et al.'s LieBN paper with SPD Learn.
+   :description: Compare SPD Learn's HDM05 and Radar experiments with Table 4 of Chen et al.'s LieBN paper.
 
 **Configurations benchmarked:**
 
@@ -169,9 +169,8 @@ class SPDNetModel(nn.Module):
 # We define a single atomic training function that is dispatched via
 # ``joblib`` with the loky (process-based) backend for true parallelism.
 #
-# **Checkpointing**: Results are saved per-run to a checkpoint file
-# so that a crashed/interrupted experiment can be resumed without
-# re-running completed work.
+# After each dataset finishes, the checkpoint stores one result per run.
+# Restarting the script picks up from the last completed dataset.
 #
 # **Performance tuning**:
 #
@@ -369,11 +368,12 @@ print(
 # HDM05 Experiments
 # -----------------
 #
-# We run 10 independent random-split experiments with 7 configurations
-# matching Table 4b of the paper: SPDNet, SPDNetBN, AIM-(1), LEM-(1),
-# LCM-(1), AIM-(1.5), and LCM-(0.5).
+# We use the seven configurations in Table 4b. We shuffle HDM05 once,
+# put half the examples in the training set and keep the other half
+# for testing. Each run changes the starting weights and batch order.
+# The variation across runs therefore measures how training changes
+# accuracy on the same test examples.
 #
-# Split: 50/50 train/test (random shuffle).
 # Training: 200 epochs, batch_size=30, lr=5e-3, Adam with amsgrad.
 #
 
@@ -654,8 +654,8 @@ radar_configs = {
 # AFEW Experiments
 # ----------------
 #
-# AFEW (Acted Facial Expressions in the Wild) has a fixed train/val split,
-# so we run 10 experiments varying only model initialization.
+# AFEW (Acted Facial Expressions in the Wild) supplies a training set and
+# a validation set. The ten runs vary the starting weights and batch order.
 #
 # Architecture: ``[400, 200, 100, 50]`` (from the original SPDNet paper,
 # Huang & Van Gool, 2017).
