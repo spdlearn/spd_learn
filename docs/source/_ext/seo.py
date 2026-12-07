@@ -122,6 +122,14 @@ def software_json_ld(base_url: str, version: str, citation: dict | None) -> dict
         "license": "https://opensource.org/licenses/BSD-3-Clause",
         "version": version,
         "keywords": citation.get("keywords"),
+        "sameAs": [
+            u
+            for u in (
+                citation.get("repository-code"),
+                "https://pypi.org/project/spd_learn/",
+            )
+            if u
+        ],
     }
     authors = [
         {
@@ -135,6 +143,31 @@ def software_json_ld(base_url: str, version: str, citation: dict | None) -> dict
     if authors:
         data["author"] = authors
     return {k: v for k, v in data.items() if v is not None}
+
+
+def website_json_ld(base_url: str) -> dict:
+    """Google picks the site name shown in results from WebSite markup."""
+    return {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "SPD Learn",
+        "alternateName": ["spd_learn", "spdlearn", "SPDLearn"],
+        "url": base_url,
+    }
+
+
+_VIEWPORT = re.compile(r'<meta name="viewport"[^>]*>\n?')
+
+
+def tidy_head(tags: str, pagename: str) -> str:
+    """Drop docutils' duplicate viewport tag; og:type is "article" off the home page."""
+    tags = _VIEWPORT.sub("", tags)
+    if pagename != "index":
+        tags = tags.replace(
+            'property="og:type" content="website"',
+            'property="og:type" content="article"',
+        )
+    return tags
 
 
 def breadcrumb_json_ld(items: list[tuple[str, str]]) -> dict:
@@ -249,6 +282,7 @@ def _retitle(pagename: str, context: dict, paper) -> None:
 def _structured_data(app, pagename: str, context: dict, tags: str, paper) -> str:
     base, pageurl = app.config.html_baseurl, context["pageurl"]
     if pagename == "index":
+        tags += json_ld_tag(website_json_ld(base))
         return tags + json_ld_tag(
             software_json_ld(base, app.config.release, _load_citation())
         )
@@ -280,7 +314,7 @@ def _on_page(app, pagename, templatename, context, doctree):
     )
     qualname = api_qualname(pagename)
     paper = papers.paper_for(qualname) if qualname else None
-    tags = _describe(app, pagename, doctree, tags, paper)
+    tags = tidy_head(_describe(app, pagename, doctree, tags, paper), pagename)
     _retitle(pagename, context, paper)
     if context.get("body"):
         context["body"] = add_missing_alt(context["body"], context.get("title") or "")

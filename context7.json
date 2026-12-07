@@ -1,0 +1,21 @@
+{
+    "$schema": "https://context7.com/schema/context7.json",
+    "projectTitle": "SPD Learn",
+    "description": "PyTorch library for deep learning on symmetric positive definite (SPD) matrices: Riemannian layers and published SPDNet-family models for EEG, MEG and fMRI.",
+    "folders": [
+        "docs/source",
+        "examples",
+        "skills"
+    ],
+    "excludeFolders": [
+        "docs/source/generated",
+        "docs/build",
+        "tests",
+        "spd_learn"
+    ],
+    "rules": [
+        "Import layers from spd_learn.modules and architectures from spd_learn.models; pure ops live in spd_learn.functional.",
+        "SPDNet takes raw signals shaped (batch, channels, time) by default; pass input_type=\"cov\" to feed precomputed SPD matrices.",
+        "Regularize ill-conditioned covariances (spd_learn.modules.Shrinkage) before eigenvalue-based layers to avoid NaNs."
+    ]
+}

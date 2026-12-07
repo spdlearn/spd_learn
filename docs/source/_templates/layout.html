@@ -1,0 +1,21 @@
+{% extends "pydata_sphinx_theme/layout.html" %}
+{#- Same as the theme's extrahead, but Sphinx's search scripts are deferred:
+    loaded synchronously they blocked rendering for ~7 s on mobile (Lighthouse).
+    Search-as-you-type is off; search.html loads them itself. -#}
+{%- block extrahead %}
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="color-scheme" content="light dark"/>
+  <meta name="docsearch:language" content="{{ language }}"/>
+  <meta name="docsearch:version" content="{{ version }}" />
+  {%- if last_updated %}
+    <meta name="docbuild:last-update" content="{{ last_updated | e }}"/>
+  {%- endif %}
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="apple-touch-icon" href="{{ pathto('_static/apple-touch-icon.png', 1) | e }}" />
+  {% if pagename != 'search' %}
+    <script defer src="{{ pathto('_static/searchtools.js', 1) | e }}"></script>
+    <script defer src="{{ pathto('_static/language_data.js', 1) | e }}"></script>
+    <script defer src="{{ pathto('searchindex.js', 1) | e }}"></script>
+  {% endif %}
+{%- endblock extrahead %}

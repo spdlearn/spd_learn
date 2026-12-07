@@ -251,3 +251,27 @@ def test_fix_sitemap_matches_canonicals():
     assert "<loc>https://spdlearn.org/background/</loc>" in out
     assert "<loc>https://spdlearn.org/api.html</loc>" in out
     assert "index.html" not in out
+
+
+def test_website_json_ld_names_site():
+    data = seo.website_json_ld("https://spdlearn.org/")
+    assert data["@type"] == "WebSite"
+    assert data["name"] == "SPD Learn"
+    assert "spd_learn" in data["alternateName"]
+
+
+def test_software_json_ld_same_as():
+    data = seo.software_json_ld(
+        "https://spdlearn.org/", "0.2.1", {"repository-code": "https://g/x"}
+    )
+    assert "https://pypi.org/project/spd_learn/" in data["sameAs"]
+
+
+def test_tidy_head():
+    tags = (
+        '<meta name="viewport" content="width=device-width, initial-scale=1" />\n'
+        '<meta property="og:type" content="website" />\n'
+    )
+    page = seo.tidy_head(tags, "api")
+    assert "viewport" not in page and 'content="article"' in page
+    assert 'content="website"' in seo.tidy_head(tags, "index")
