@@ -30,6 +30,11 @@ class _BackendState(ModuleType):
     def active(self) -> Any:
         return self.override.get(self.default)
 
+    @property
+    def __dict__(self):
+        # PyTorch 2.3 reads module attributes through __dict__ when tracing.
+        return {**super().__dict__, "active": self.active}
+
 
 _state = _BackendState("spd_learn_spectral_backend")
 
