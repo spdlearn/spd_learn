@@ -19,6 +19,7 @@ Key notes for LLMs:
 - [User Guide](https://spdlearn.org/user_guide.html): Practical introduction to SPD matrices and building models
 
 ## API Reference
+- [Papers implemented](https://spdlearn.org/papers.html): Every published paper SPD Learn implements, linked to its class and example
 - [API Reference](https://spdlearn.org/api.html): Full API — functional ops, modules (layers), models, and utilities
 
 ## Theory & Background

@@ -36,6 +36,7 @@ extensions = [
     "matplotlib.sphinxext.plot_directive",
     "sphinx_sitemap",  # SEO: Generate sitemap.xml
     "sphinxext.opengraph",  # SEO: Open Graph metadata for social previews
+    "papers",  # papers.rst table: paper <-> class <-> example (_ext/papers.py)
     "seo",  # SEO: JSON-LD, API descriptions, llms-full.txt (_ext/seo.py)
 ]
 
@@ -362,6 +363,35 @@ ogp_image = "https://spdlearn.org/_static/spd_learn.png"
 ogp_description_length = 200
 ogp_type = "website"
 ogp_custom_meta_tags = ['<meta name="twitter:card" content="summary" />']
+
+# Curated descriptions for gallery pages (Sphinx-Gallery output can't carry a
+# :og:description: field). Most-cited pages per Bing Copilot / search data.
+seo_page_descriptions = {
+    "generated/auto_examples/tutorials/tutorial_01_spd_concepts": (
+        "What is a symmetric positive definite (SPD) matrix? A hands-on introduction to SPD matrices and why Riemannian geometry matters for machine learning."
+    ),
+    "generated/auto_examples/tutorials/tutorial_02_building_blocks": (
+        "Building blocks of SPD neural networks in PyTorch: CovLayer, Shrinkage, BiMap, ReEig and LogEig, with the math and geometric intuition behind each layer."
+    ),
+    "generated/auto_examples/tutorials/tutorial_03_eeg_classification": (
+        "End-to-end EEG motor imagery classification with SPD neural networks: data loading, model selection, training and evaluation with SPD Learn."
+    ),
+    "generated/auto_examples/tutorials/tutorial_04_numerical_precision": (
+        "Numerical precision and stability for SPD networks: how ReEig eigenvalue thresholds and data regularization affect training stability in SPD Learn."
+    ),
+    "generated/auto_examples/tutorials/tutorial_05_batch_normalization": (
+        "Batch normalization on SPD manifolds: train SPDNet with and without Riemannian and Lie group batch normalization, and compare the AIM, LEM and LCM metrics."
+    ),
+    "generated/auto_examples/applied_examples/plot_source_free_domain": (
+        "SPDIM in PyTorch: reproduce source-free unsupervised domain adaptation for EEG on SPD manifolds (Li et al., ICLR 2025) with SPD Learn."
+    ),
+    "generated/auto_examples/applied_examples/liebn_batch_normalization": (
+        'Reproducing LieBN, "A Lie Group Approach to Riemannian Batch Normalization" (Chen et al., ICLR 2024): SPDNet results on HDM05, Radar and AFEW.'
+    ),
+    "generated/auto_examples/applied_examples/plot_eegspdnet": (
+        "EEG motor imagery classification with EEGSPDNet in PyTorch: channel-specific convolution combined with SPD matrix learning for robust EEG decoding."
+    ),
+}
 
 # -- Linkcheck configuration -------------------------------------------------
 

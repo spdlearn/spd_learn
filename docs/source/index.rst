@@ -690,6 +690,7 @@
    User Guide <user_guide>
    Theory <theory>
    API <api>
+   Papers <papers>
    Examples <generated/auto_examples/index>
    FAQ <faq>
    Contributing <contributing>

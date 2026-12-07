@@ -29,6 +29,7 @@ DESCRIBED_PAGES = [
     "glossary",
     "notation",
     "background/index",
+    "papers",
 ]
 SITEMAP_BANNED = ("genindex", "search.html", "py-modindex", "sg_execution_times")
 
@@ -69,8 +70,10 @@ def _check_descriptions(root: Path) -> list[str]:
     desc = _meta(model, "name", "description") or ""
     if not desc or desc.startswith("Bases"):
         errors.append(f"{MODEL_PAGE}: bad description {desc!r}")
-    if "<title>SPDNet (spd_learn.models)" not in model:
-        errors.append(f"{MODEL_PAGE}: title does not lead with SPDNet")
+    if "<title>SPDNet: A Riemannian network for SPD matrix learning" not in model:
+        errors.append(f"{MODEL_PAGE}: title lacks the paper title")
+    if '"@type": "ScholarlyArticle"' not in model:
+        errors.append(f"{MODEL_PAGE}: no ScholarlyArticle citation in JSON-LD")
     for name in DESCRIBED_PAGES:
         desc = _meta((root / f"{name}.html").read_text(), "name", "description") or ""
         if not 110 <= len(desc) <= 160:
@@ -96,8 +99,52 @@ def _check_files(root: Path) -> list[str]:
     return errors
 
 
+def _indexable_pages(root: Path):
+    for path in sorted(root.rglob("*.html")):
+        page = path.read_text(encoding="utf-8", errors="replace")
+        if 'name="robots" content="noindex' in page or "/_static/" in path.as_posix():
+            continue
+        if "<title>" in page:
+            yield path.relative_to(root).as_posix(), page
+
+
+def _check_site(root: Path) -> list[str]:
+    """Google SEO starter guide: unique titles and descriptions; images with alt."""
+    titles, descs, no_alt = {}, {}, []
+    for rel, page in _indexable_pages(root):
+        title = " ".join(
+            re.search(r"<title>(.*?)</title>", page, re.S).group(1).split()
+        )
+        titles.setdefault(title, []).append(rel)
+        desc = _meta(page, "name", "description")
+        if desc:
+            descs.setdefault(desc, []).append(rel)
+        no_alt += [
+            rel for img in re.findall(r"<img\b[^>]*>", page) if " alt=" not in img
+        ]
+    errors = [
+        f"duplicate title {t!r}: {p[:3]}" for t, p in titles.items() if len(p) > 1
+    ]
+    errors += [
+        f"duplicate description on {p[:3]}" for d, p in descs.items() if len(p) > 1
+    ]
+    if no_alt:
+        errors.append(
+            f"{len(no_alt)} <img> without alt, e.g. {sorted(set(no_alt))[:3]}"
+        )
+    papers = (root / "papers.html").read_text()
+    if papers.count("<tr") < 26 or "Tensor-CSPNet" not in papers:
+        errors.append("papers.html: table missing or too short")
+    return errors
+
+
 def main(root: Path) -> list[str]:
-    return _check_home(root) + _check_descriptions(root) + _check_files(root)
+    return (
+        _check_home(root)
+        + _check_descriptions(root)
+        + _check_files(root)
+        + _check_site(root)
+    )
 
 
 if __name__ == "__main__":

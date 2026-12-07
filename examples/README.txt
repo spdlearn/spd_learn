@@ -1,6 +1,6 @@
-Applied Examples
-================
+Examples and Tutorials
+======================
 
-Real-world applications demonstrating SPD Learn models on EEG, fMRI, and other
-neuroimaging data. These examples show how to use pre-built architectures for
-practical machine learning tasks.
+Tutorials, how-to guides, visualizations and applied examples for deep learning
+on SPD matrices with SPD Learn: from first concepts to reproducing published
+models on EEG, fMRI, and other neuroimaging data.

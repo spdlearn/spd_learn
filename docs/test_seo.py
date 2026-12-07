@@ -175,3 +175,56 @@ def test_api_title_short_name_first():
 def test_api_title_leaves_other_pages():
     assert seo.api_title("faq", "Frequently Asked Questions") is None
     assert seo.api_title("generated/auto_examples/index", "Examples") is None
+
+
+def _paper():
+    import papers
+
+    return papers.Paper(
+        "k",
+        "A Riemannian network for SPD matrix learning",
+        ("Zhiwu Huang", "Luc Van Gool"),
+        ("Huang", "Van Gool"),
+        "2017",
+        "AAAI",
+        "https://x/y",
+    )
+
+
+def test_paper_description_leads_with_title():
+    desc = seo.paper_description(
+        "SPDNet", _paper(), "Symmetric positive definite network. " * 5
+    )
+    assert desc.startswith(
+        'PyTorch implementation of SPDNet from "A Riemannian network for SPD matrix learning"'
+        " (Huang & Van Gool, 2017)."
+    )
+    assert len(desc) <= 160
+
+
+def test_implementation_json_ld_cites_paper():
+    data = seo.implementation_json_ld(
+        "SPDNet", "https://s/p.html", "https://s/", _paper(), "d"
+    )
+    assert data["@type"] == "SoftwareSourceCode"
+    assert data["citation"]["@type"] == "ScholarlyArticle"
+    assert data["citation"]["name"] == "A Riemannian network for SPD matrix learning"
+    assert data["citation"]["author"][1] == {"@type": "Person", "name": "Luc Van Gool"}
+
+
+def test_set_description_replaces_both():
+    tags = (
+        '<meta property="og:description" content="old" />\n'
+        '<meta name="description" content="old" />\n'
+    )
+    out = seo.set_description(tags, 'new "q"')
+    assert "old" not in out
+    assert out.count("new &quot;q&quot;") == 2
+
+
+def test_api_qualname():
+    assert seo.api_qualname(
+        "generated/batchnorm/spd_learn.modules.SPDBatchNormLie"
+    ) == ("spd_learn.modules.SPDBatchNormLie")
+    assert seo.api_qualname("generated/auto_examples/index") is None
+    assert seo.api_qualname("faq") is None
