@@ -256,7 +256,7 @@ plt.show()
 # ----------------
 #
 # 1. **Start with LEM** -- fastest, closed-form mean, works well in most cases
-# 2. **Try AIM** if your data has varying scale across subjects or sessions
+# 2. **Compare AIM with LEM** if the scale varies across subjects or sessions
 # 3. **Use LCM** when you need speed similar to LEM with Cholesky stability
 # 4. **Tune theta** on a validation set when using AIM or LCM
 #    (see :ref:`liebn-batch-normalization` for a multi-dataset benchmark)
@@ -265,6 +265,6 @@ plt.show()
 #
 #    - :ref:`tutorial-batch-normalization` -- Detailed tutorial on SPD BN
 #    - :ref:`howto-add-batchnorm` -- How to add BN to your pipeline
-#    - :ref:`liebn-batch-normalization` -- Full benchmark reproduction
+#    - :ref:`liebn-batch-normalization` compares the Table 4 results on HDM05 and Radar.
 #    - :class:`~spd_learn.modules.SPDBatchNormLie` -- API reference
 #

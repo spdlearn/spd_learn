@@ -1,9 +1,9 @@
 # Copyright (c) 2024-now SPD Learn Developers
 # SPDX-License-Identifier: BSD-3-Clause
-import torch
 
 from .backend import eigh
-from .numerical import get_epsilon, get_loewner_threshold
+from .loewner import loewner_generic
+from .numerical import get_epsilon
 from .utils import ensure_sym
 
 
@@ -45,7 +45,9 @@ def modeig_forward(X, applied_fct, *args):
     return output, s, U, s_modified
 
 
-def modeig_backward(grad_output, s, U, s_modified, derivative, *args):
+def modeig_backward(
+    grad_output, s, U, s_modified, derivative, *args, loewner_matrix=None
+):
     """Backward pass for the modified eigenvalue of a symmetric matrix.
 
     This function computes the backward pass for a function that modifies the
@@ -63,8 +65,15 @@ def modeig_backward(grad_output, s, U, s_modified, derivative, *args):
         Modified eigenvalues after applying the function.
     derivative : callable
         Derivative of the applied function with respect to the eigenvalues.
+        Ignored when ``loewner_matrix`` is provided.
     *args : tuple
         Additional arguments for the derivative of the applied function.
+    loewner_matrix : torch.Tensor, optional
+        Precomputed Loewner matrix of shape ``(..., n, n)`` (for example,
+        from the cancellation-free formulas in :mod:`spd_learn.functional.loewner`
+        following Appendix E.1 of :cite:p:`congedo2026newlook` and
+        ``ChainRulesSPD.jl`` :cite:p:`congedo2026chainrulesspd`). When omitted,
+        falls back to :func:`~spd_learn.functional.loewner.loewner_generic`.
 
     Returns
     -------
@@ -82,41 +91,34 @@ def modeig_backward(grad_output, s, U, s_modified, derivative, *args):
             f'(\\lambda_i) & \\text{if } \\lambda_i = \\lambda_j
         \\end{cases}
 
-    For numerical stability, we use an adaptive threshold for detecting
-    "equal" eigenvalues that scales with the magnitude of the eigenvalues.
+    When ``loewner_matrix`` is not supplied, :func:`loewner_generic` uses
+    :func:`~spd_learn.functional.get_loewner_threshold` by default, or the
+    pairwise relative cutoff :math:`\\varepsilon^{1/3} \\max(|\\lambda_i|, |\\lambda_j|)`
+    when ``numerical_config.loewner_cancellation_free`` is enabled
+    (:cite:p:`congedo2026newlook`, ``ChainRulesSPD.jl``
+    :cite:p:`congedo2026chainrulesspd`).
     """
     # Autocast may return a reduced-precision matrix while eigh runs in float32.
     grad_eigenbasis = U.mT @ ensure_sym(grad_output.to(U.dtype)) @ U
-    return _modeig_backward(grad_eigenbasis, s, U, s_modified, derivative, *args)
+    return _modeig_backward(
+        grad_eigenbasis,
+        s,
+        U,
+        s_modified,
+        derivative,
+        *args,
+        loewner_matrix=loewner_matrix,
+    )
 
 
-def _modeig_backward(grad_eigenbasis, s, U, s_modified, derivative, *args):
-    # Compute Loewner matrix with adaptive threshold
-    denominator = s.unsqueeze(-1) - s.unsqueeze(-2)
-
-    # Use adaptive threshold that scales with eigenvalue magnitude
-    threshold = get_loewner_threshold(s)
-    is_eq = denominator.abs() < threshold
-    use_sparse_updates = s.device.type == "cpu" and not torch.compiler.is_compiling()
-    if use_sparse_updates:
-        denominator[is_eq] = 1.0
-
-    # Case: sigma_i != sigma_j
-    numerator = s_modified.unsqueeze(-1) - s_modified.unsqueeze(-2)
-
-    # Case: sigma_i == sigma_j (use derivative instead)
-    s_derivative = derivative(s, *args)
-    if use_sparse_updates:
-        numerator[is_eq] = (
-            0.5 * (s_derivative.unsqueeze(-1) + s_derivative.unsqueeze(-2))[is_eq]
-        )
-        L = numerator / denominator
+def _modeig_backward(
+    grad_eigenbasis, s, U, s_modified, derivative, *args, loewner_matrix=None
+):
+    if loewner_matrix is None:
+        s_derivative = derivative(s, *args)
+        L = loewner_generic(s, s_modified, s_derivative)
     else:
-        equal_eigenvalue_derivative = 0.5 * (
-            s_derivative.unsqueeze(-1) + s_derivative.unsqueeze(-2)
-        )
-        denominator.masked_fill_(is_eq, 1.0)
-        L = torch.where(is_eq, equal_eigenvalue_derivative, numerator / denominator)
+        L = loewner_matrix
 
     return U @ (L * grad_eigenbasis) @ U.mT
 

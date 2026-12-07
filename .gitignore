@@ -71,6 +71,7 @@ cover
 .venv/
 venv/
 *.json
+!ty-baseline.json
 .dev/
 examples/autoencoder/*
 doc_example/

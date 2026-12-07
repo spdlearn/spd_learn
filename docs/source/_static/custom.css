@@ -4838,3 +4838,13 @@ html[data-theme="dark"] .guide-toc-details .contents > ul > li {
     font-size: 0.8rem;
   }
 }
+
+/* Render linked API cross-references in link color rather than inline-code purple */
+a.reference code.xref {
+  color: var(--pst-color-link);
+}
+
+a.reference:hover code.xref {
+  color: var(--pst-color-link-hover);
+  text-decoration: underline;
+}

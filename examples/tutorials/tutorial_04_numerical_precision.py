@@ -50,6 +50,8 @@ The tutorial is organized into seven experiments:
 import time
 import warnings
 
+from contextlib import suppress
+
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
@@ -238,6 +240,38 @@ class SPDNetConfigurable(nn.Module):
 #
 
 
+def train_batch(model, optimizer, criterion, inputs, labels):
+    """Take one step and report numerical failures to the stability experiment."""
+    optimizer.zero_grad()
+    max_grad = 0.0
+    with suppress(RuntimeError):
+        outputs = model(inputs)
+        loss = criterion(outputs, labels)
+        if not torch.isfinite(outputs).all() or not torch.isfinite(loss):
+            return None, None, 0.0
+        loss.backward()
+        for param in model.parameters():
+            if param.grad is not None:
+                if not torch.isfinite(param.grad).all():
+                    return None, None, 0.0
+                max_grad = max(max_grad, param.grad.abs().max().item())
+        torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+        optimizer.step()
+        return outputs, loss.item(), max_grad
+    return None, None, max_grad
+
+
+@torch.no_grad()
+def test_accuracy(model, inputs, labels):
+    """A failed evaluation scores zero in the stability experiment."""
+    model.eval()
+    with suppress(RuntimeError):
+        scores = model(inputs)
+        if torch.isfinite(scores).all():
+            return 100.0 * scores.argmax(1).eq(labels).sum().item() / len(labels)
+    return 0.0
+
+
 def train_model(
     model, X_train, X_test, y_train, y_test, epochs=80, lr=5e-4, verbose=True
 ):
@@ -270,51 +304,16 @@ def train_model(
         total = 0
 
         for X_batch, y_batch in loader:
-            optimizer.zero_grad()
-
-            try:
-                outputs = model(X_batch)
-
-                if torch.isnan(outputs).any() or torch.isinf(outputs).any():
-                    history["nan_count"] += 1
-                    continue
-
-                loss = criterion(outputs, y_batch)
-
-                if torch.isnan(loss) or torch.isinf(loss):
-                    history["nan_count"] += 1
-                    continue
-
-                loss.backward()
-
-                # Check gradients
-                bad_grad = False
-                max_grad = 0
-                for p in model.parameters():
-                    if p.grad is not None:
-                        if torch.isnan(p.grad).any() or torch.isinf(p.grad).any():
-                            bad_grad = True
-                            break
-                        max_grad = max(max_grad, p.grad.abs().max().item())
-
-                if bad_grad:
-                    history["nan_count"] += 1
-                    continue
-
-                if max_grad > 1e6:
-                    history["grad_explosions"] += 1
-
-                torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
-                optimizer.step()
-
-                epoch_loss += loss.item() * len(y_batch)
-                _, predicted = outputs.max(1)
-                correct += predicted.eq(y_batch).sum().item()
-                total += len(y_batch)
-
-            except RuntimeError:
+            outputs, loss, max_grad = train_batch(
+                model, optimizer, criterion, X_batch, y_batch
+            )
+            history["grad_explosions"] += int(max_grad > 1e6)
+            if outputs is None:
                 history["nan_count"] += 1
                 continue
+            epoch_loss += loss * len(y_batch)
+            correct += outputs.argmax(1).eq(y_batch).sum().item()
+            total += len(y_batch)
 
         scheduler.step()
 
@@ -325,17 +324,7 @@ def train_model(
             history["train_loss"].append(float("nan"))
             history["train_acc"].append(0.0)
 
-        model.eval()
-        with torch.no_grad():
-            try:
-                test_out = model(X_test_d)
-                if not (torch.isnan(test_out).any() or torch.isinf(test_out).any()):
-                    _, pred = test_out.max(1)
-                    test_acc = 100.0 * pred.eq(y_test_d).sum().item() / len(y_test_d)
-                else:
-                    test_acc = 0.0
-            except RuntimeError:
-                test_acc = 0.0
+        test_acc = test_accuracy(model, X_test_d, y_test_d)
         history["test_acc"].append(test_acc)
 
         if verbose and (epoch + 1) % 20 == 0:
@@ -850,45 +839,10 @@ def quick_train(model, X_tr, X_te, y_tr, y_te, epochs=20):
     for epoch in range(epochs):
         model.train()
         for X_batch, y_batch in loader:
-            optimizer.zero_grad()
-            try:
-                outputs = model(X_batch)
-                if torch.isnan(outputs).any() or torch.isinf(outputs).any():
-                    nan_count += 1
-                    continue
-                loss = criterion(outputs, y_batch)
-                if torch.isnan(loss) or torch.isinf(loss):
-                    nan_count += 1
-                    continue
-                loss.backward()
-                # Check gradients
-                bad_grad = False
-                for p in model.parameters():
-                    if p.grad is not None and (
-                        torch.isnan(p.grad).any() or torch.isinf(p.grad).any()
-                    ):
-                        bad_grad = True
-                        break
-                if bad_grad:
-                    nan_count += 1
-                    continue
-                torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
-                optimizer.step()
-            except RuntimeError:
-                nan_count += 1
-                continue
+            outputs, _, _ = train_batch(model, optimizer, criterion, X_batch, y_batch)
+            nan_count += int(outputs is None)
 
-        # Evaluate
-        model.eval()
-        with torch.no_grad():
-            try:
-                test_out = model(X_te_d)
-                if not (torch.isnan(test_out).any() or torch.isinf(test_out).any()):
-                    _, pred = test_out.max(1)
-                    acc = 100.0 * pred.eq(y_te_d).sum().item() / len(y_te_d)
-                    best_acc = max(best_acc, acc)
-            except RuntimeError:
-                pass
+        best_acc = max(best_acc, test_accuracy(model, X_te_d, y_te_d))
 
     is_stable = nan_count == 0
     return best_acc, is_stable, nan_count
@@ -1318,7 +1272,7 @@ RECOMMENDED WORKFLOW:
    >>> from spd_learn.functional.numerical import numerical_config
    >>> print(numerical_config.summary(torch.float32))
 
-3. Try training without regularization first:
+3. Train without regularization first:
    - The ReEig layer provides automatic protection
    - Raw data often contains more discriminative information
 

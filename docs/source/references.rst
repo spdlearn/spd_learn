@@ -253,6 +253,22 @@ For convenience, here are BibTeX entries for citing the main works:
         url={https://arxiv.org/abs/2504.18882},
   }
 
+   @article{congedo2026newlook,
+     title={A New Look at the {Riemannian} Manifold of Positive Definite Matrices},
+     author={Congedo, Marco and Bhatia, Rajendra and Bouchard, Florent},
+     journal={Transactions on Machine Learning Research},
+     month={December},
+     year={2026},
+     url={https://openreview.net/forum?id=txJmrkxLxk}
+   }
+
+   @misc{congedo2026chainrulesspd,
+     title={{ChainRulesSPD.jl}: Primal Functions and Backpropagation Rules for {Riemannian} Neural Networks on the {SPD} Manifold},
+     author={Congedo, Marco},
+     year={2026},
+     howpublished={\url{https://github.com/Marco-Congedo/ChainRulesSPD.jl}}
+   }
+
 
 
 ----

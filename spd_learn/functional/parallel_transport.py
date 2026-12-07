@@ -53,15 +53,14 @@ details on parallel transport and numerical approximation methods.
 from pyriemann.geometry.tangentspace import (
     transport_logchol,
     transport_logeuclid,
-    transport_riemann,
 )
 
-from .core import matrix_sqrt, matrix_sqrt_inv
-from .metrics.affine_invariant import exp_map_airm, log_map_airm
+from .gevd import _gevd_parallel_transport
+from .metrics.affine_invariant import airm_geometric_mean, exp_map_airm, log_map_airm
 from .utils import ensure_sym
 
 
-def parallel_transport_airm(v, p, q):
+def parallel_transport_airm(v, p, q, *, precond: bool = False):
     r"""Parallel transport of tangent vector under the Affine-Invariant metric.
 
     Transports a tangent vector :math:`V \in T_P \mathcal{M}` from the tangent
@@ -117,6 +116,9 @@ def parallel_transport_airm(v, p, q):
         Source point on SPD manifold, shape (..., n, n).
     q : torch.Tensor
         Target point on SPD manifold, shape (..., n, n).
+    precond : bool, default=False
+        If True, apply Jacobi diagonal congruence preconditioning before
+        Cholesky reduction (Appendix E.2 of :cite:p:`congedo2026newlook`).
 
     Returns
     -------
@@ -161,6 +163,8 @@ def parallel_transport_airm(v, p, q):
     - :cite:p:`pennec2006riemannian` for the Riemannian framework on SPD manifolds
     - :cite:p:`skovgaard1984riemannian` for the original derivation of AIRM transport
     - :cite:p:`yair2019parallel` for applications in domain adaptation
+    - :cite:p:`congedo2026newlook`, :cite:p:`congedo2026chainrulesspd` for the
+      single-GEVD forward pass and Proposition 3 backpropagation rule
 
     See Also
     --------
@@ -171,8 +175,7 @@ def parallel_transport_airm(v, p, q):
     :func:`~spd_learn.functional.airm_distance` : Distance under AIRM.
     :class:`~spd_learn.modules.SPDBatchNormMeanVar` : Uses parallel transport for centering.
     """
-    # Delegated to pyriemann (Array API, runs on torch tensors with autograd).
-    return transport_riemann(v, p, q)
+    return _gevd_parallel_transport(v, p, q, precond=precond)
 
 
 def parallel_transport_lem(v, p, q):
@@ -324,33 +327,6 @@ def parallel_transport_log_cholesky(v, p, q):
     return transport_logchol(v, p, q)
 
 
-def _geodesic_midpoint_airm(p, q):
-    r"""Compute the geodesic midpoint between p and q under AIRM.
-
-    The geodesic midpoint is:
-
-    .. math::
-
-        M = P^{1/2} (P^{-1/2} Q P^{-1/2})^{1/2} P^{1/2}
-
-    Parameters
-    ----------
-    p : torch.Tensor
-        First SPD matrix, shape (..., n, n).
-    q : torch.Tensor
-        Second SPD matrix, shape (..., n, n).
-
-    Returns
-    -------
-    torch.Tensor
-        Geodesic midpoint, shape (..., n, n).
-    """
-    p_sqrt, p_invsqrt = matrix_sqrt_inv.apply(p)
-    inner = p_invsqrt @ q @ p_invsqrt
-    inner_sqrt = matrix_sqrt.apply(inner)
-    return p_sqrt @ inner_sqrt @ p_sqrt
-
-
 def schild_ladder(v, p, q, n_steps=5):
     r"""Parallel transport via Schild's ladder approximation.
 
@@ -430,7 +406,7 @@ def schild_ladder(v, p, q, n_steps=5):
         x1 = exp_map_airm(current_p, current_v)
 
         # 2. Compute midpoint m between x1 and next_p
-        m = _geodesic_midpoint_airm(x1, next_p)
+        m = airm_geometric_mean(x1, next_p)
 
         # 3. Reflect current_p through m to get x2
         # x2 = exp_m(log_m(current_p)) with opposite sign
@@ -506,7 +482,7 @@ def pole_ladder(v, p, q):
     x1 = exp_map_airm(p, v)
 
     # 2. Compute geodesic midpoint M between P and Q (the "pole")
-    m = _geodesic_midpoint_airm(p, q)
+    m = airm_geometric_mean(p, q)
 
     # 3. Reflect x1 through M: x1' = exp_M(-log_M(x1))
     log_m_x1 = log_map_airm(m, x1)
@@ -577,7 +553,7 @@ def transport_tangent_vector(v, p, q, metric="airm", **kwargs):
     metric = metric.lower()
 
     if metric == "airm":
-        return parallel_transport_airm(v, p, q)
+        return parallel_transport_airm(v, p, q, precond=kwargs.get("precond", False))
     elif metric in ("lem", "log_euclidean", "log-euclidean"):
         return parallel_transport_lem(v, p, q)
     elif metric in ("log_cholesky", "log-cholesky", "lc"):

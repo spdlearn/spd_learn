@@ -1,0 +1,21 @@
+{% extends "!search.html" %}
+{% block scripts %}
+  {{ super() }}
+  <script>
+    // An exact paper title has one walkthrough. Topic searches use the full index.
+    if (typeof Search !== "undefined" && typeof Search._performSearch === "function") {
+      const searchAll = Search._performSearch;
+      const words = text => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+      Search._performSearch = (query, ...terms) => {
+        const results = searchAll(query, ...terms);
+        const title = words(query);
+        const paper = results.find(([doc, heading]) =>
+          doc.startsWith("generated/auto_examples/paper_reproductions/") &&
+          !doc.endsWith("/index") && !doc.endsWith("/sg_execution_times") &&
+          words(heading) === title
+        );
+        return paper ? [paper] : results;
+      };
+    }
+  </script>
+{% endblock %}

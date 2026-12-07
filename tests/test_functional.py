@@ -151,8 +151,8 @@ def test_clamp_eigvals():
     X.requires_grad_(True)
     assert gradcheck(safe_clamp_eigvals, (X, threshold))
 
-    # non-linear case (some eigenvalues are below the threshold)
-    s = torch.rand((nsamples, ndim), dtype=torch.double) * threshold
+    # Keep finite-difference perturbations clear of the kink on both sides.
+    s = (0.1 + 0.8 * torch.rand((nsamples, ndim), dtype=torch.double)) * threshold
     s[::2] += threshold
     X = U @ torch.diag_embed(s) @ U.transpose(-1, -2)
     assert not clamp_eigvals.apply(X, threshold).allclose(X)

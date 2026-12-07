@@ -6,9 +6,10 @@ from __future__ import annotations
 
 import os
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from types import ModuleType
 from typing import Any
 
 import torch
@@ -19,12 +20,18 @@ try:
 except ImportError:
     _hf_use_kernel_forward = None
 
-_UNSET: Any = object()
-_global_backend: Any = None
-_compiled_backend: Any = None
-_context_backend: ContextVar[Any] = ContextVar(
-    "spd_learn_spectral_backend", default=_UNSET
-)
+
+class _BackendState(ModuleType):
+    # Dynamo can guard a module attribute on versions that cannot trace ContextVar.get.
+    default: Any = None
+    override: ContextVar[Any] = ContextVar("spd_learn_spectral_backend")
+
+    @property
+    def active(self) -> Any:
+        return self.override.get(self.default)
+
+
+_state = _BackendState("spd_learn_spectral_backend")
 
 
 def use_kernel_forward_from_hub(layer_name: str):
@@ -54,37 +61,27 @@ def set_spectral_backend(backend: Any | None) -> Any:
         raise TypeError(
             f"Expected a backend object or None, got {type(backend).__name__}."
         )
-    global _global_backend, _compiled_backend
-    _global_backend = backend
-    if _context_backend.get() is _UNSET:
-        _compiled_backend = backend
+    _state.default = backend
     return backend
 
 
 def get_spectral_backend() -> Any:
     """Return the active spectral backend for the current context (or ``None``)."""
-    if torch.compiler.is_compiling():
-        return _compiled_backend
-    val = _context_backend.get()
-    return _global_backend if val is _UNSET else val
+    return _state.active
 
 
 @contextmanager
-def spectral_backend(backend: Any | None) -> Iterator[Any]:
+def spectral_backend(backend: Any | None) -> Generator[Any, None, None]:
     """Temporarily activate ``backend`` (or ``None`` for PyTorch default)."""
     if isinstance(backend, (str, bytes)):
         raise TypeError(
             f"Expected a backend object or None, got {type(backend).__name__}."
         )
-    global _compiled_backend
-    prev_compiled = _compiled_backend
-    token = _context_backend.set(backend)
-    _compiled_backend = backend
+    token = _state.override.set(backend)
     try:
         yield backend
     finally:
-        _context_backend.reset(token)
-        _compiled_backend = prev_compiled
+        _state.override.reset(token)
 
 
 def dispatch_spectral(op_name: str, *args: Any, **kwargs: Any) -> Any:

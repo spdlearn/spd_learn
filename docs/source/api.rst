@@ -136,6 +136,7 @@ under congruence transformations.
 
    airm_distance
    airm_geodesic
+   airm_geometric_mean
    exp_map_airm
    log_map_airm
    spd_egrad2rgrad
@@ -281,6 +282,25 @@ Distances between linear subspaces, computed from principal angles.
    grassmann_distance
 
 
+Representation Similarity (MSA)
+-------------------------------
+Geometry-aware similarity of neural representations through their SPD
+pullback metrics: the spectral-ratio and Hilbert distances and Metric
+Similarity Analysis :cite:p:`caycogajic2026geometry`. See
+:ref:`tutorial-msa-similarity`.
+
+.. autosummary::
+   :toctree: generated/similarity
+
+   spectral_ratio_distance
+   spectral_ratio_similarity
+   hilbert_distance
+   pullback_metric
+   msa_distance
+   msa_similarity
+   metric_similarity_analysis
+
+
 Fréchet Derivatives
 -------------------
 Directional (Fréchet) derivatives of the matrix logarithm and exponential,
@@ -329,14 +349,23 @@ Functional implementation of dropout specifically designed for SPD tensors.
 
 Autograd Helpers
 ----------------
-Custom forward and backward functions for operations like matrix eigen-decomposition,
-enabling gradient computation through these potentially complex steps.
+Custom forward and backward functions for spectral eigendecomposition,
+generalized eigendecomposition (GEVD), and cancellation-free Loewner matrices
+:cite:p:`congedo2026newlook`, :cite:p:`congedo2026chainrulesspd`.
 
 .. autosummary::
    :toctree: generated/autograd
 
    modeig_backward
    modeig_forward
+   gevd_phi
+   gevd_psi
+   loewner_exp
+   loewner_log
+   loewner_sqrt
+   loewner_inv_sqrt
+   loewner_power
+   loewner_generic
 
 
 Spectral Backends

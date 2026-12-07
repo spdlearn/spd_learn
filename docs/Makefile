@@ -21,6 +21,7 @@ help:
 	@echo "  html-noplot    Build HTML without running gallery examples (fast)"
 	@echo "  html-fast      Build HTML in parallel, no plots, minimal output"
 	@echo "  html-strict    Build HTML with warnings as errors (for CI)"
+	@echo "  html-strict-noplot  Build strict HTML without running examples"
 	@echo ""
 	@echo "Development targets:"
 	@echo "  livehtml       Start live-reload server (requires sphinx-autobuild)"
@@ -51,7 +52,8 @@ help:
 	@echo "  make html-strict              # CI-style build with strict warnings"
 
 .PHONY: help Makefile clean clean-html clean-gallery html html-noplot html-fast \
-        html-strict livehtml view linkcheck doctest coverage latexpdf text man
+        html-strict html-strict-noplot livehtml view linkcheck doctest coverage \
+        latexpdf text man
 
 # Standard HTML build (runs all examples)
 html:
@@ -74,7 +76,8 @@ html-strict:
 
 # Strict build without plots for faster CI checks
 html-strict-noplot:
-	@$(SPHINXBUILD) -M html "$(SOURCEDIR)" "$(BUILDDIR)" -W --keep-going \
+	@SPHINX_DISABLE_INTERSPHINX=1 $(SPHINXBUILD) -M html \
+		"$(SOURCEDIR)" "$(BUILDDIR)" -W --keep-going \
 		-D plot_gallery=0 $(SPHINXOPTS) $(O)
 
 # Live reload server for development (requires: pip install sphinx-autobuild)

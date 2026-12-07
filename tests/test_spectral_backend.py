@@ -7,6 +7,8 @@ from __future__ import annotations
 import sys
 import threading
 
+from contextvars import copy_context
+
 import pytest
 import torch
 
@@ -173,9 +175,11 @@ def test_eigh_eigvalsh_and_fused_upper_hooks():
             calls.append(("matrix_log_upper", preserve_norm, upper))
             return sym_to_upper(matrix_log.apply(mat), preserve_norm=preserve_norm)
 
+    expected_distance = airm_distance(x[0], x[1])
     with spectral_backend(EighOnlyBackend()):
+        assert_close(airm_distance(x[0], x[1]), expected_distance)
+        assert calls == [("eigh", "L")]
         assert_close(eigvalsh(x), torch.linalg.eigvalsh(x))
-        assert_close(airm_distance(x[0], x[1]), airm_distance(x[0], x[1]))
         assert_close(LogEig(upper=True)(x), sym_to_upper(matrix_log.apply(x)))
         assert_close(
             LogEig(upper=False, flatten=True)(x), matrix_log.apply(x).flatten(-2)
@@ -226,6 +230,7 @@ def test_reeig_thresholds_and_torch_compile_fullgraph():
     ref_default = sym_to_upper(matrix_exp.apply(matrix_log.apply(r_dyn(x))))
     assert_close(compiled(x), ref_default, atol=1e-5, rtol=1e-5)
 
+    default_context = copy_context()
     with spectral_backend(ScaleLogBackend()):
         out_custom = compiled(x)
         s, u = torch.linalg.eigh(r_dyn(x))
@@ -233,6 +238,9 @@ def test_reeig_thresholds_and_torch_compile_fullgraph():
             matrix_exp.apply((u * (2.0 * s.clamp_min(1e-5).log()).unsqueeze(-2)) @ u.mT)
         )
         assert_close(out_custom, ref_custom, atol=1e-5, rtol=1e-5)
+        assert_close(
+            default_context.run(compiled, x), ref_default, atol=1e-5, rtol=1e-5
+        )
 
     assert_close(compiled(x), ref_default, atol=1e-5, rtol=1e-5)
     assert matrix_sqrt_inv.apply(x)[0].shape == x.shape

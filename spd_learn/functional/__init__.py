@@ -17,8 +17,11 @@ pyriemann (>=0.12) is a core dependency, and its broader geometry toolkit is
 re-exported here so the full SPD/Riemannian API is available from a single
 namespace. The low-level matrix-function primitives ``logm``/``expm``/``sqrtm``/
 ``invsqrtm``/``powm`` are intentionally **not** re-exported: use spd_learn's
-numerically-stable :func:`matrix_log`/:func:`matrix_exp`/... instead, which keep
-gradients well-behaved near degenerate eigenvalues. ``ddlogm``/``ddexpm`` are
+numerically-stable :func:`matrix_log`/:func:`matrix_exp`/... instead, which
+support opt-in cancellation-free Loewner matrices via
+:class:`~spd_learn.functional.NumericalContext` alongside single-GEVD AIRM
+backpropagation rules from :cite:p:`congedo2026newlook` and
+``ChainRulesSPD.jl`` :cite:p:`congedo2026chainrulesspd`. ``ddlogm``/``ddexpm`` are
 likewise not re-exported under those names; use the equivalent thin wrappers
 :func:`frechet_derivative_log`/:func:`frechet_derivative_exp`.
 """
@@ -160,12 +163,22 @@ from .correlation import (
 from .covariance import covariance, cross_covariance, real_covariance, sample_covariance
 from .dropout import dropout_spd
 from .frechet import frechet_derivative_exp, frechet_derivative_log
+from .gevd import gevd_phi, gevd_psi
 from .graph import normalize_spd_adjacency, spd_graph_aggregate
 from .grassmann import grassmann_distance
+from .loewner import (
+    loewner_exp,
+    loewner_generic,
+    loewner_inv_sqrt,
+    loewner_log,
+    loewner_power,
+    loewner_sqrt,
+)
 from .metrics import (
     # AIRM metric
     airm_distance,
     airm_geodesic,
+    airm_geometric_mean,
     # Bures-Wasserstein metric
     bures_wasserstein_distance,
     bures_wasserstein_geodesic,
@@ -228,6 +241,15 @@ from .parallel_transport import (
 )
 from .regularize import ledoit_wolf, shrinkage_covariance, trace_normalization
 from .riemannian_pgd import spd_rpgd_attack
+from .similarity import (
+    hilbert_distance,
+    metric_similarity_analysis,
+    msa_distance,
+    msa_similarity,
+    pullback_metric,
+    spectral_ratio_distance,
+    spectral_ratio_similarity,
+)
 from .spdtransnet import (
     log_tokens_to_spd,
     spd_to_log_tokens,
@@ -258,6 +280,7 @@ __all__ = [
     # AIRM metric
     "airm_distance",
     "airm_geodesic",
+    "airm_geometric_mean",
     "exp_map_airm",
     "log_map_airm",
     # Log-Euclidean metric
@@ -316,9 +339,25 @@ __all__ = [
     # Frechet derivatives
     "frechet_derivative_log",
     "frechet_derivative_exp",
-    # Autograd utilities
+    # Autograd & GEVD / Loewner utilities
     "modeig_backward",
     "modeig_forward",
+    "gevd_phi",
+    "gevd_psi",
+    "loewner_exp",
+    "loewner_generic",
+    "loewner_inv_sqrt",
+    "loewner_log",
+    "loewner_power",
+    "loewner_sqrt",
+    # Representation similarity (MSA)
+    "spectral_ratio_distance",
+    "spectral_ratio_similarity",
+    "hilbert_distance",
+    "pullback_metric",
+    "msa_distance",
+    "msa_similarity",
+    "metric_similarity_analysis",
     # Kernel & spectral backend hooks
     "dispatch_spectral",
     "eigh",
