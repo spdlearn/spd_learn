@@ -228,3 +228,13 @@ def test_api_qualname():
     ) == ("spd_learn.modules.SPDBatchNormLie")
     assert seo.api_qualname("generated/auto_examples/index") is None
     assert seo.api_qualname("faq") is None
+
+
+def test_add_missing_alt():
+    body = '<img id="_anim_imgabc" src=""><img src="a.png" alt="kept">'
+    out = seo.add_missing_alt(body, 'BiMap "animation"')
+    assert (
+        '<img alt="BiMap &quot;animation&quot; (figure)" id="_anim_imgabc" src="">'
+        in out
+    )
+    assert '<img src="a.png" alt="kept">' in out

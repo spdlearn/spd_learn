@@ -192,6 +192,15 @@ def set_description(tags: str, desc: str) -> str:
     )
 
 
+_IMG_NO_ALT = re.compile(r"<img\b(?![^>]*\balt=)")
+
+
+def add_missing_alt(body: str, title: str) -> str:
+    """Give alt text to images that lack it (e.g. matplotlib jshtml animations)."""
+    alt = html.escape(f"{_plain(title)} (figure)")
+    return _IMG_NO_ALT.sub(f'<img alt="{alt}"', body)
+
+
 def api_qualname(pagename: str) -> str | None:
     last = pagename.rsplit("/", 1)[-1]
     return (
@@ -273,6 +282,8 @@ def _on_page(app, pagename, templatename, context, doctree):
     paper = papers.paper_for(qualname) if qualname else None
     tags = _describe(app, pagename, doctree, tags, paper)
     _retitle(pagename, context, paper)
+    if context.get("body"):
+        context["body"] = add_missing_alt(context["body"], context.get("title") or "")
     context["metatags"] = _structured_data(app, pagename, context, tags, paper)
 
 
