@@ -7,8 +7,20 @@ import pytest
 import torch
 
 from spd_learn.functional import matrix_exp, matrix_inv_sqrt, matrix_log, vec_to_sym
-from spd_learn.functional.batchnorm import karcher_mean_iteration
-from spd_learn.modules.batchnorm import SPDBatchNormMean, SPDBatchNormMeanVar
+from spd_learn.functional.batchnorm import (
+    karcher_mean_iteration,
+    tangent_space_variance,
+)
+from spd_learn.models import Green
+from spd_learn.modules import (
+    BatchReNorm,
+    SPDBatchNormBW,
+    SPDBatchNormCholesky,
+    SPDBatchNormHarmonic,
+    SPDBatchNormLie,
+    SPDBatchNormMean,
+    SPDBatchNormMeanVar,
+)
 
 
 @pytest.fixture()
@@ -37,9 +49,9 @@ def simulated_data():
     x_variance_expected = (
         matrix_log.apply(x_mean_invsq @ x @ x_mean_invsq)
         .square()
-        .sum(dim=(-1, -2), keepdim=True)
-        .squeeze(-1)
-    ).mean(dim=0, keepdim=True)
+        .sum(dim=(-1, -2))
+        .mean()
+    )
 
     return x, x_mean_expected, x_variance_expected
 
@@ -263,3 +275,148 @@ def test_spd_batch_norm_applies_assigned_bias(layer_class):
         output = layer(torch.eye(2, dtype=bias.dtype).unsqueeze(0))
 
     assert torch.allclose(output, bias)
+
+
+def _make_spd(shape, dtype=torch.float64, seed=0):
+    generator = torch.Generator().manual_seed(seed)
+    n = shape[-1]
+    a = torch.randn(*shape, generator=generator, dtype=dtype)
+    return a @ a.mT / n + 0.2 * torch.eye(n, dtype=dtype)
+
+
+@pytest.mark.parametrize("bi_out", [None, [4]])
+def test_green_state_dict_round_trip(bi_out):
+    """Trained Green checkpoints must reload into a fresh model with matching eval outputs."""
+    torch.manual_seed(0)
+    model = Green(n_outputs=2, n_chans=6, n_freqs_init=4, bi_out=bi_out)
+    x_train = torch.randn(4, 6, 128)
+    x_eval = torch.randn(3, 6, 128)
+
+    spd_dim = bi_out[-1] if bi_out is not None else 6
+    expected_feat_dim = 4 * (spd_dim * (spd_dim + 1) // 2)
+    renorm = model.proj[2]
+    assert renorm.running_mean.shape == (expected_feat_dim,)
+    ptr_before = renorm.running_mean.data_ptr()
+
+    model.train()
+    _ = model(x_train)
+    # Per-band running mean is flattened statically across wavelet frequencies and updated in place.
+    assert renorm.running_mean.shape == (expected_feat_dim,)
+    assert renorm.running_mean.data_ptr() == ptr_before
+
+    model.eval()
+    expected = model(x_eval).detach()
+
+    fresh = Green(n_outputs=2, n_chans=6, n_freqs_init=4, bi_out=bi_out)
+    fresh.load_state_dict(model.state_dict(), strict=True)
+    fresh.eval()
+    actual = fresh(x_eval).detach()
+
+    assert fresh.proj[2].running_mean.shape == renorm.running_mean.shape
+    assert torch.allclose(actual, expected)
+
+
+@pytest.mark.parametrize("shape", [(6, 5), (6, 3, 5)], ids=["2d", "3d"])
+def test_batchrenorm_static_shape_and_inplace_updates(shape):
+    """BatchReNorm keeps fixed (d,) running_mean updated in place across any leading dims."""
+    layer = BatchReNorm(num_features=5, momentum=0.5, renorm=True, dtype=torch.float64)
+    x1 = torch.randn(*shape, dtype=torch.float64)
+    x2 = torch.randn(*shape, dtype=torch.float64)
+
+    ptr_before = layer.running_mean.data_ptr()
+    mean_before = layer.running_mean.clone()
+    _ = layer(x1)
+    _ = layer(x2)
+
+    assert layer.running_mean.shape == (5,)
+    assert layer.running_mean.data_ptr() == ptr_before
+    assert not torch.allclose(layer.running_mean, mean_before)
+
+    layer.eval()
+    expected = layer(x2).detach()
+    fresh = BatchReNorm(num_features=5, momentum=0.5, renorm=True, dtype=torch.float64)
+    fresh.load_state_dict(layer.state_dict(), strict=True)
+    fresh.eval()
+    assert torch.allclose(fresh(x2).detach(), expected)
+
+
+@pytest.mark.parametrize(
+    "make_layer",
+    [
+        pytest.param(lambda n: SPDBatchNormMean(n, dtype=torch.float64), id="mean"),
+        pytest.param(
+            lambda n: SPDBatchNormMeanVar(n, dtype=torch.float64), id="meanvar"
+        ),
+        pytest.param(
+            lambda n: SPDBatchNormHarmonic(n, dtype=torch.float64), id="harmonic"
+        ),
+        pytest.param(
+            lambda n: SPDBatchNormBW(n, n_iter=1, dtype=torch.float64), id="bw"
+        ),
+        pytest.param(
+            lambda n: SPDBatchNormCholesky(n, dtype=torch.float64), id="cholesky"
+        ),
+        pytest.param(
+            lambda n: SPDBatchNormLie(n, metric="AIM", dtype=torch.float64),
+            id="lie-AIM",
+        ),
+        pytest.param(
+            lambda n: SPDBatchNormLie(n, metric="LEM", dtype=torch.float64),
+            id="lie-LEM",
+        ),
+        pytest.param(
+            lambda n: SPDBatchNormLie(n, metric="LCM", dtype=torch.float64),
+            id="lie-LCM",
+        ),
+    ],
+)
+@pytest.mark.parametrize("shape", [(4, 3, 3), (4, 2, 3, 3)], ids=["3d", "4d"])
+def test_spd_batchnorm_inplace_running_stats_and_checkpoint_roundtrip(
+    make_layer, shape
+):
+    """Training mutates fixed-shape running stats in place from step 0 and checkpoints reload cleanly."""
+    n = shape[-1]
+    layer = make_layer(n)
+    layer.train()
+    x1 = _make_spd(shape, seed=1)
+    x2 = _make_spd(shape, seed=2)
+
+    mean_ptr = layer.running_mean.data_ptr()
+    has_var = hasattr(layer, "running_var")
+    var_ptr = layer.running_var.data_ptr() if has_var else None
+    mean_before = layer.running_mean.clone()
+
+    _ = layer(x1)
+    _ = layer(x2)
+
+    assert layer.running_mean.shape == (1, n, n)
+    assert layer.running_mean.data_ptr() == mean_ptr
+    assert not torch.allclose(layer.running_mean, mean_before)
+    if has_var:
+        assert layer.running_var.data_ptr() == var_ptr
+
+    # Checkpoint round-trip into a fresh module
+    layer.eval()
+    expected = layer(x2).detach()
+    fresh = make_layer(n)
+    fresh.load_state_dict(layer.state_dict(), strict=True)
+    fresh.eval()
+    assert torch.allclose(fresh(x2).detach(), expected)
+
+
+@pytest.mark.parametrize("dtype", [torch.complex64, torch.complex128])
+def test_tangent_space_variance_complex_hermitian(dtype):
+    """Complex Hermitian tangent matrices must yield real non-negative Frobenius dispersion."""
+    v = torch.tensor(
+        [
+            [[1.0 + 0.0j, 5.0j], [-5.0j, 1.0 + 0.0j]],
+            [[-1.0 + 0.0j, -5.0j], [5.0j, -1.0 + 0.0j]],
+        ],
+        dtype=dtype,
+    )
+    mean_v = torch.zeros_like(v[:1])
+    var = tangent_space_variance(v, mean_v)
+    expected = torch.linalg.matrix_norm(v - mean_v, ord="fro").square().mean()
+
+    assert not var.is_complex()
+    assert torch.allclose(var, expected)
