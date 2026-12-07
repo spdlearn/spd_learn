@@ -977,10 +977,9 @@ for name, row in ref_distances.items():
 #    F(\eta)=\mathbb E_{X\sim p_\eta}
 #              \bigl[u_\eta(X)u_\eta(X)^\top\bigr].
 #
-# In a regular, identifiable family such as these, a positive definite
-# Fisher matrix gives a Riemannian metric. With it we can measure a
-# small change in the center or scale. First give both distributions
-# the same center :math:`\mu`.
+# In regular, identifiable models, a positive definite Fisher matrix
+# gives a Riemannian metric. Here it measures small changes in the
+# center or scale. First give both distributions the same center :math:`\mu`.
 # Call the Gaussian scale :math:`s>0` and set the Laplace scale
 # :math:`b=s` to match it. The first row and column below refer to
 # the center, the second to the scale.
@@ -1123,9 +1122,9 @@ plt.show()
 #
 # In Appendix A2.1 the authors describe plans to release their code.
 # For this reproduction we checked the distances against examples we
-# could work out by hand. We also checked which changes leave the
-# distances unchanged and whether the disk networks group by training
-# regime.
+# could work out by hand. We also checked that rotating the hidden
+# responses preserves the score and that the disk networks group by
+# training regime.
 #
 # .. seealso::
 #
