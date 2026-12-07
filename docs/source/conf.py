@@ -38,6 +38,7 @@ extensions = [
     "sphinxext.opengraph",  # SEO: Open Graph metadata for social previews
     "papers",  # papers.rst table: paper <-> class <-> example (_ext/papers.py)
     "seo",  # SEO: JSON-LD, API descriptions, llms-full.txt (_ext/seo.py)
+    "agents",  # Markdown mirrors + llms.txt models section (_ext/agents.py)
 ]
 
 # -- BibTeX configuration -----------------------------------------------------
@@ -171,7 +172,11 @@ mathjax3_config = {
 
 html_theme = "pydata_sphinx_theme"
 html_static_path = ["_static/"]
-html_css_files = ["custom.css"]
+html_css_files = [
+    # loaded as <link> (not CSS @import) so it does not block rendering
+    "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Source+Sans+3:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap",
+    "custom.css",
+]
 
 html_sidebars = {
     "api": [],
@@ -179,8 +184,8 @@ html_sidebars = {
     "user_guide": [],
 }
 
-html_logo = "_static/spd_learn.png"
-html_favicon = "_static/spd_learn.png"
+html_logo = "_static/spd_learn_256.png"
+html_favicon = "_static/favicon-96.png"  # multiple of 48 px (Google)
 
 # -- Project information -----------------------------------------------------
 from datetime import datetime, timezone
@@ -245,8 +250,8 @@ html_theme_options = {
     ],
     "logo": {
         "text": "<strong>SPD</strong> Learn",
-        "image_light": "_static/spd_learn.png",
-        "image_dark": "_static/spd_learn.png",
+        "image_light": "_static/spd_learn_256.png",
+        "image_dark": "_static/spd_learn_256.png",
         "alt_text": "SPD Learn Logo",
     },
     # Secondary sidebar items - includes Colab launcher for examples
@@ -269,6 +274,7 @@ html_context = {
     "github_user": github_user,
     "github_repo": github_repo,
     "github_version": github_version,
+    "default_mode": "auto",  # theme logs an error when empty
     "doc_path": "docs/source",
     # Colab launcher for Sphinx-Gallery examples (see _templates/sg_launcher_links.html)
     "colab_repo": f"{github_user}/{github_repo}",
@@ -366,10 +372,14 @@ html_extra_path = ["_extra"]
 
 # Point 8: Open Graph metadata for social media previews
 ogp_site_url = "https://spdlearn.org/"
-ogp_image = "https://spdlearn.org/_static/spd_learn.png"
+ogp_image = "https://spdlearn.org/_static/og-card.png"
 ogp_description_length = 200
 ogp_type = "website"
-ogp_custom_meta_tags = ['<meta name="twitter:card" content="summary" />']
+ogp_custom_meta_tags = [
+    '<meta name="twitter:card" content="summary_large_image" />',
+    '<meta property="og:image:width" content="1200" />',
+    '<meta property="og:image:height" content="630" />',
+]
 
 # Curated descriptions for gallery pages (Sphinx-Gallery output can't carry a
 # :og:description: field). Most-cited pages per Bing Copilot / search data.

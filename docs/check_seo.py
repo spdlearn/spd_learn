@@ -59,6 +59,14 @@ def _check_home(root: Path) -> list[str]:
         errors.append(f"index: no SoftwareSourceCode JSON-LD (found {types})")
     if not _meta(page, "name", "twitter:card"):
         errors.append("index: no twitter:card")
+    if "WebSite" not in types:
+        errors.append("index: no WebSite JSON-LD (site name in results)")
+    if page.count("<h1") != 1:
+        errors.append(f"index: expected one <h1>, found {page.count('<h1')}")
+    if ".gif" in page:
+        errors.append("index: references a GIF (use WebP)")
+    if re.search(r'<script src="[^"]*searchindex\.js"', page):
+        errors.append("index: searchindex.js loaded without defer (render-blocking)")
     return errors
 
 
@@ -96,6 +104,14 @@ def _check_files(root: Path) -> list[str]:
         errors.append("llms-full.txt lacks API content")
     if "llms-full.txt" not in (root / "llms.txt").read_text():
         errors.append("llms.txt does not link llms-full.txt")
+    llms = (root / "llms.txt").read_text()
+    if "## Models" not in llms or "spd_learn.models.SPDNet.html" not in llms:
+        errors.append("llms.txt lacks the generated Models section")
+    md = root / "generated" / "spd_learn.models.SPDNet.md"
+    if not md.exists() or "A Riemannian network" not in (root / MODEL_PAGE).read_text():
+        errors.append("missing Markdown mirror for the SPDNet page")
+    if 'type="text/markdown"' not in (root / "index.html").read_text():
+        errors.append("index.html lacks the Markdown alternate link")
     if (root / "_static" / "robots.txt").exists():
         errors.append("stale _static/robots.txt")
     if f"Sitemap: {SITE}sitemap.xml" not in (root / "robots.txt").read_text():

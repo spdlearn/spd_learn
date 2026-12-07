@@ -1,6 +1,5 @@
 /* Copyright (c) 2024-now SPD Learn Developers
  * SPDX-License-Identifier: BSD-3-Clause */
-@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Source+Sans+3:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap");
 
 /* --------------------------------------------------------------------------
    1. Global Variable & Typography Overrides
@@ -3663,7 +3662,7 @@ html[data-theme="dark"] .spd-cone-bg-left {
 .hf-section-divider-icon {
   width: 50px;
   height: 50px;
-  background-image: url('spd_cone_minimal_light.gif');
+  background-image: url('spd_cone_minimal_light.webp');
   background-size: contain;
   background-repeat: no-repeat;
   background-position: center;
@@ -3672,7 +3671,7 @@ html[data-theme="dark"] .spd-cone-bg-left {
 }
 
 html[data-theme="dark"] .hf-section-divider-icon {
-  background-image: url('spd_cone_minimal.gif');
+  background-image: url('spd_cone_minimal.webp');
 }
 
 .hf-section-divider-icon:hover {
@@ -3695,7 +3694,7 @@ html[data-theme="dark"] .hf-section-divider-icon {
   right: -50%;
   width: 100%;
   height: 100%;
-  background-image: url('spd_cone_minimal_light.gif');
+  background-image: url('spd_cone_minimal_light.webp');
   background-size: 80px 80px;
   background-repeat: no-repeat;
   background-position: center;
@@ -3707,7 +3706,7 @@ html[data-theme="dark"] .hf-section-divider-icon {
 
 html[data-theme="dark"] .hf-stat-card::before,
 html[data-theme="dark"] .hf-feature-card::before {
-  background-image: url('spd_cone_minimal.gif');
+  background-image: url('spd_cone_minimal.webp');
 }
 
 .hf-stat-card:hover::before,
@@ -3730,7 +3729,7 @@ html[data-theme="dark"] .hf-feature-card::before {
   transform: translateX(-50%);
   width: 120px;
   height: 120px;
-  background-image: url('spd_cone_minimal_light.gif');
+  background-image: url('spd_cone_minimal_light.webp');
   background-size: contain;
   background-repeat: no-repeat;
   background-position: center;
@@ -3739,7 +3738,7 @@ html[data-theme="dark"] .hf-feature-card::before {
 }
 
 html[data-theme="dark"] .bd-footer::before {
-  background-image: url('spd_cone_minimal.gif');
+  background-image: url('spd_cone_minimal.webp');
 }
 
 /* Animated loading state with cone */
@@ -3753,7 +3752,7 @@ html[data-theme="dark"] .bd-footer::before {
 .spd-loading-cone {
   width: 80px;
   height: 80px;
-  background-image: url('spd_cone_light.gif');
+  background-image: url('spd_cone_light.webp');
   background-size: contain;
   background-repeat: no-repeat;
   background-position: center;
@@ -3761,7 +3760,7 @@ html[data-theme="dark"] .bd-footer::before {
 }
 
 html[data-theme="dark"] .spd-loading-cone {
-  background-image: url('spd_cone_dark.gif');
+  background-image: url('spd_cone_dark.webp');
 }
 
 @keyframes pulse-cone {
@@ -3787,7 +3786,7 @@ html[data-theme="dark"] .spd-loading-cone {
   right: 8px;
   width: 24px;
   height: 24px;
-  background-image: url('spd_cone_minimal_light.gif');
+  background-image: url('spd_cone_minimal_light.webp');
   background-size: contain;
   background-repeat: no-repeat;
   opacity: 0;
@@ -3796,7 +3795,7 @@ html[data-theme="dark"] .spd-loading-cone {
 }
 
 html[data-theme="dark"] .highlight::after {
-  background-image: url('spd_cone_minimal.gif');
+  background-image: url('spd_cone_minimal.webp');
 }
 
 .highlight:hover::after {
@@ -3817,7 +3816,7 @@ html[data-theme="dark"] .highlight::after {
   transform: translateY(-50%);
   width: 200px;
   height: 200px;
-  background-image: url('spd_cone_light.gif');
+  background-image: url('spd_cone_light.webp');
   background-size: contain;
   background-repeat: no-repeat;
   background-position: center;
@@ -3827,7 +3826,7 @@ html[data-theme="dark"] .highlight::after {
 }
 
 html[data-theme="dark"] .hf-callout::before {
-  background-image: url('spd_cone_dark.gif');
+  background-image: url('spd_cone_dark.webp');
   opacity: 0.15;
   mix-blend-mode: screen;
 }
@@ -3841,7 +3840,7 @@ body[data-page="api"] .bd-article h2:first-of-type::before {
   height: 32px;
   margin-left: 12px;
   vertical-align: middle;
-  background-image: url('spd_cone_minimal_light.gif');
+  background-image: url('spd_cone_minimal_light.webp');
   background-size: contain;
   background-repeat: no-repeat;
   opacity: 0.5;
@@ -3849,7 +3848,7 @@ body[data-page="api"] .bd-article h2:first-of-type::before {
 
 html[data-theme="dark"] body[data-page="api"] .bd-article h1::after,
 html[data-theme="dark"] body[data-page="api"] .bd-article h2:first-of-type::before {
-  background-image: url('spd_cone_minimal.gif');
+  background-image: url('spd_cone_minimal.webp');
 }
 
 /* Responsive adjustments for cone decorations */
@@ -4847,4 +4846,19 @@ a.reference code.xref {
 a.reference:hover code.xref {
   color: var(--pst-color-link-hover);
   text-decoration: underline;
+}
+
+/* Accessibility: WCAG AA text contrast (>= 4.5:1, Lighthouse color-contrast) */
+html[data-theme="light"] {
+  --pst-color-link: #076476;
+}
+
+html[data-theme="light"] .hf-venue,
+html[data-theme="light"] .sd-tab-set.hf-getting-started-stepper .step-indicator {
+  color: var(--eegdash-primary-dark);
+}
+
+html[data-theme="light"] .sd-tab-set {
+  --sd-color-tabs-label-active: var(--eegdash-primary-dark);
+  --sd-color-tabs-label-hover: var(--eegdash-primary-dark);
 }

@@ -5,29 +5,15 @@
 
 .. raw:: html
 
-    <style type="text/css">
-    h1 {
-      position: absolute !important;
-      width: 1px !important;
-      height: 1px !important;
-      padding: 0 !important;
-      margin: -1px !important;
-      overflow: hidden !important;
-      clip: rect(0, 0, 0, 0) !important;
-      white-space: nowrap !important;
-      border: 0 !important;
-    }
-    </style>
-
     <!-- SPD Cone Background Animation -->
     <div class="spd-background-container">
       <div class="spd-cone-bg spd-cone-bg-right">
-        <img class="spd-cone-dark" src="_static/spd_cone_dark.gif" alt="" aria-hidden="true">
-        <img class="spd-cone-light" src="_static/spd_cone_light.gif" alt="" aria-hidden="true">
+        <img class="spd-cone-dark" src="_static/spd_cone_dark.webp" decoding="async" alt="" aria-hidden="true">
+        <img class="spd-cone-light" src="_static/spd_cone_light.webp" decoding="async" alt="" aria-hidden="true">
       </div>
       <div class="spd-cone-bg spd-cone-bg-left">
-        <img class="spd-cone-dark" src="_static/spd_cone_minimal.gif" alt="" aria-hidden="true">
-        <img class="spd-cone-light" src="_static/spd_cone_minimal_light.gif" alt="" aria-hidden="true">
+        <img class="spd-cone-dark" src="_static/spd_cone_minimal.webp" decoding="async" alt="" aria-hidden="true">
+        <img class="spd-cone-light" src="_static/spd_cone_minimal_light.webp" decoding="async" alt="" aria-hidden="true">
       </div>
     </div>
 
@@ -42,9 +28,9 @@
          .. grid-item::
             :class: hf-hero-copy hf-reveal hf-delay-1
 
-            .. rst-class:: hf-hero-title
+            .. raw:: html
 
-               Deep Learning on Symmetric Positive Definite Matrices
+               <h1 class="hf-hero-title">Deep Learning on Symmetric Positive Definite Matrices</h1>
 
             .. rst-class:: hf-hero-lede
 
@@ -208,7 +194,7 @@
          :link-type: doc
          :class-card: hf-dataset-card
 
-         .. image:: _static/models/spdnet.png
+         .. image:: _static/models/thumb/spdnet.webp
             :alt: SPDNet Architecture
             :class: sd-card-img-top
 
@@ -228,7 +214,7 @@
          :link-type: doc
          :class-card: hf-dataset-card
 
-         .. image:: _static/models/tensorcspnet.png
+         .. image:: _static/models/thumb/tensorcspnet.webp
             :alt: TensorCSPNet Architecture
             :class: sd-card-img-top
 
@@ -248,7 +234,7 @@
          :link-type: doc
          :class-card: hf-dataset-card
 
-         .. image:: _static/models/tsmnet.png
+         .. image:: _static/models/thumb/tsmnet.webp
             :alt: TSMNet Architecture
             :class: sd-card-img-top
 
@@ -268,7 +254,7 @@
          :link-type: doc
          :class-card: hf-dataset-card
 
-         .. image:: _static/models/matt.png
+         .. image:: _static/models/thumb/matt.webp
             :alt: MAtt Architecture
             :class: sd-card-img-top
 
@@ -288,7 +274,7 @@
          :link-type: doc
          :class-card: hf-dataset-card
 
-         .. image:: _static/models/phase_spdnet.png
+         .. image:: _static/models/thumb/phase_spdnet.webp
             :alt: PhaseSPDNet Architecture
             :class: sd-card-img-top
 
@@ -308,7 +294,7 @@
          :link-type: doc
          :class-card: hf-dataset-card
 
-         .. image:: _static/models/eegspdnet.jpeg
+         .. image:: _static/models/thumb/eegspdnet.webp
             :alt: EEGSPDNet Architecture
             :class: sd-card-img-top
 
@@ -328,7 +314,7 @@
          :link-type: doc
          :class-card: hf-dataset-card
 
-         .. image:: _static/models/green.png
+         .. image:: _static/models/thumb/green.webp
             :alt: Green Architecture
             :class: sd-card-img-top
 
@@ -633,12 +619,12 @@
              <img src="_static/support/cea_white.png" alt="CEA" class="logo-dark" style="height:  300px; width: auto;">
            </div>
            <div class="logo-item">
-             <img src="_static/support/paris_saclay_white.png" alt="Université Paris-Saclay" class="logo-light" style="height: 300px; width: auto;">
-             <img src="_static/support/paris_saclay_white.png" alt="Université Paris-Saclay" class="logo-dark" style="height: 300px; width: auto;">
+             <img src="_static/support/paris_saclay_white.webp" alt="Université Paris-Saclay" class="logo-light" style="height: 300px; width: auto;">
+             <img src="_static/support/paris_saclay_white.webp" alt="Université Paris-Saclay" class="logo-dark" style="height: 300px; width: auto;">
            </div>
            <div class="logo-item">
-             <img src="_static/support/atr_logo_white.png" alt="ATR" class="logo-light" style="height: 300px; width: auto;">
-             <img src="_static/support/atr_logo_dark.png" alt="ATR" class="logo-dark" style="height: 300px; width: auto;">
+             <img src="_static/support/atr_logo_white.webp" alt="ATR" class="logo-light" style="height: 300px; width: auto;">
+             <img src="_static/support/atr_logo_dark.webp" alt="ATR" class="logo-dark" style="height: 300px; width: auto;">
            </div>
            <div class="logo-item">
              <img src="_static/support/ucsd_dark.svg" alt="UC San Diego" class="logo-light" style="height: 300px; width: auto;">
