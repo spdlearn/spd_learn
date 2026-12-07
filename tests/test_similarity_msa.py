@@ -16,6 +16,8 @@ import pytest
 import torch
 
 from pyriemann.datasets import make_matrices
+from pyriemann.geometry.distance import distance_logeuclid, distance_riemann
+from pyriemann.geometry.tangentspace import upper
 
 from spd_learn.functional import (
     hilbert_distance,
@@ -26,6 +28,7 @@ from spd_learn.functional import (
     spectral_ratio_distance,
     spectral_ratio_similarity,
 )
+from spd_learn.models import SPDNet
 
 
 def _spd(n, seed, dtype=torch.float64):
@@ -125,9 +128,34 @@ def test_msa_weights_and_pluggable_distance():
     assert 0.0 < d_sr <= 1.0
     d_airm = metric_similarity_analysis(_plane, warped, pts, distance="airm").item()
     assert d_airm > 0.0
+    a, b = pullback_metric(_plane, pts), pullback_metric(warped, pts)
+    for name, fn in (("airm", distance_riemann), ("log_euclidean", distance_logeuclid)):
+        torch.testing.assert_close(
+            msa_distance(a, b, distance=fn), msa_distance(a, b, distance=name)
+        )
     w = torch.rand(16, generator=g, dtype=torch.float64)
     d_w = metric_similarity_analysis(_plane, warped, pts, weights=w).item()
     assert 0.0 < d_w <= 1.0
+
+
+def test_spdnet_sensor_powers_and_full_covariance():
+    points = torch.tensor([[-0.4, 0.4], [0.0, 0.0], [0.7, -0.2]], dtype=torch.float64)
+    model = SPDNet(input_type="cov", n_chans=2, subspacedim=2, n_outputs=2).double()
+    model.bimap.weight = points.new_tensor([[[2, -1], [1, 2]]]) / math.sqrt(5)
+
+    def output(p):
+        return model.bimap(torch.diag(p.exp())).squeeze(0)
+
+    # Each output power is a weighted sum of the two input powers.
+    power_terms = points.exp()[:, None, :] * points.new_tensor([[4, 1], [1, 4]]) / 5
+    jac = power_terms / power_terms.sum(-1, keepdim=True)
+    torch.testing.assert_close(
+        pullback_metric(lambda p: output(p).diag().log(), points), jac.mT @ jac
+    )
+    torch.testing.assert_close(
+        pullback_metric(lambda p: upper(output(p)), points),
+        torch.diag_embed((2 * points).exp()),
+    )
 
 
 def test_msa_rotations_pointwise_scaling_and_triangle():
@@ -178,7 +206,7 @@ def test_fisher_distance_depends_on_scale_correspondence():
 def test_tutorial_geodesics_map_to_straight_lines(monkeypatch):
     pytest.importorskip("matplotlib")
     monkeypatch.syspath_prepend(
-        str(Path(__file__).parents[1] / "examples" / "tutorials")
+        str(Path(__file__).parents[1] / "examples" / "paper_reproductions")
     )
     from msa_tutorial_utils import geodesic_mesh
 
@@ -189,8 +217,7 @@ def test_tutorial_geodesics_map_to_straight_lines(monkeypatch):
     assert len(paths) == 6
     for path in paths:
         torch.testing.assert_close(path[[0, -1]].abs().amax(1), weight.new_ones(2))
-        # The end segments are clipped to the input square after integration.
-        hidden = (path[1:-1] @ weight.mT + bias).tanh()
+        hidden = (path @ weight.mT + bias).tanh()
         spread = torch.linalg.svdvals(hidden - hidden.mean(0))
         assert spread[0] > 1
         assert spread[1] < 1e-6

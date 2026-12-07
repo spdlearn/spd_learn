@@ -29,6 +29,8 @@ from matplotlib.colors import LogNorm
 from matplotlib.lines import Line2D
 from matplotlib.patches import Circle, Rectangle
 from matplotlib.ticker import NullLocator, ScalarFormatter
+from scipy.integrate import solve_ivp
+from sklearn.decomposition import PCA
 
 from spd_learn.functional import (
     airm_distance,
@@ -64,6 +66,14 @@ def sheet_map(p, mode, amount):
     )
 
 
+def _triangle_outline(points):
+    corners = points.new_tensor(_TRIANGLE)
+    t = torch.linspace(0, 1, 32, dtype=points.dtype, device=points.device)
+    return torch.lerp(
+        corners[:, None], corners.roll(-1, 0)[:, None], t[None, :, None]
+    ).reshape(-1, 2)
+
+
 def plot_sheets(points, embeddings, cka, msa):
     """Trace a material triangle on three embedded sheets and compare the scores."""
     fig = plt.figure(figsize=(10.4, 3.05))
@@ -83,68 +93,41 @@ def plot_sheets(points, embeddings, cka, msa):
     sheets.texts[0].set_x(-0.055)
     sheets.set_axis_off()
     sheets.set_title("The same triangle on three sheets", loc="left", pad=10)
-    sheets.set(xlim=(0, 3), ylim=(0, 1))
-
-    # Sort the visible faces in the orthographic view, including the far side of the roll.
-    grid = points.reshape(len(torch.unique(points[:, 0])), -1, 2)[::2, ::2]
-    corners = points.new_tensor(_TRIANGLE)
-    t = torch.linspace(0, 1, 32, dtype=points.dtype, device=points.device)
-    edges = torch.lerp(corners[:, None], corners.roll(-1, 0)[:, None], t[None, :, None])
-    cells = torch.stack(
-        (grid[:-1, :-1], grid[1:, :-1], grid[1:, 1:], grid[:-1, 1:]), dim=2
-    ).reshape(-1, 4, 2)
-    fine = torch.linspace(0, 1, 9, dtype=points.dtype, device=points.device)[:-1]
-    boundaries = torch.lerp(
-        cells[:, :, None], cells.roll(-1, 1)[:, :, None], fine[None, None, :, None]
-    ).flatten(1, 2)
-    cameras = [(0.38, -0.67, 0.64), (-0.67, -0.65, -0.40), (0.38, -0.67, 0.64)]
+    grid = points.reshape(len(torch.unique(points[:, 0])), -1, 2)
+    triangle = _triangle_outline(points)
     for i, (embed, name, view) in enumerate(
-        zip(embeddings, ("Plane", "Rolled", "Warped"), cameras)
+        zip(
+            embeddings,
+            ("Original", "Rolled", "Stretched"),
+            ((40, -60), (-23, -136), (40, -60)),
+        )
     ):
-        ax = sheets.inset_axes([i / 3, 0.02, 1 / 3, 0.94])
-        eye = np.asarray(view) / np.linalg.norm(view)
-        right = np.cross([0, 0, 1], eye)
-        right /= np.linalg.norm(right)
-        camera = np.stack([right, np.cross(eye, right), eye], axis=1)
-        faces = embed(boundaries).detach().numpy() @ camera
-        quads = faces[:, :: len(fine)]
-        normals = np.cross(quads[:, 1] - quads[:, 0], quads[:, 3] - quads[:, 0])
-        normals /= np.linalg.norm(normals, axis=1, keepdims=True)
-        tone = (
-            0.28 + 0.18 * (1 - abs(normals[:, 2])) + 0.10 * (1 - cells[:, 0, 1].numpy())
+        ax = sheets.inset_axes(
+            [i / 3, 0.05, 1 / 3, 0.94],
+            projection="3d",
+            proj_type="ortho",
+            computed_zorder=False,
         )
-        if name == "Rolled":
-            tone += 0.20 * (normals[:, 2] > 0)
-        order = np.argsort(quads[:, :, 2].mean(axis=1))
-        ax.add_collection(
-            PolyCollection(
-                faces[order, :, :2],
-                facecolors=plt.cm.Blues(tone[order]),
-                edgecolors="white",
-                linewidths=0.55,
-            )
+        xyz = embed(grid).detach().numpy()
+        ax.plot_surface(
+            *xyz.transpose(2, 0, 1),
+            rstride=2,
+            cstride=2,
+            color="#80bada",
+            shade=name == "Rolled",
+            edgecolor="white",
+            linewidth=0.55,
+            zorder=1,
         )
-        if name == "Rolled":
-            rim = torch.stack(
-                (
-                    torch.linspace(-1, 1, 100, dtype=points.dtype),
-                    -torch.ones(100, dtype=points.dtype),
-                ),
-                dim=1,
-            )
-            ax.plot(
-                *(embed(rim).detach().numpy() @ camera)[:, :2].T, color=SPD_BLUE, lw=1.2
-            )
-        border = (embed(edges).reshape(-1, 3).detach().numpy() @ camera)[:, :2]
-        ax.plot(*border.T, color="white", lw=3.5)
-        ax.plot(*border.T, color=SPD_INK, lw=1.9)
-        ax.plot(*border[0], "o", color=SPD_ORANGE, mec=SPD_INK, mew=0.7, ms=5)
-        du, dv = torch.func.jacrev(embed)(corners[0]).mT
-        angle = torch.rad2deg(torch.acos((du @ dv) / (du.norm() * dv.norm())))
-        ax.set_aspect("equal")
-        ax.autoscale_view()
-        ax.margins(0.035)
+        border = embed(triangle).detach().numpy()
+        ax.plot(*border.T, color="white", lw=3.5, zorder=2)
+        ax.plot(*border.T, color=SPD_INK, lw=1.9, zorder=3)
+        ax.plot(*border[0], "o", color=SPD_ORANGE, mec=SPD_INK, mew=0.7, ms=5, zorder=4)
+        ax.view_init(*view)
+        ax.set_box_aspect(np.maximum(np.ptp(xyz, axis=(0, 1)), 0.04), zoom=1.22)
         ax.set_axis_off()
+        du, dv = torch.func.jacrev(embed)(triangle[0]).mT
+        angle = torch.rad2deg(torch.acos((du @ dv) / (du.norm() * dv.norm())))
         sheets.text(
             (i + 0.5) / 3,
             0.01,
@@ -156,12 +139,12 @@ def plot_sheets(points, embeddings, cka, msa):
         )
 
     plot_grouped_bars(
-        ["Plane–roll", "Plane–warp"],
+        ["Rolled", "Stretched"],
         [
             {"label": "CKA", "values": cka, "color": SPD_BLUE, "alpha": 0.75},
             {"label": "MSA", "values": msa, "color": SPD_ORANGE},
         ],
-        panel_title="Similarity to the plane",
+        panel_title="Match to the original",
         ylabel="Similarity",
         ax=bars,
     )
@@ -176,23 +159,20 @@ def plot_sheets(points, embeddings, cka, msa):
             color=SPD_INK,
             fontsize=9.2,
         )
-        for bar in container:
-            bars.text(
-                bar.get_x() + bar.get_width() / 2,
-                0.06,
-                container.get_label(),
-                color=SPD_INK,
-                ha="center",
-                va="bottom",
-                fontsize=9.2,
-            )
+        bars.bar_label(
+            container,
+            labels=[container.get_label()] * len(container),
+            label_type="center",
+            color=SPD_INK,
+            fontsize=9.2,
+        )
     return fig
 
 
 def plot_pullback(points, mapping, marked, jacobian, field):
     """Map two input tangents and display stretches in their original coordinates."""
     fig, axes = plt.subplots(1, 3, figsize=(10.4, 3.35))
-    fig.subplots_adjust(left=0.065, right=0.915, top=0.83, bottom=0.19, wspace=0.37)
+    fig.subplots_adjust(left=0.065, right=0.90, top=0.83, bottom=0.19, wspace=0.37)
     style_axes(axes, panel_letters=("A", "B", "C"), grid_axis="none")
     n = len(torch.unique(points[:, 0]))
     grid = points.reshape(n, -1, 2)
@@ -268,24 +248,25 @@ def plot_pullback(points, mapping, marked, jacobian, field):
     )
     areas = np.sqrt(np.linalg.det(metrics))
     glyphs.set_array(areas)
-    upper_area = np.ceil(2 * areas.max()) / 2
-    glyphs.set_clim(0, upper_area)
+    glyphs.set_clim(0, areas.max())
     ax.add_collection(glyphs)
     ax.plot(*marked.detach().numpy(), "o", color=SPD_INK, mec="white", ms=5.7, mew=0.8)
     marked_area = abs(np.linalg.det(jacobian.detach().numpy()))
     ax.annotate(
         f"{marked_area:.2f}×",
         marked,
-        xytext=(-6, 11),
+        xytext=(5, 15),
         textcoords="offset points",
         ha="right",
         va="bottom",
         fontsize=9.2,
+        bbox={"facecolor": "white", "edgecolor": "none", "pad": 0.5},
         arrowprops={"arrowstyle": "-", "color": SPD_INK, "lw": 0.8},
     )
     ax.set(xlabel=r"$u$", ylabel=r"$v$")
     for ax, title in zip(
-        axes, ("Input tangents", "Pushed-forward tangents", "Local stretches")
+        axes,
+        ("Input sensor powers (log)", "SPDNet output powers (log)", "Local stretches"),
     ):
         ax.set(
             aspect="equal",
@@ -295,8 +276,12 @@ def plot_pullback(points, mapping, marked, jacobian, field):
             yticks=[-1, 0, 1],
         )
         ax.set_title(title, loc="left", pad=10)
-    colorbar = fig.colorbar(glyphs, cax=axes[2].inset_axes([1.08, 0.03, 0.043, 0.94]))
-    colorbar.set_ticks(np.linspace(0, upper_area, 4))
+    colorbar = fig.colorbar(
+        glyphs,
+        cax=axes[2].inset_axes([1.08, 0.03, 0.043, 0.94]),
+        ticks=np.linspace(0, areas.max(), 4),
+        format="{x:.1f}",
+    )
     colorbar.set_label(r"Area factor $\sqrt{\det G}$")
     return fig
 
@@ -368,13 +353,26 @@ def plot_spectral(
     colorbar.set_label(r"Similarity $1-d_{\mathrm{SR}}$")
     colorbar.outline.set_visible(False)
 
-    colors = (SPD_ORANGE, SPD_PURPLE, SPD_BLUE, SPD_GREY)
-    patterns = ("-", "--", "-.", ":")
-    labels = ("Spectral ratio", "Hilbert", "AIRM", "Pure scaling")
-    series = [
-        dict(y=np.asarray(slice_distances[label]), color=color, ls=ls)
-        for label, color, ls in zip(labels, colors, patterns)
-    ]
+    series = []
+    for name, color, ls in (
+        ("Spectral ratio", SPD_ORANGE, "-"),
+        ("Hilbert", SPD_PURPLE, "--"),
+        ("AIRM", SPD_BLUE, "-."),
+        ("Pure scaling", SPD_GREY, ":"),
+    ):
+        values = np.asarray(slice_distances[name])
+        series.append(
+            dict(
+                y=values,
+                color=color,
+                ls=ls,
+                direct_label={
+                    "text": "SR · pure scaling" if name == "Pure scaling" else name,
+                    "x": stretches[-1],
+                    "y": values[-1],
+                },
+            )
+        )
     plot_series_comparison(
         stretches,
         series,
@@ -390,17 +388,6 @@ def plot_spectral(
     sweep.set_yticks([0, 2, 4])
     sweep.axhline(1, color=SPD_GREY, ls=(0, (2, 4)), lw=0.8)
     sweep.text(1.04, 1.05, "SR limit 1", va="bottom", fontsize=9.2)
-    for label in labels:
-        endpoint = np.asarray(slice_distances[label])[-1]
-        line_label = "SR · pure scaling" if label == "Pure scaling" else label
-        sweep.annotate(
-            line_label,
-            (stretches[-1], endpoint),
-            xytext=(5, 0),
-            textcoords="offset points",
-            va="center",
-            fontsize=9,
-        )
 
     middle.set_title("Fixed extremes, moving middle", loc="left", pad=8)
     middle.set(
@@ -537,84 +524,48 @@ def plot_fisher(scales, gaussian, laplace, fisher_sr, fisher_h, matched_sr):
     return fig
 
 
-class DiskNet(torch.nn.Module):
-    """A five-sector classifier with a prescribed hidden-weight scale."""
-
-    def __init__(self, embedding, hidden_width, n_classes, sigma, seed):
-        super().__init__()
-        g = torch.Generator().manual_seed(seed)
-        self.register_buffer("Q", embedding)
-        n_inputs = embedding.shape[0]
-        self.W1 = torch.nn.Parameter(
-            torch.randn(hidden_width, n_inputs, generator=g) * (sigma / n_inputs**0.5)
-        )
-        self.b = torch.nn.Parameter(torch.zeros(hidden_width))
-        self.W2 = torch.nn.Parameter(
-            torch.randn(n_classes, hidden_width, generator=g) * 0.1
-        )
-
-    def hidden(self, p):
-        return ((p @ self.Q.mT) @ self.W1.mT + self.b).tanh()
-
-    def forward(self, p):
-        return self.hidden(p) @ self.W2.mT
-
-
-@torch.no_grad()
 def geodesic_mesh(weight, bias):
-    """Shoot six geodesics of the hidden tanh map to the edges of the input square.
+    """Trace six geodesics of the trained tanh layer, stopping at the square's edge."""
+    w = weight.detach().cpu().double().numpy()
+    b = bias.detach().cpu().double().numpy()
 
-    Integrate the geodesic equation by fourth-order Runge–Kutta in both
-    directions from three points on each midline. Clip the last step at the
-    boundary. The weights must have two linearly independent columns.
-    """
-
-    def flow(state):
-        p, v = state
-        h = (p @ weight.mT + bias).tanh()
-        slope = 1 - h.square()
-        jac = slope[..., None] * weight
+    def flow(t, state):
+        p, v = state[:2], state[2:]
+        h = np.tanh(w @ p + b)
+        slope = 1 - h**2
+        jac = slope[:, None] * w
         # Zero tangential acceleration gives (JᵀJ)p″ = −Jᵀ Hess(h)[v,v].
-        curvature = -2 * h * slope * (v @ weight.mT).square()
-        rhs = -jac.mT @ curvature.unsqueeze(-1)
-        acceleration = torch.linalg.solve(jac.mT @ jac, rhs).squeeze(-1)
-        return torch.stack((v, acceleration))
+        curvature = -2 * h * slope * (w @ v) ** 2
+        acceleration = np.linalg.solve(jac.T @ jac, -jac.T @ curvature)
+        return np.concatenate((v, acceleration))
 
-    directions = torch.eye(
-        2, dtype=weight.dtype, device=weight.device
-    ).repeat_interleave(3, dim=0)
-    starts = (
-        directions.flip(1) * weight.new_tensor([-0.55, 0.0, 0.55]).repeat(2)[:, None]
-    )
-    state = torch.stack((starts.repeat(2, 1), torch.cat((-directions, directions))))
-    points = [state[0]]
-    lengths = torch.ones(len(state[0]), dtype=torch.long, device=weight.device)
-    active = lengths.bool()
-    step = 1 / 96
-    for _ in range(360):
-        k1 = flow(state)
-        k2 = flow(state + step * k1 / 2)
-        k3 = flow(state + step * k2 / 2)
-        k4 = flow(state + step * k3)
-        state = state + step * (k1 + 2 * k2 + 2 * k3 + k4) / 6
-        new, velocity = state
-        delta = new - points[-1]
-        crossed = (new.abs() >= 1) & active[:, None]
-        fraction = torch.where(crossed, (new.sign() - points[-1]) / delta, 1.0)
-        points.append(points[-1] + fraction.amin(dim=1, keepdim=True) * delta)
-        lengths += active
-        active = active & ~crossed.any(dim=1)
-        if not active.any():
-            break
-        state = torch.stack((points[-1], velocity * active[:, None]))
-    else:
-        raise RuntimeError("Geodesic did not reach the edge of the input square.")
+    def edge(t, state):
+        return 1 - np.max(np.abs(state[:2]))
 
-    paths = [ray[:n] for ray, n in zip(torch.stack(points, dim=1), lengths)]
-    return [
-        torch.cat((back.flip(0), front[1:]))
-        for back, front in zip(paths[:6], paths[6:])
-    ]
+    edge.terminal = True
+    paths = []
+    for direction in np.eye(2):
+        for offset in (-0.55, 0, 0.55):
+            start = offset * direction[::-1]
+            halves = []
+            for velocity in (-direction, direction):
+                solution = solve_ivp(
+                    flow,
+                    (0, 4),
+                    np.r_[start, velocity],
+                    events=edge,
+                    rtol=1e-8,
+                    atol=1e-10,
+                    max_step=0.04,
+                )
+                if solution.status != 1:
+                    raise RuntimeError(
+                        "Geodesic did not reach the edge of the input square."
+                    )
+                halves.append(solution.y[:2].T)
+            back, front = halves
+            paths.append(weight.new_tensor(np.concatenate((back[::-1], front[1:]))))
+    return paths
 
 
 def plot_regime_fields(
@@ -624,15 +575,8 @@ def plot_regime_fields(
     points = np.asarray(points)
     coords = np.unique(points[:, 0])
     n = len(coords)
-    hidden = np.asarray(activations)
-    mean = hidden[0].mean(axis=0)
-    _, _, directions = np.linalg.svd(hidden[0] - mean, full_matrices=False)
-    basis = directions[:2].T
-
-    def project(values):
-        return np.einsum("...j,jk->...k", np.asarray(values) - mean, basis)
-
-    projected = project(hidden).reshape(2, n, n, 2)
+    pca = PCA(n_components=2, svd_solver="full").fit(activations[0])
+    projected = np.stack([pca.transform(x).reshape(n, n, 2) for x in activations])
     limit = 1.05 * np.max(np.abs(projected))
     fig = plt.figure(figsize=(10.5, 6.1))
     gs = fig.add_gridspec(
@@ -662,9 +606,9 @@ def plot_regime_fields(
             for line in lines[::2]:
                 ax.plot(*line.T, color=SPD_MUTED, lw=0.65, alpha=0.48)
         for path in paths:
-            ax.plot(*project(path).T, color=color, lw=1.45)
+            ax.plot(*pca.transform(path).T, color=color, lw=1.45)
         ax.scatter(
-            *project(sites).T,
+            *pca.transform(sites).T,
             marker="D",
             s=24,
             color=SPD_INK,
@@ -790,31 +734,20 @@ def plot_regime_fields(
         linewidth=1.2,
         zorder=4,
     )
-    distance_ax.annotate(
-        f"Peak {values[k]:.2f}",
-        xy=points[k],
-        xytext=(-0.99, 1.0),
-        size=9.5,
-        weight="bold",
-        ha="left",
-        arrowprops={"arrowstyle": "-", "color": SPD_INK, "lw": 0.9},
-    )
     origin = np.argmin(np.linalg.norm(points, axis=1))
-    distance_ax.annotate(
-        f"Centre {values[origin]:.2f}",
-        xy=points[origin],
-        xytext=(-0.47, 0.18),
-        fontsize=9.3,
-        arrowprops={"arrowstyle": "-", "color": SPD_INK, "lw": 0.7},
-    )
-    distance_ax.annotate(
-        "Sector boundary",
-        xy=(0.27, -0.83),
-        xytext=(1, -1.0),
-        size=9.3,
-        ha="right",
-        arrowprops={"arrowstyle": "-", "color": SPD_INK, "lw": 0.7},
-    )
+    for label, location, text_at, align in (
+        (f"Peak {values[k]:.2f}", points[k], (-0.99, 1.0), "left"),
+        (f"Centre {values[origin]:.2f}", points[origin], (-0.47, 0.18), "left"),
+        ("Sector boundary", (0.27, -0.83), (1, -1.0), "right"),
+    ):
+        distance_ax.annotate(
+            label,
+            location,
+            xytext=text_at,
+            ha=align,
+            fontsize=9.3,
+            arrowprops={"arrowstyle": "-", "color": SPD_INK, "lw": 0.7},
+        )
     distance_ax.set_title("Rich–lazy distance", loc="left")
     distance_ax.set(
         aspect="equal",
@@ -1042,12 +975,8 @@ def interactive_sheet_widget(points):
     mesh = torch.stack(torch.meshgrid(axis, axis, indexing="ij"), dim=-1)
     edges = mesh[[0, -1, -1, 0], [0, 0, -1, -1]]
     outline = _closed_svg_path(_project_widget_sheet(sheet_map(edges, "bend", 0)))
-    corners = points.new_tensor(_TRIANGLE)
-    t = torch.linspace(0, 1, 17, dtype=points.dtype, device=points.device)[:, None]
-    perimeter = torch.cat(
-        [torch.lerp(a, b, t) for a, b in zip(corners, corners.roll(-1, 0))]
-    )
-    locations = torch.cat((points, corners[:1]))
+    perimeter = _triangle_outline(points)
+    locations = torch.cat((points, perimeter[:1]))
     frames = {}
     for name, mode in [("Bend", "bend"), ("Widen", "warp")]:
         frames[name] = []

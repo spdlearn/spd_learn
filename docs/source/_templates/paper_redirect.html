@@ -1,0 +1,13 @@
+{% set target = pathto("generated/auto_examples/paper_reproductions/" ~ pagename.split("/")[-1]) %}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Paper Reproductions | SPD Learn</title>
+    <link rel="canonical" href="{{ target }}">
+    <meta name="robots" content="noindex, follow">
+    <script>location.replace({{ target | tojson }} + location.search + location.hash);</script>
+    <meta http-equiv="refresh" content="0; url={{ target }}">
+  </head>
+  <body><a href="{{ target }}">Read the paper reproduction in SPD Learn</a></body>
+</html>

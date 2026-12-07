@@ -41,34 +41,36 @@ similarity analysis (MSA)**. Their starting example uses graph paper
    :func:`~spd_learn.functional.pullback_metric` ·
    :func:`~spd_learn.functional.metric_similarity_analysis`
 
-1. Two ways of measuring a sheet give opposite answers
-------------------------------------------------------
+.. meta::
+   :description: Work through Cayco-Gajic and Pellegrino's metric similarity analysis with SPD Learn. Compare what two neural networks learn from the same inputs.
 
-Draw a line between two dots on a sheet of paper. Roll up the paper.
-The dots can come closer together. The line you drew is still just
-as long.
+1. Rolling the paper keeps a right angle
+----------------------------------------
 
-Now look at the third sheet in Figure 1. It lies flat. Its grid is
-wider at the top and bottom than in the middle. At the marked dot,
-two lines used to meet at a square corner (90°). Now they meet at 49°.
+Draw a triangle with a square corner on a sheet of graph paper.
+Roll the paper into a tube. Two edges of the paper come closer
+together. The corner you drew is still a right angle.
 
-The bars compare the same 441 dots in two ways.
+Find the same corner on the last sheet in Figure 1. This sheet
+lies flat. Someone has pulled its top and bottom rows wider.
+The corner has narrowed from 90° to 49°.
 
-- **Look at where the dots sit.** Linear centered kernel alignment
-  (CKA) compares their positions in space. The paper calls this the
-  *extrinsic* view.
-- **Follow the grid on the paper.** MSA checks whether a small step
-  stretches more in one direction than in another. This is the
-  *intrinsic* view.
+Each bar compares one changed sheet with the original, using the same
+441 dots. A score of 1 means the sheets match on that measure.
 
-A score of 1 means a perfect match for that measure.
+- Where do the dots sit in space? Linear centered kernel alignment
+  (CKA) compares their layout. The two flat sheets score closest.
+  The paper calls this the *extrinsic* view.
+- What happens if you take a tiny step along the paper? MSA checks
+  whether one direction stretches more than another. The roll gets a
+  perfect score. This is the *intrinsic* view.
 
 .. dropdown:: How the code bends, stretches and scores the sheets
 
-   Let :math:`u` say how far across the paper a dot sits and :math:`v`
-   how far up, each between −1 and 1. A shape assigns the dot a position
-   in the room. The bend control sets the curvature :math:`k=3t`.
-   The stretch control sets the widening :math:`t`, from 0 to 1.
+   The numbers :math:`u` and :math:`v` locate a dot across and up the
+   flat sheet. Both run from −1 to 1. The slider setting :math:`t`
+   runs from 0 to 1. These formulas tell the code where to put
+   each dot after you move the slider. For the roll, :math:`k=3t`.
 
    .. math::
 
@@ -88,8 +90,9 @@ A score of 1 means a perfect match for that measure.
    two tables, :math:`X` and :math:`Y`. Subtract the mean of each column
    first. The symbol :math:`\|\cdot\|_F` means to square every entry,
    add the squares and take the square root.
+
    At each dot, measure the same tiny step on both sheets and divide
-   the two lengths. Try all directions. Call the smallest ratio
+   the two lengths. Compare all directions. Call the smallest ratio
    :math:`a_p` and the largest :math:`b_p`. MSA averages the fraction
    :math:`a_p/b_p` over the dots. Section 2 shows how to get those
    lengths from a layer.
@@ -113,6 +116,8 @@ import msa_tutorial_utils as demo
 import torch
 
 from gevd_tutorial_utils import enable_style
+from pyriemann.geometry.distance import distance_logeuclid, distance_riemann
+from pyriemann.geometry.tangentspace import upper
 
 import spd_learn.functional as spd
 
@@ -132,7 +137,7 @@ msa = [
     1 - spd.metric_similarity_analysis(plane, shape, points).item()
     for shape in (roll, warp)
 ]
-for name, a, b in zip(("Plane–roll", "Plane–warp"), cka, msa):
+for name, a, b in zip(("Original vs. rolled", "Original vs. stretched"), cka, msa):
     print(f"{name}   linear CKA {a:.3f}   MSA similarity {b:.3f}")
 
 ######################################################################
@@ -145,26 +150,25 @@ plt.show()
 
 ######################################################################
 # `Figure 1 <../../../_images/sphx_glr_tutorial_07_msa_similarity_001.png>`__.
-# Follow the dot. Its corner measures 90° on the flat
-# sheet, 90° on the roll and 49° on the stretched sheet. Compare the
-# bars on the right. Linear CKA ranks the two flat sheets closer
-# (0.916 versus 0.755). MSA gives the roll 1.000 and the flat stretch
-# 0.618. A single corner lets us see the change. The scores use every
-# dot on the grid.
+# The dot marks the same corner on all three sheets. Read the bars
+# on the right in pairs. CKA gives the rolled sheet 0.755 and the
+# stretched sheet 0.916. MSA gives them 1.000 and 0.618.
 #
-# Why compare the positions at all? In neuroscience, two recordings
-# rarely contain the same individual neurons. In 2008, Kriegeskorte
-# and colleagues used **representational similarity analysis (RSA)**
-# to compare which pictures evoked similar patterns in each recording.
-# In 2019, Kornblith and colleagues used CKA to identify corresponding
-# layers in networks trained from different starting points. Both ideas
-# let researchers compare responses even when the units do not line up
-# :cite:p:`kriegeskorte2008representational,kornblith2019similarity`.
+# Why compare positions at all? Two brain recordings rarely pick up
+# the very same neurons. In 2008, Kriegeskorte and colleagues asked
+# which pictures produced similar brain responses. They could compare
+# that pattern across recordings. They called the method
+# **representational similarity analysis (RSA)**
+# :cite:p:`kriegeskorte2008representational`.
 #
-# The rolled sheet shows what a comparison of positions can miss.
-# The **Bend** slider starts at 100%. Slide it back to 0% and watch
-# the angle at the dot. Then choose **Widen** and move the slider
-# back up. Which move changes the angle?
+# In 2019, Kornblith and colleagues used CKA to match layers in
+# networks trained from different starting points. They could find
+# layers that responded alike without having to match individual
+# units across the two networks :cite:p:`kornblith2019similarity`.
+#
+# Slide **Bend** from 100% to 0% and watch the corner angle. Then
+# choose **Widen** and slide back to 100%. Which move makes the corner
+# narrower?
 #
 # .. only:: not html
 #
@@ -176,58 +180,67 @@ demo.interactive_sheet_widget(points)
 ######################################################################
 # .. dropdown:: How the authors drew their sheets
 #
-#    The 2026 paper shows a loose roll of paper. It winds outward
-#    in a spiral. Our roll has the shape of a tube. On their flat
-#    sheet, the authors moved the dots inside and left the edges
-#    alone. On ours, the top and bottom rows get wider.
+#    The authors rolled the sheet loosely. From the end you see a
+#    spiral. Our tube looks like a circle from the end.
 #
-#    The authors also used a different way to compare the dots. They
-#    turned one set of dots until it lined up as closely as possible
-#    with the other. This is called *Procrustes alignment*. We use
-#    linear CKA. In both examples the dots on the two flat sheets
-#    look more alike. Measuring along the paper gives the roll the
-#    higher score.
+#    The authors' flat sheet keeps its outline. Only the grid lines
+#    inside move. In our drawing the top and bottom rows grow wider.
 #
-# On paper you can see the corner. Inside a network you have numbers
-# from the hidden units. The next example shows how small changes in
-# those numbers tell you lengths and angles. The table that holds
-# these measurements is called a **pullback metric**.
+#    To compare positions, the authors turned one set of dots until
+#    the two sets lined up as closely as possible. This is called
+#    *Procrustes alignment*. We used linear CKA. Both measures give
+#    the higher score to the stretched sheet.
+#
+# On paper you can measure the corner with a protractor. In a network
+# you can change one input a little and read how much each output
+# moves. A **pullback metric** records what those small moves tell us
+# about lengths and angles.
 #
 # 2. Two small steps tell us how a layer stretches an input
 # ---------------------------------------------------------
 #
-# Start at the black dot in Figure 2. Take a tiny step to the right.
-# Record how much each of two hidden units changes. Return to the dot
-# and do the same for a step up. Each experiment gives an arrow in the
-# layer's response space. Their lengths and the angle between them
-# tell us how the layer treats the two moves. We can take the same
-# measurements in a layer with 256 hidden units.
+# Suppose two sensors record independent signals. You can turn up
+# either one. A layer of :class:`~spd_learn.models.SPDNet` mixes the
+# two signals into two new channels. How much does each channel
+# change when you turn up the first sensor? What about the second?
 #
-# The first column of the **Jacobian** :math:`J` tells us how fast
-# each unit changes as we move right. The second tells us how fast
-# each changes as we move up. If :math:`a` is any input arrow,
-# :math:`Ja` is the corresponding hidden arrow, its **pushforward**.
-# The **pullback metric** :math:`G` records the dot products of these
-# columns. It lets us measure a hidden step using only its input arrow.
-# At input :math:`p`, for arrows :math:`a,b`, this reads
+# We measure each signal's power by its variance. In Figure 2 a small
+# step right raises the first sensor's log power. A step up raises the
+# second's. The middle panel shows the same two steps after we read the
+# log power of each output channel. An arrow's length tells us how
+# much the readings change. If the two arrows point nearly the same
+# way, turning up either sensor changes the readings in a similar way.
+#
+# The input covariance matrix :math:`C` holds the two powers
+# :math:`e^u,e^v` on its diagonal. Its other entries are zero because
+# the sensors are independent. We set the layer's weights :math:`W`
+# by hand so that the first output gets four fifths of its power
+# from the first sensor when their powers are equal. The second
+# output mixes them the other way around. This example needs no training.
 #
 # .. math::
 #
+#    p=(u,v),\quad C(p)=\operatorname{diag}(e^u,e^v),\quad
+#    W=\frac{1}{\sqrt5}\begin{pmatrix}2&-1\\1&2\end{pmatrix},\quad
+#    Y=W^\top C(p)W,\quad h(p)=(\log Y_{11},\log Y_{22}).
+#
+# The first column of the **Jacobian** :math:`J` tells us how fast
+# each output changes as we move right. The second does the same
+# for a step up. For any input arrow :math:`a`, the output arrow is
+# :math:`Ja`, its **pushforward**. The **pullback metric** :math:`G`
+# records the dot products of the two columns. It lets us measure
+# the length of either output arrow and the angle between them.
+# For two input arrows :math:`a,b`, the code uses
+#
+# .. math::
+#
+#    J_{ij}(p)=\frac{\partial h_i}{\partial p_j},\qquad
 #    G(p)=J(p)^\top J(p),\qquad
 #    \langle J(p)a,J(p)b\rangle=a^\top G(p)b .
 #
 # The diagonal entries are the squared lengths of the right and up
 # arrows. The off-diagonal entry tells us how much they point the same
-# way. Zero means a right angle. In this example a layer mixes the two
-# input coordinates and then applies :math:`\tanh` to each result.
-# The code differentiates this function at the marked input:
-#
-# .. math::
-#
-#    p=(u,v),\qquad
-#    h(p)=\begin{pmatrix}
-#       \tanh(1.40u+0.65v)\\ \tanh(0.25u+1.15v)
-#    \end{pmatrix},\qquad J_{ij}(p)=\frac{\partial h_i}{\partial p_j}.
+# way. Zero means a right angle.
 #
 # Even on a rolled sheet, two coordinates locate a dot in a small
 # patch. Such a surface is an **input manifold**. A **chart** is the
@@ -243,7 +256,7 @@ demo.interactive_sheet_widget(points)
 #    at one point. An **embedding** :math:`\psi` places each point
 #    in the network's input space. If :math:`\varphi` is the network
 #    up to the layer of interest, its response is
-#    :math:`h=\varphi\circ\psi`. Here the embedding is the identity.
+#    :math:`h=\varphi\circ\psi`. Here :math:`\psi(p)=C(p)`.
 #
 #    If every nonzero input direction moves the hidden response,
 #    :math:`J` has full column rank. A map with this property everywhere
@@ -264,37 +277,48 @@ demo.interactive_sheet_widget(points)
 #       \cos\alpha=\frac{G_{12}}{\sqrt{G_{11}G_{22}}},
 #       \qquad \text{area factor}=\sqrt{\det G}.
 
-weight = torch.tensor([[1.4, 0.25], [0.65, 1.15]], dtype=torch.float64)
+model = SPDNet(input_type="cov", n_chans=2, subspacedim=2, n_outputs=2).double().eval()
+_ = model.requires_grad_(False)
+model.bimap.weight = points.new_tensor([[[2, -1], [1, 2]]]) / 5**0.5
 
 
-def tanh_map(p):
-    return (p @ weight).tanh()
+def sensor_covariance(p):
+    return torch.diag_embed(p.exp())
+
+
+def layer_covariance(p):
+    return model.bimap(sensor_covariance(p).unsqueeze(-3)).squeeze(-3)
+
+
+def log_powers(p):
+    return layer_covariance(p).diagonal(dim1=-2, dim2=-1).log()
 
 
 marked = torch.tensor([-0.4, 0.4], dtype=torch.float64)
-jacobian = torch.func.jacrev(tanh_map)(marked)
-field = spd.pullback_metric(tanh_map, points)
-marked_metric = spd.pullback_metric(tanh_map, marked[None])[0]
+jacobian = torch.func.jacrev(log_powers)(marked)
+field = spd.pullback_metric(log_powers, points)
+marked_metric = jacobian.mT @ jacobian
 print(
     f"At (−0.4, 0.4)   J = {jacobian.numpy().round(2).tolist()}"
     f"   G = {marked_metric.numpy().round(2).tolist()}"
 )
-demo.plot_pullback(points, tanh_map, marked, jacobian, field)
+demo.plot_pullback(points, log_powers, marked, jacobian, field)
 plt.show()
 
 ######################################################################
 # `Figure 2 <../../../_images/sphx_glr_tutorial_07_msa_similarity_002.png>`__.
-# The right angle at the dot closes to about 50°, and
-# a tiny square there gains about 17% in area. The right-hand panel
-# puts each measurement back where the step began. A long, narrow
-# ellipse means the layer favors one direction. Darker shading means
-# more area. A round ellipse can still have a large area.
+# At the dot, turning up either sensor raises both output readings.
+# This brings the two arrows closer together. Their angle falls from
+# 90° to 59°. A tiny square around the dot keeps about 54% of its
+# area. Panel C places each measurement where the step began. A long,
+# narrow ellipse means that one direction changes the readings much
+# more than another. Darker ellipses mark larger areas.
 #
 # 3. Two extreme stretches tell us when the local rulers disagree
 # ---------------------------------------------------------------
 #
 # Take the same small step through two networks. One may stretch it
-# twice as far as the other. Try another direction. If every direction
+# twice as far as the other. Take a step sideways. If every direction
 # gives the same factor, the networks still agree on the shape of a
 # small patch. If the factor depends on direction, they see the patch
 # differently. The paper measures that disagreement with two numbers.
@@ -305,7 +329,7 @@ plt.show()
 # many times larger its squared length is under :math:`G` than under
 # :math:`G'`. With :math:`m` input coordinates there are :math:`m`
 # such values. The largest and smallest give the extremes over all
-# directions we could try.
+# possible directions.
 #
 # .. math::
 #
@@ -459,39 +483,27 @@ demo.interactive_metric_widget()
 #      - Yes
 #      - The smallest-to-largest ratio changes, as in Figure 3C (Def. 2.1).
 #
-# Try the first row on an actual layer of :class:`~spd_learn.models.SPDNet`.
-# Imagine two sensors with independent readings and positive variances
-# :math:`e^u` and :math:`e^v`. Put those variances on the diagonal of
-# their covariance matrix :math:`C`. The model's square bilinear layer
-# expresses the same measurement in another orthogonal sensor basis
-# :math:`W`. Stacking the entries of each matrix in a vector gives
-# the two representations we compare:
+# Return to the SPDNet layer from Figure 2. This time read the
+# whole covariance matrix, including how the two channels vary
+# together. The square weight matrix :math:`W` has perpendicular
+# columns of unit length. Mixing the channels this way preserves
+# lengths and angles when we keep the whole matrix.
+#
+# A symmetric matrix stores the same off-diagonal value twice.
+# pyRiemann's ``upper`` keeps one copy and weights it so that the
+# vector has the same length as all four entries taken together.
 #
 # .. math::
 #
-#    C=\operatorname{diag}(e^u,e^v),\qquad W^\top W=I,\qquad
-#    h_1=\operatorname{vec}(C),\quad h_2=\operatorname{vec}(W^\top C W).
+#    s(A)=(A_{11},\sqrt2\,A_{12},A_{22}),\qquad
+#    h_1(p)=s(C(p)),\quad h_2(p)=s(W^\top C(p)W),\quad W^\top W=I .
 #
-# An orthogonal change of basis preserves the dot product between two
-# such vectors. The two rulers should agree everywhere. We expect an
-# average distance below :math:`10^{-6}` because the model initializes
-# its weights in single precision.
-
-
-model = SPDNet(input_type="cov", n_chans=2, subspacedim=2, n_outputs=2).double().eval()
-_ = model.requires_grad_(False)
-
-
-def covariance_entries(p):
-    return torch.diag(p.exp()).flatten()
-
-
-def layer_entries(p):
-    return model.bimap(torch.diag(p.exp()).unsqueeze(0)).flatten()
+# We expect the two rulers to agree at every input. With these weights
+# in double precision the mean distance should be below :math:`10^{-12}`.
 
 
 rotation_error = spd.metric_similarity_analysis(
-    covariance_entries, layer_entries, points
+    lambda p: upper(sensor_covariance(p)), lambda p: upper(layer_covariance(p)), points
 )
 print(f"SPDNet basis rotation   MSA distance = {rotation_error.item():.2e}")
 
@@ -589,7 +601,16 @@ def sample_disk(count, generator):
 
 
 def train_disk_net(sigma, seed):
-    net = demo.DiskNet(Q_emb, HIDDEN, K_CLASSES, sigma, seed)
+    embed = torch.nn.Linear(2, N_IN, bias=False)
+    embed.weight = torch.nn.Parameter(Q_emb, requires_grad=False)
+    hidden = torch.nn.Linear(N_IN, HIDDEN)
+    output = torch.nn.Linear(HIDDEN, K_CLASSES, bias=False)
+    generator = torch.Generator().manual_seed(seed)
+    with torch.no_grad():
+        hidden.weight.normal_(generator=generator).mul_(sigma / N_IN**0.5)
+        hidden.bias.zero_()
+        output.weight.normal_(generator=generator).mul_(0.1)
+    net = torch.nn.Sequential(embed, hidden, torch.nn.Tanh(), output)
     opt = torch.optim.Adam(net.parameters(), lr=1e-3)
     batches = torch.Generator().manual_seed(999)
     for _ in range(300):
@@ -703,8 +724,9 @@ print(
 #    \frac{\text{response to a sideways step}}{\text{response to a step toward the center}}
 #    =\frac{\sqrt{G_{11}(p)}}{\sqrt{G_{22}(p)}} .
 
-fields = torch.stack([spd.pullback_metric(net.hidden, points) for net in nets])
-activations = torch.stack([net.hidden(points) for net in nets])
+hidden_layers = [net[:-1] for net in nets]
+fields = torch.stack([spd.pullback_metric(layer, points) for layer in hidden_layers])
+activations = torch.stack([layer(points) for layer in hidden_layers])
 pair = (0, 2)
 step_point = points.new_tensor([0.0, 0.8])
 step_index = (points - step_point).square().sum(-1).argmin()
@@ -720,14 +742,12 @@ sector_angles = (torch.arange(K_CLASSES, dtype=torch.float64) + 0.5) * (
     2 * torch.pi / K_CLASSES
 )
 sector_centers = 0.65 * torch.stack((sector_angles.cos(), sector_angles.sin()), dim=-1)
-centers = [nets[i].hidden(sector_centers) for i in pair]
-geodesics = [
-    [
-        nets[i].hidden(path)
-        for path in demo.geodesic_mesh(nets[i].W1 @ nets[i].Q, nets[i].b)
-    ]
-    for i in pair
-]
+centers = [hidden_layers[i](sector_centers) for i in pair]
+geodesics = []
+for i in pair:
+    embed, linear, _ = hidden_layers[i]
+    paths = demo.geodesic_mesh(linear.weight @ embed.weight, linear.bias)
+    geodesics.append([hidden_layers[i](path) for path in paths])
 demo.plot_regime_fields(
     points, activations[[0, 2]], centers, point_distance, volumes, geodesics, step_point
 )
@@ -815,6 +835,11 @@ plt.show()
 #    eigenbasis. The Frobenius norm :math:`\|A\|_{\mathrm F}` is the
 #    square root of the sum of the squared matrix entries.
 #
+# pyRiemann supplies the affine-invariant and log-Euclidean functions
+# in the code below. Both accept a batch of PyTorch matrices and
+# return one distance per input. SPD Learn's
+# :func:`~spd_learn.functional.msa_distance` takes their average.
+#
 # For the curves we take the first rich seed as the reference
 # (:math:`R_1`). The other rich seed is :math:`R_2`, and the lazy
 # seeds are :math:`L_1,L_2`. For any one distance matrix :math:`D`
@@ -830,8 +855,8 @@ plt.show()
 distances = {
     "Spectral ratio": spd.spectral_ratio_distance,
     "Hilbert": spd.hilbert_distance,
-    "AIRM": spd.airm_distance,
-    "Log-Euclidean": spd.log_euclidean_distance,
+    "AIRM": distance_riemann,
+    "Log-Euclidean": distance_logeuclid,
 }
 msa_matrix = spd.spectral_ratio_distance(fields[:, None], fields[None, :]).mean(-1)
 cka_matrix = torch.tensor(
@@ -933,14 +958,17 @@ for name, row in ref_distances.items():
 # a standard deviation of one. For the Laplace, it means :math:`\sqrt 2`.
 # Do we compare the reported scales or the same spread?
 #
-# In a **statistical manifold**, each point specifies a probability
-# law. Let :math:`p_\eta(x)` be the density of observation :math:`x`
-# when the parameter vector is :math:`\eta`. Keep the observation fixed
-# and vary the parameters. The gradient of its log density is called
-# the **score**. For a single observation, the pullback of the scalar
-# log density is the outer product of its score with itself. That
-# matrix has rank at most one. Averaging over observations from the
-# model gives the **Fisher information**, which can have full rank.
+# Pick a center and a scale. Together they specify a distribution.
+# The collection of these distributions is a **statistical manifold**.
+# Now hold one observed error :math:`x` fixed. How much would a small
+# change in the center or scale change its log density? The two
+# rates of change make up the **score** :math:`u_\eta(x)`, where
+# :math:`\eta` stands for the two parameters.
+#
+# Multiply the score by its transpose to get a matrix, as we did
+# with the Jacobian in Figure 2. One observation gives a matrix of
+# rank at most one. Its average over observations drawn from the
+# model is the **Fisher information**, which can have full rank.
 #
 # .. math::
 #
@@ -1048,8 +1076,9 @@ plt.show()
 # Summary and Practical Limits
 # ----------------------------
 #
-# - The angle marked on the rolled sheet stays at 90°. Linear CKA
-#   preferred the flat warp. MSA gave the cylinder an exact match.
+# - Linear CKA gave the higher score to the stretched sheet. MSA
+#   gave the roll a perfect score. Its grid kept the same lengths
+#   and angles as the original.
 # - At the marked point on the disk, both classifiers respond more to
 #   a sideways step than to one toward the center. The effect is
 #   stronger in the lazy network, even though both get over 99% of
@@ -1070,9 +1099,9 @@ plt.show()
 #   emphasizes frequently sampled inputs. Draw from the intended
 #   volume or supply integration weights for that volume.
 # - **Rank.** Check that the Jacobian has independent columns. A lost
-#   input direction makes the pullback singular. Adding diagonal
-#   ``jitter`` changes the measured geometry and can change the result.
-#   The examples here use zero jitter.
+#   input direction makes the pullback singular. Adding a small number
+#   to the diagonal (``jitter``) changes the measured geometry. The
+#   examples here use zero jitter.
 # - **Information retained.** Proportional metrics have zero
 #   spectral-ratio distance. In one dimension every pair is
 #   proportional. In three or more dimensions a middle eigenvalue can
@@ -1083,9 +1112,14 @@ plt.show()
 # package. We checked the formulas against analytic examples,
 # invariances and the ordering of the reduced experiment.
 #
-# Given differentiable, full-rank maps on matched inputs,
-# :mod:`spd_learn.functional` can compare layers, seeds or
-# architectures of PyTorch modules, including :mod:`spd_learn.models`.
+# :func:`~spd_learn.functional.pullback_metric` takes derivatives at
+# many inputs in one call. SPDNet's bilinear layer supports this.
+# Its full classifier currently needs a separate derivative at each input.
+#
+# Choose the readings that answer your question. In our
+# :class:`~spd_learn.models.SPDNet` example, reading just the two
+# output powers turned a right angle into 59°. Keeping the full
+# covariance preserved the angle.
 #
 # .. seealso::
 #
@@ -1097,8 +1131,8 @@ plt.show()
 #
 #    Use an environment with this checkout of SPD Learn installed.
 #    Skip the notebook's package-install cell when using this environment.
-#    Place :download:`msa_tutorial_utils.py <../../../../../examples/tutorials/msa_tutorial_utils.py>`
-#    and :download:`gevd_tutorial_utils.py <../../../../../examples/tutorials/gevd_tutorial_utils.py>`
+#    Place :download:`msa_tutorial_utils.py <../../../../../examples/paper_reproductions/msa_tutorial_utils.py>`
+#    and :download:`gevd_tutorial_utils.py <../../../../../examples/paper_reproductions/gevd_tutorial_utils.py>`
 #    beside the downloaded tutorial or notebook. All figures use
 #    generated data and run on the CPU.
 #

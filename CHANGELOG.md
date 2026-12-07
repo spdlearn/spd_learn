@@ -12,8 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add metric similarity analysis for neural representations in
   `spd_learn.functional` with `pullback_metric`, `spectral_ratio_distance`,
   `spectral_ratio_similarity`, `hilbert_distance`, `msa_distance`,
-  `msa_similarity` and `metric_similarity_analysis`. Tutorial 07 compares
-  neural classifiers and Fisher information matrices with these functions.
+  `msa_similarity` and `metric_similarity_analysis`. The **Paper Reproductions**
+  gallery includes worked examples of the papers on metric similarity,
+  generalized eigenvalue decomposition and Lie-group batch normalization.
 - Enable periodic dynamic trivialization of BiMap weights and exponential SPD
   biases with `step_dynamic_trivialization(model, optimizer)`, preserving
   effective parameters and restarting only their optimizer state.

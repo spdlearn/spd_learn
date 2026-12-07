@@ -3,19 +3,24 @@
 
 """
 .. _liebn-batch-normalization:
+.. _reproducing-liebn-paper-results-table-4:
 
-Reproducing LieBN Paper Results (Table 4)
-==========================================
+A Lie Group Approach to Riemannian Batch Normalization
+======================================================
 
-This example reproduces the SPDNet experiments from Table 4 of
-Chen et al., "A Lie Group Approach to Riemannian Batch
-Normalization", ICLR 2024 :cite:p:`chen2024liebn`.
+How does batch normalization affect an SPDNet classifier? This SPD Learn
+walkthrough follows the HDM05 and Radar experiments in Table 4 of the
+paper by Ziheng Chen, Yue Song, Yunmei Liu and Nicu Sebe, presented at the
+2024 International Conference on Learning Representations
+:cite:p:`chen2024liebn`.
 
-We compare batch normalization strategies on HDM05 (7 configs), Radar
-(6 configs), and AFEW (7 configs) datasets. HDM05 and Radar follow the
-paper's evaluation protocol (10 independent random-split runs with
-batch-mean accuracy). AFEW uses a fixed train/val split (10 runs varying
-only model initialization).
+We compare seven settings on HDM05 and six on Radar. Both use the paper's
+ten random train/test splits and report batch-mean accuracy. We also run
+seven settings on AFEW, an additional dataset. Its split stays fixed
+while we vary the model's starting weights across ten runs.
+
+.. meta::
+   :description: Reproduce the HDM05 and Radar SPDNet experiments from Table 4 of Chen et al.'s LieBN paper with SPD Learn.
 
 **Configurations benchmarked:**
 
@@ -53,6 +58,7 @@ import warnings
 import zipfile
 
 from collections import defaultdict
+from contextlib import ExitStack
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -87,10 +93,7 @@ def set_reproducibility(seed=1024):
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
-    try:
-        torch.use_deterministic_algorithms(True, warn_only=True)
-    except TypeError:
-        torch.use_deterministic_algorithms(True)
+    torch.use_deterministic_algorithms(True, warn_only=True)
     if hasattr(torch.backends, "cudnn"):
         torch.backends.cudnn.deterministic = True
         torch.backends.cudnn.benchmark = False
@@ -184,24 +187,28 @@ EPOCHS = 200
 BATCH_SIZE = 30
 LR = 5e-3
 
-# Checkpoint file: per-run results saved as they complete.
-try:
-    CHECKPOINT_PATH = os.path.join(os.path.dirname(__file__), "liebn_checkpoint.json")
-except NameError:
-    CHECKPOINT_PATH = os.path.join(tempfile.gettempdir(), "liebn_checkpoint.json")
+output_dir = (
+    Path(__file__).resolve().parent
+    if "__file__" in globals()
+    else Path(tempfile.gettempdir())
+)
+CHECKPOINT_PATH = output_dir / "liebn_checkpoint.json"
 
 
 def _load_checkpoint():
     """Load existing checkpoint, return dict of completed runs."""
-    if os.path.exists(CHECKPOINT_PATH):
-        with open(CHECKPOINT_PATH) as f:
+    path = CHECKPOINT_PATH
+    if not path.is_file() and path.parent.name == "paper_reproductions":
+        path = path.parent.parent / "applied_examples" / path.name
+    if path.is_file():
+        with path.open() as f:
             return json.load(f)
     return {}
 
 
 def _save_checkpoint(checkpoint):
     """Atomically save checkpoint (write tmp + rename)."""
-    tmp = CHECKPOINT_PATH + ".tmp"
+    tmp = CHECKPOINT_PATH.with_suffix(".json.tmp")
     with open(tmp, "w") as f:
         json.dump(checkpoint, f, indent=2)
     os.replace(tmp, CHECKPOINT_PATH)
@@ -263,8 +270,18 @@ def _train_single_run(
     optimizer = torch.optim.Adam(model.parameters(), lr=lr, amsgrad=True)
     criterion = nn.CrossEntropyLoss()
 
+    def report_failed_fit(exc_type, error, traceback):
+        if isinstance(error, torch.linalg.LinAlgError) or (
+            isinstance(error, RuntimeError)
+            and any(word in str(error).lower() for word in ("linalg", "cholesky"))
+        ):
+            warnings.warn(f"Run {run_seed} failed: {error}")
+            return True
+        return False
+
     epoch_times = []
-    try:
+    with ExitStack() as run:
+        run.push(report_failed_fit)
         for epoch in range(epochs):
             t0 = time.time()
             model.train()
@@ -284,16 +301,7 @@ def _train_single_run(
                 batch_accs.append(acc)
 
         return np.mean(batch_accs) * 100.0, np.mean(epoch_times[-10:])
-    except torch._C._LinAlgError as e:
-        warnings.warn(f"Run {run_seed} failed (LinAlgError): {e}")
-        fit_time = np.mean(epoch_times[-10:]) if epoch_times else 0.0
-        return float("nan"), fit_time
-    except RuntimeError as e:
-        if "linalg" in str(e).lower() or "cholesky" in str(e).lower():
-            warnings.warn(f"Run {run_seed} failed (linalg RuntimeError): {e}")
-            fit_time = np.mean(epoch_times[-10:]) if epoch_times else 0.0
-            return float("nan"), fit_time
-        raise
+    return float("nan"), np.mean(epoch_times[-10:]) if epoch_times else 0.0
 
 
 ######################################################################
@@ -532,7 +540,7 @@ def load_afew(data_dir):
     """Load AFEW dataset: pre-computed 400x400 SPD covariance matrices."""
     afew_path = data_dir / "afew"
     if not afew_path.exists():
-        # Try extracting from data/afew.tgz
+        # Extract the local archive when it is available.
         tgz_candidates = [
             data_dir / "data" / "afew.tgz",
             data_dir / "afew.tgz",
@@ -1010,10 +1018,7 @@ _print_table("AFEW", afew_methods, afew_results, paper_results["AFEW"])
 # Save results to JSON for reproducibility.
 #
 
-try:
-    results_path = os.path.join(os.path.dirname(__file__), "liebn_table4_results.json")
-except NameError:
-    results_path = os.path.join(tempfile.gettempdir(), "liebn_table4_results.json")
+results_path = output_dir / "liebn_table4_results.json"
 results_to_save = {
     "radar": {k: dict(v) for k, v in radar_results.items()},
     "hdm05": {k: dict(v) for k, v in hdm05_results.items()},
