@@ -79,8 +79,8 @@ jobs:
       - name: Install the package with its lowest direct dependencies
         run: uv pip install --resolution lowest-direct -e .
 
-      - name: Install the test runner
-        run: uv pip install "pytest<9.1" pytest_cases
+      - name: Install the test runner and TorchInductor build tools
+        run: uv pip install "pytest<9.1" pytest_cases setuptools
 
       - name: Show resolved versions
         run: uv pip list | grep -iE '^(torch|numpy|einops|pyriemann|scipy|scikit-learn|array-api-compat) '
