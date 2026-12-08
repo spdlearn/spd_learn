@@ -41,14 +41,15 @@ digits :cite:p:`li2026imuon`.
 
 .. dropdown:: Run the walkthrough on your computer
 
-   From the SPD Learn checkout containing this tutorial, install the example
-   dependencies with ``python -m pip install -e ".[docs]"``. The digits ship
-   with scikit-learn. All computations run on CPU.
+   In a fresh Jupyter kernel, run the downloaded notebook from the first
+   cell. It installs the matching SPD Learn source and loads the plotting
+   helpers. The digits ship with scikit-learn. All computations run on CPU.
 
-   For the downloadable script or notebook, place
+   To run the Python script from a checkout, install the dependencies with
+   ``python -m pip install -e . matplotlib``. For a separate script download, place
    :download:`imuon_tutorial_utils.py <../../../../../examples/paper_reproductions/imuon_tutorial_utils.py>`
    and :download:`gevd_tutorial_utils.py <../../../../../examples/paper_reproductions/gevd_tutorial_utils.py>`
-   alongside it. In this environment you can skip the notebook's install cell.
+   alongside the script.
 
 1. Change the units of one sensor
 ---------------------------------
@@ -312,7 +313,7 @@ plt.show()
 # .. raw:: html
 #
 #    <details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
-#    <summary class="sd-summary-title sd-card-header">Python for one epoch and the six fitted models</summary>
+#    <summary class="sd-summary-title sd-card-header">Python for training and scoring the six models</summary>
 
 initial_accuracy = accuracy_score(labels[valid], predict(anchors, valid))
 
