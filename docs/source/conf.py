@@ -265,6 +265,7 @@ html_theme_options = {
         ],
         "generated/auto_examples/paper_reproductions/tutorial_06_gevd_and_loewner_backprop": [],
         "generated/auto_examples/paper_reproductions/tutorial_07_msa_similarity": [],
+        "generated/auto_examples/paper_reproductions/tutorial_08_imuon": [],
     },
     "footer_start": ["copyright"],
 }
@@ -324,7 +325,7 @@ sphinx_gallery_conf = {
     ),  # Embed animations as JavaScript (no ffmpeg needed)
     # Include both plot_* files and tutorial_* files
     "filename_pattern": r"/(plot_|tutorial_)",
-    "ignore_pattern": r"(__init__|spd_visualization_utils|gevd_tutorial_utils|msa_tutorial_utils)\.py",
+    "ignore_pattern": r"(__init__|spd_visualization_utils|gevd_tutorial_utils|msa_tutorial_utils|imuon_tutorial_utils)\.py",
     # Reset torch default dtype between examples to prevent float64 leakage
     "reset_modules": ("matplotlib", "seaborn", _reset_torch_defaults),
     # Show signature link template (includes Colab launcher)

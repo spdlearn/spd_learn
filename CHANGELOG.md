@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add `spd_learn.functional.imuon_direction` and an executable walkthrough of
+  Li et al.'s iMuon updates for SPD covariance prototypes (NeurIPS 2026).
 - Add metric similarity analysis for neural representations in
   `spd_learn.functional` with `pullback_metric`, `spectral_ratio_distance`,
   `spectral_ratio_similarity`, `hilbert_distance`, `msa_distance`,

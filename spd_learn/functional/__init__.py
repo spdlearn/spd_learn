@@ -166,6 +166,7 @@ from .frechet import frechet_derivative_exp, frechet_derivative_log
 from .gevd import gevd_phi, gevd_psi
 from .graph import normalize_spd_adjacency, spd_graph_aggregate
 from .grassmann import grassmann_distance
+from .imuon import imuon_direction
 from .loewner import (
     loewner_exp,
     loewner_generic,
@@ -283,6 +284,7 @@ __all__ = [
     "airm_geometric_mean",
     "exp_map_airm",
     "log_map_airm",
+    "imuon_direction",
     # Log-Euclidean metric
     "log_euclidean_distance",
     "log_euclidean_geodesic",
