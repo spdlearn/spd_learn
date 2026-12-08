@@ -66,6 +66,39 @@ def test_spectral_nullspace_and_skew_part():
     torch.testing.assert_close(D, torch.outer(X @ v, X @ v) / (v @ X @ v))
 
 
+@pytest.mark.filterwarnings("error:An output with one or more elements was resized")
+def test_independent_batch_dimensions():
+    X = torch.arange(1, 4, dtype=torch.float64)[:, None, None, None] * torch.eye(2)
+    G = torch.stack((torch.eye(2), -torch.eye(2))).double()
+    torch.testing.assert_close(imuon_direction(X, G), X @ G)
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize(
+    "norm, result",
+    [
+        ("spectral", [1, -1]),
+        ("frobenius", [2 / math.sqrt(5), -1 / math.sqrt(5)]),
+        ("nuclear", [1, 0]),
+    ],
+)
+def test_oracle_preserves_extreme_units(norm, result, dtype):
+    # Every row has the same whitened eigenvalue ratio of 1 to -1/2.
+    large = torch.finfo(dtype).max * 0.6
+    small = torch.finfo(dtype).tiny ** 0.75
+    X = torch.tensor(
+        [[4, 4], [small, small], [large, large], [1 / small, small]], dtype=dtype
+    )
+    G = X.new_tensor(
+        [[large, -large / 2], [small, -small / 2], [1, -0.5], [small, -0.5 / small]]
+    )
+    direction = imuon_direction(X.diag_embed(), G.diag_embed(), norm=norm)
+    torch.testing.assert_close(
+        direction.diagonal(dim1=-2, dim2=-1) / X, X.new_tensor(result).expand_as(X)
+    )
+    assert direction[..., 0, 1].count_nonzero() == 0
+
+
 def test_invalid_inputs():
     X = torch.eye(2)
     with pytest.raises(ValueError, match="norm"):
@@ -74,5 +107,9 @@ def test_invalid_inputs():
         imuon_direction(X, torch.ones(1, 2))
     with pytest.raises(ValueError, match="real"):
         imuon_direction(X.to(torch.complex64), X)
+    with pytest.raises(ValueError, match="dtype"):
+        imuon_direction(X, X.double())
+    with pytest.raises(ValueError, match="nonempty"):
+        imuon_direction(X[:0, :0], X[:0, :0])
     with pytest.raises(torch.linalg.LinAlgError):
         imuon_direction(-X, X)

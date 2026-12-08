@@ -9,6 +9,25 @@ from .gevd import _no_autocast, _validate_matrix_pair
 from .utils import ensure_sym
 
 
+def _frame_gradient(L, egrad):
+    """Form a positive scalar multiple of Lᵀ sym(egrad) L in range."""
+    grad = ensure_sym(egrad)
+    # Equal-sign entries near the dtype maximum can overflow before averaging.
+    grad = torch.where(grad.isfinite(), grad, torch.lerp(egrad, egrad.mT, 0.5))
+    # Write L = diag(2**row_exp) @ frame. Apply both row exponents to the
+    # gradient before removing a common power of two, so opposite scales cancel.
+    row_exp = torch.frexp(L.abs().amax(dim=-1, keepdim=True)).exponent
+    frame = torch.ldexp(L, -row_exp)
+    mantissa, exponent = torch.frexp(grad)
+    exponent = exponent + row_exp + row_exp.mT
+    dims = (-2, -1)
+    exponent = torch.where(mantissa == 0, exponent.amin(dims, keepdim=True), exponent)
+    scaled = torch.ldexp(
+        mantissa.expand_as(exponent), exponent - exponent.amax(dims, keepdim=True)
+    )
+    return ensure_sym(frame.mT @ scaled @ frame)
+
+
 @torch.no_grad()
 def imuon_direction(
     X: torch.Tensor, egrad: torch.Tensor, *, norm: str = "spectral"
@@ -23,10 +42,12 @@ def imuon_direction(
     Parameters
     ----------
     X : torch.Tensor
-        Real, strictly positive definite matrices of shape ``(..., n, n)``.
+        Real, strictly positive definite matrices of shape ``(..., n, n)``,
+        with ``n >= 1`` and dtype float32 or float64.
     egrad : torch.Tensor
-        Euclidean gradient with respect to the entries of ``X``, with
-        broadcastable batch dimensions. Only its symmetric part contributes.
+        Finite Euclidean gradient with respect to the entries of ``X``, with
+        broadcastable batch dimensions and the same dtype and device as ``X``.
+        Only its symmetric part contributes.
     norm : {"spectral", "frobenius", "nuclear"}
         Norm that bounds the tangent step after whitening. Frobenius gives
         the normalized natural gradient. Nuclear selects one eigenvector
@@ -49,14 +70,19 @@ def imuon_direction(
     if norm not in ("spectral", "frobenius", "nuclear"):
         raise ValueError(f"Unknown iMuon norm: {norm!r}")
     _validate_matrix_pair(X, egrad)
-    if X.is_complex() or egrad.is_complex():
-        raise ValueError("iMuon requires real SPD matrices and real gradients")
+    if X.size(-1) == 0:
+        raise ValueError("iMuon requires nonempty square matrices")
+    if X.dtype not in (torch.float32, torch.float64) or egrad.dtype != X.dtype:
+        raise ValueError(
+            "iMuon requires real inputs of the same float32 or float64 dtype"
+        )
+    if X.device != egrad.device:
+        raise ValueError("iMuon inputs must be on the same device")
 
     with _no_autocast(X.device):
-        L = torch.linalg.cholesky(ensure_sym(X))
-        H = ensure_sym(L.mT @ ensure_sym(egrad) @ L)
+        L = torch.linalg.cholesky(X)
+        H = _frame_gradient(L, egrad)
         if norm == "frobenius":
-            # Rescale first so squaring a very small or large gradient is safe.
             peak = H.abs().amax(dim=(-2, -1), keepdim=True)
             H = H / torch.where(peak == 0, 1.0, peak)
             Z = H / torch.linalg.matrix_norm(H, keepdim=True).clamp_min(1)
@@ -72,4 +98,5 @@ def imuon_direction(
             )
             signs = torch.where(values.abs() > cutoff, values.sign(), 0.0)
             Z = (vectors * signs.unsqueeze(-2)) @ vectors.mT
-        return ensure_sym(L @ Z @ L.mT)
+        direction = L @ Z @ L.mT
+        return torch.lerp(direction, direction.mT, 0.5)
