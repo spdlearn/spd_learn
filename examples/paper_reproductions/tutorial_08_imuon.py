@@ -89,7 +89,9 @@ import torch.nn.functional as F
 
 from gevd_tutorial_utils import enable_style
 from sklearn.datasets import load_digits
+from sklearn.metrics import accuracy_score
 from sklearn.model_selection import train_test_split
+from torch.utils.data import BatchSampler, SubsetRandomSampler
 
 import spd_learn.functional as spd
 
@@ -260,6 +262,10 @@ def logits(prototypes, indices):
     return -8 * spd.airm_distance(prototypes, covs[indices, None]).square()
 
 
+def predict(prototypes, indices):
+    return logits(prototypes, indices).argmax(dim=-1)
+
+
 ######################################################################
 # .. raw:: html
 #
@@ -308,27 +314,16 @@ plt.show()
 #    <details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
 #    <summary class="sd-summary-title sd-card-header">Python for one epoch and the six fitted models</summary>
 
-rng = torch.Generator().manual_seed(42)
-batches = [
-    torch.as_tensor(train)[torch.randperm(len(train), generator=rng)].split(64)
-    for _ in range(12)
-]
-
-
-def accuracy(prototypes, indices):
-    return (
-        (logits(prototypes, indices).argmax(dim=-1) == labels[indices])
-        .double()
-        .mean()
-        .item()
-    )
+initial_accuracy = accuracy_score(labels[valid], predict(anchors, valid))
 
 
 def fit_prototypes(norm, intrinsic_metric, lr):
+    sampler = SubsetRandomSampler(train, generator=torch.Generator().manual_seed(42))
+    batches = BatchSampler(sampler, batch_size=64, drop_last=False)
     X = anchors
-    history = [accuracy(X, valid)]
-    for epoch in batches:
-        for indices in epoch:
+    history = [initial_accuracy]
+    for _ in range(12):
+        for indices in batches:
             X = X.detach().requires_grad_()
             loss = F.cross_entropy(logits(X, indices), labels[indices])
             loss = loss + 1e-3 * spd.airm_distance(X, anchors).square().sum()
@@ -338,12 +333,12 @@ def fit_prototypes(norm, intrinsic_metric, lr):
                     X if intrinsic_metric else eye, grad, norm=norm
                 )
                 X = spd.exp_map_airm(X, direction, t=-lr)
-        history.append(accuracy(X, valid))
+        history.append(accuracy_score(labels[valid], predict(X, valid)))
     return X, history
 
 
 histories = {}
-print("Norm        Method      Rate    Correct / 360")
+print(f"Norm        Method      Rate    Correct / {len(test)}")
 for norm, ordinary, intrinsic_name, intrinsic_lr in (
     ("frobenius", "EGD", "RGD", 0.01),
     ("spectral", "Muon", "iMuon", 0.01),
@@ -355,8 +350,8 @@ for norm, ordinary, intrinsic_name, intrinsic_lr in (
         (intrinsic_name, True, intrinsic_lr),
     ):
         fitted, histories[norm][name] = fit_prototypes(norm, use_metric, lr)
-        correct = (logits(fitted, test).argmax(dim=-1) == labels[test]).sum().item()
-        print(f"{norm:10s}  {name:8s}  {lr:5.3f}   {correct} / {len(test)}")
+        correct = accuracy_score(labels[test], predict(fitted, test), normalize=False)
+        print(f"{norm:10s}  {name:8s}  {lr:5.3f}   {correct:.0f} / {len(test)}")
 
 ######################################################################
 # .. raw:: html
@@ -442,8 +437,11 @@ print(
 ######################################################################
 # The intrinsic change is zero. The extra length of the column cancels
 # the shorter step in the row, and vice versa. The paper uses the
-# higher-rank version of this calculation for LoRA fine-tuning. For
-# orthonormal frames (Stiefel) and subspaces (Grassmann), Section 4
+# higher-rank version to fine-tune GPT-2 Medium with rank-four LoRA.
+# Their release includes the training code and a CPU scorer for the saved
+# predictions. `GPT-2 experiment <https://github.com/1bang118/manifold-intrinsic-muon/blob/58932066aa2d750f6cecbd86fabb63de607a77b1/imuon/README.md>`__
+#
+# For orthonormal frames (Stiefel) and subspaces (Grassmann), Section 4
 # derives the directions from their respective tangent constraints.
 #
 # .. seealso::
