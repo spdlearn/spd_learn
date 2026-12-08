@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Compute SPD pole-ladder transport from the midpoint reflection to preserve
+  accuracy for large tangent vectors.
 - Reset BiMap weights through the orthogonal parametrization instead of modifying a derived temporary tensor.
 - Initialize each depthwise BiMap matrix independently when using orthogonal initialization.
 - Compute Loewner equality thresholds per matrix so unrelated batch members cannot change another sample's gradient.

@@ -671,20 +671,17 @@ def test_pole_ladder_preserves_symmetry():
 
 
 def test_pole_ladder_matches_airm():
-    """Pole ladder should closely approximate AIRM transport.
-
-    Pole ladder uses the geodesic midpoint for reflection, providing O(h^2)
-    approximation error where h is the geodesic distance. For small distances
-    (typical in tests), this gives excellent agreement with closed-form AIRM.
-    """
-    P = make_spd(3)
-    Q = make_spd(3)
-    V = make_symmetric(3)
+    """Midpoint reflection transports the zero tangent and large tangents linearly."""
+    with torch.random.fork_rng(devices=[]):
+        torch.random.default_generator.manual_seed(180)
+        P = make_spd(3)
+        Q = make_spd(3)
+        tangent = make_symmetric(3)
+    V = torch.stack((tangent * 0, tangent, tangent * 100))
 
     V_airm = parallel_transport_airm(V, P, Q)
     V_pole = pole_ladder(V, P, Q)
 
-    # Pole ladder should match AIRM transport very closely
     assert torch.allclose(V_airm, V_pole, rtol=1e-5, atol=1e-6)
 
 
