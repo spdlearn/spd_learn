@@ -274,6 +274,17 @@ manifold, essential for operations like domain adaptation.
    transport_tangent_vector
 
 
+Optimization on SPD Matrices
+----------------------------
+Compute a norm-constrained update for a covariance parameter as in
+:cite:t:`li2026imuon`. See :ref:`tutorial-imuon` for the prototype classifier.
+
+.. autosummary::
+   :toctree: generated/optimization
+
+   imuon_direction
+
+
 Grassmann
 ---------
 Distances between linear subspaces, computed from principal angles.

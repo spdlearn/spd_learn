@@ -9,6 +9,8 @@ import spd_learn
 
 sys.path.insert(0, os.path.abspath("_ext"))
 
+from notebook_setup import notebook_setup_cell
+
 
 project = "spd_learn"
 copyright = "2025, Bruno Aristimunha"
@@ -265,6 +267,7 @@ html_theme_options = {
         ],
         "generated/auto_examples/paper_reproductions/tutorial_06_gevd_and_loewner_backprop": [],
         "generated/auto_examples/paper_reproductions/tutorial_07_msa_similarity": [],
+        "generated/auto_examples/paper_reproductions/tutorial_08_imuon": [],
     },
     "footer_start": ["copyright"],
 }
@@ -324,20 +327,13 @@ sphinx_gallery_conf = {
     ),  # Embed animations as JavaScript (no ffmpeg needed)
     # Include both plot_* files and tutorial_* files
     "filename_pattern": r"/(plot_|tutorial_)",
-    "ignore_pattern": r"(__init__|spd_visualization_utils|gevd_tutorial_utils|msa_tutorial_utils)\.py",
+    "ignore_pattern": r"(__init__|spd_visualization_utils|\w+_tutorial_utils)\.py$",
     # Reset torch default dtype between examples to prevent float64 leakage
     "reset_modules": ("matplotlib", "seaborn", _reset_torch_defaults),
     # Show signature link template (includes Colab launcher)
     "show_signature": False,
     # First cell in generated notebooks (for Colab compatibility)
-    "first_notebook_cell": (
-        "# SPD Learn Example\n"
-        "# ==================\n"
-        "#\n"
-        "# First, install the required packages:\n"
-        "\n"
-        "!uv pip install -q spd_learn\n"
-    ),
+    "first_notebook_cell": notebook_setup_cell(),
     # Last cell in generated notebooks
     "last_notebook_cell": (
         "# Cleanup\nimport matplotlib.pyplot as plt\nplt.close('all')\n"

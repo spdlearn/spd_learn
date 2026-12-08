@@ -41,21 +41,23 @@ The module provides implementations for different Riemannian metrics:
 - **LEM**: Uses Frechet derivatives of matrix log/exp, see table 4 from :cite:p:`thanwerdas2023`
 - **Log-Cholesky**: Uses Cholesky decomposition with log-diagonal transport :cite:p:`lin2019riemannian`
 
-It also provides numerical approximation methods:
+It also provides geodesic ladder methods:
 
 - **Schild's ladder**: Iterative geodesic-based approximation
-- **Pole ladder**: A more efficient variant using midpoints
+- **Pole ladder**: Exact transport by midpoint reflection on SPD matrices
 
 See :cite:p:`pennec2006riemannian` and :cite:p:`lorenzi2014efficient` for more
 details on parallel transport and numerical approximation methods.
 """
+
+import torch
 
 from pyriemann.geometry.tangentspace import (
     transport_logchol,
     transport_logeuclid,
 )
 
-from .gevd import _gevd_parallel_transport
+from .gevd import _gevd_parallel_transport, _no_autocast
 from .metrics.affine_invariant import airm_geometric_mean, exp_map_airm, log_map_airm
 from .utils import ensure_sym
 
@@ -170,7 +172,7 @@ def parallel_transport_airm(v, p, q, *, precond: bool = False):
     --------
     :func:`parallel_transport_lem` : Parallel transport under Log-Euclidean metric.
     :func:`schild_ladder` : Numerical approximation via Schild's ladder.
-    :func:`pole_ladder` : Numerical approximation via pole ladder.
+    :func:`pole_ladder` : Transport via geodesic midpoint reflection.
     :func:`~spd_learn.functional.airm_geodesic` : Geodesic under AIRM.
     :func:`~spd_learn.functional.airm_distance` : Distance under AIRM.
     :class:`~spd_learn.modules.SPDBatchNormMeanVar` : Uses parallel transport for centering.
@@ -422,20 +424,14 @@ def schild_ladder(v, p, q, n_steps=5):
 
 
 def pole_ladder(v, p, q):
-    r"""Parallel transport via pole ladder approximation.
+    r"""Parallel transport via geodesic midpoint reflection on SPD matrices.
 
-    Pole ladder is a more efficient variant of Schild's ladder that uses a
-    single iteration with the geodesic midpoint as a "pole". It provides
-    a good approximation with less computation than multi-step Schild's ladder.
-
-    The algorithm (following Lorenzi & Pennec 2014):
-    1. Compute x1 = exp_P(V), the endpoint of the tangent vector
-    2. Compute the geodesic midpoint M between P and Q (the "pole")
-    3. Compute x1' = exp_M(-log_M(x1)), reflecting x1 through M
-    4. Transported vector is log_Q(x1')
-
-    This is essentially one step of Schild's ladder but uses the full
-    geodesic midpoint as the reflection center, which gives better accuracy.
+    With the affine-invariant metric, reflection through the geodesic midpoint
+    :math:`M=P\#Q` is :math:`s_M(X)=M X^{-1}M`. It takes :math:`P` to
+    :math:`Q`. Its negative differential gives the pole-ladder transport
+    :math:`-\mathrm{d}s_M(P)[V]=EVE^\top`, where :math:`E=MP^{-1}`.
+    On this symmetric space the midpoint construction equals parallel
+    transport along the geodesic :cite:p:`lorenzi2014efficient`.
 
     Parameters
     ----------
@@ -449,13 +445,7 @@ def pole_ladder(v, p, q):
     Returns
     -------
     torch.Tensor
-        Approximately transported tangent vector at q, shape (..., n, n).
-
-    Notes
-    -----
-    Pole ladder has O(h^2) approximation error where h is the geodesic
-    distance between P and Q. For small distances, it provides a good
-    balance between accuracy and computational cost :cite:p:`lorenzi2014efficient`.
+        Transported tangent vector at q, shape (..., n, n).
 
     Examples
     --------
@@ -478,22 +468,10 @@ def pole_ladder(v, p, q):
     :func:`schild_ladder` : Multi-step numerical approximation.
     :func:`~spd_learn.functional.airm_geodesic` : Geodesic under AIRM.
     """
-    # 1. Compute x1 = exp_P(V), endpoint of tangent vector at p
-    x1 = exp_map_airm(p, v)
-
-    # 2. Compute geodesic midpoint M between P and Q (the "pole")
-    m = airm_geometric_mean(p, q)
-
-    # 3. Reflect x1 through M: x1' = exp_M(-log_M(x1))
-    log_m_x1 = log_map_airm(m, x1)
-    x1_prime = exp_map_airm(m, -log_m_x1)
-
-    # 4. Transported vector is -log_Q(x1')
-    # The negation accounts for the reflection: x1' is on the opposite side of M
-    # from where the parallel-transported endpoint should be
-    v_transported = -log_map_airm(q, x1_prime)
-
-    return ensure_sym(v_transported)
+    with _no_autocast(p.device):
+        midpoint = airm_geometric_mean(p, q)
+        transport = torch.linalg.solve(ensure_sym(p), midpoint).mT
+        return ensure_sym(transport @ v @ transport.mT)
 
 
 def transport_tangent_vector(v, p, q, metric="airm", **kwargs):
@@ -516,7 +494,7 @@ def transport_tangent_vector(v, p, q, metric="airm", **kwargs):
         - "lem" or "log_euclidean": Log-Euclidean Metric (Frechet derivatives)
         - "log_cholesky": Log-Cholesky Metric (Cholesky decomposition)
         - "schild": Schild's ladder approximation
-        - "pole": Pole ladder approximation
+        - "pole": Pole ladder via midpoint reflection
         Default is "airm".
     **kwargs : dict
         Additional keyword arguments passed to the transport function.
