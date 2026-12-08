@@ -17,14 +17,13 @@ def _frame_gradient(L, egrad):
     # Write L = diag(2**row_exp) @ frame. Apply both row exponents to the
     # gradient before removing a common power of two, so opposite scales cancel.
     row_exp = torch.frexp(L.abs().amax(dim=-1, keepdim=True)).exponent
-    frame = torch.ldexp(L, -row_exp)
+    frame = L * torch.exp2(-row_exp.to(L.dtype))
     mantissa, exponent = torch.frexp(grad)
     exponent = exponent + row_exp + row_exp.mT
     dims = (-2, -1)
     exponent = torch.where(mantissa == 0, exponent.amin(dims, keepdim=True), exponent)
-    scaled = torch.ldexp(
-        mantissa.expand_as(exponent), exponent - exponent.amax(dims, keepdim=True)
-    )
+    relative_exp = exponent - exponent.amax(dims, keepdim=True)
+    scaled = mantissa * torch.exp2(relative_exp.to(grad.dtype))
     return ensure_sym(frame.mT @ scaled @ frame)
 
 
