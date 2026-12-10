@@ -791,6 +791,9 @@ def sym_to_upper(X, preserve_norm=True, upper=True):
     """
     assert X.ndim >= 2
     assert X.shape[-1] == X.shape[-2]
+    res = dispatch_spectral("sym_to_upper", X, preserve_norm=preserve_norm, upper=upper)
+    if res is not NotImplemented:
+        return res
     ndim = X.shape[-1]
 
     if upper:
@@ -854,6 +857,11 @@ def vec_to_sym(x_vec, preserve_norm=True, upper=True):
     """
     ndim = (sqrt(1 + 8 * x_vec.shape[-1]) - 1) / 2
     assert ndim == int(ndim)
+    res = dispatch_spectral(
+        "vec_to_sym", x_vec, preserve_norm=preserve_norm, upper=upper
+    )
+    if res is not NotImplemented:
+        return res
     ndim = int(ndim)
 
     if upper:
