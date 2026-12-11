@@ -40,6 +40,7 @@ from spd_learn.functional import (
     spectral_backend,
     sym_to_upper,
     use_kernel_forward_from_hub,
+    vec_to_sym,
 )
 from spd_learn.models import AdaptiveLogEuclidean, SPDResBlock
 from spd_learn.models.deepgeocca import GeodesicCCALoss
@@ -50,6 +51,7 @@ from spd_learn.modules import (
     ReEig,
     SPDBatchNormMean,
     SPDBatchNormMeanVar,
+    Vech,
 )
 
 
@@ -244,3 +246,47 @@ def test_reeig_thresholds_and_torch_compile_fullgraph():
 
     assert_close(compiled(x), ref_default, atol=1e-5, rtol=1e-5)
     assert matrix_sqrt_inv.apply(x)[0].shape == x.shape
+
+
+def test_packing_backend_hooks():
+    x = make_spd(2, n=3, seed=11)
+    v_ref = sym_to_upper(x, preserve_norm=False, upper=False)
+    m_ref = vec_to_sym(v_ref, preserve_norm=False, upper=False)
+    calls = []
+
+    class PackingBackend:
+        def sym_to_upper(self, mat, preserve_norm=True, upper=True):
+            calls.append(("sym_to_upper", preserve_norm, upper))
+            if not preserve_norm and not upper:
+                return NotImplemented
+            return mat.new_full(
+                (*mat.shape[:-2], mat.shape[-1] * (mat.shape[-1] + 1) // 2), 7.0
+            )
+
+        def vec_to_sym(self, vec, preserve_norm=True, upper=True):
+            calls.append(("vec_to_sym", preserve_norm, upper))
+            if not preserve_norm and not upper:
+                return NotImplemented
+            n = int((1 + 8 * vec.shape[-1]) ** 0.5 - 1) // 2
+            return vec.new_full((*vec.shape[:-1], n, n), 3.0)
+
+    vech = Vech(preserve_norm=True, upper=False)
+    with spectral_backend(PackingBackend()):
+        assert_close(sym_to_upper(x, preserve_norm=False, upper=False), v_ref)
+        assert_close(vec_to_sym(v_ref, preserve_norm=False, upper=False), m_ref)
+
+        out_v = vech(x)
+        assert_close(out_v, torch.full_like(out_v, 7.0))
+        out_m = vech.inverse_transform(out_v)
+        assert_close(out_m, torch.full_like(out_m, 3.0))
+        assert_close(LogEig(upper=True)(x), torch.full_like(out_v, 7.0))
+        assert_close(ExpEig(upper=True)(out_v), ExpEig()(out_m))
+
+    assert calls == [
+        ("sym_to_upper", False, False),
+        ("vec_to_sym", False, False),
+        ("sym_to_upper", True, False),
+        ("vec_to_sym", True, False),
+        ("sym_to_upper", True, True),
+        ("vec_to_sym", True, True),
+    ]
