@@ -11,6 +11,7 @@ from spd_learn.models.phase_spdnet import PhaseDelay
 from spd_learn.modules.bilinear import BiMap, BiMapIncreaseDim
 from spd_learn.modules.modeig import ExpEig, LogEig
 from spd_learn.modules.residual import LogEuclideanResidual
+from spd_learn.modules.utils import PatchEmbeddingLayer
 
 from .constants import EXAMPLE_2X2_SPD_MATRIX
 
@@ -806,3 +807,30 @@ def test_bimap_subspace_projector(parametrized):
     )
     if parametrized:
         assert torch.allclose(P, bimap.weight @ bimap.weight.mT, atol=1e-5)
+
+
+@pytest.mark.parametrize(
+    "shape,n_patches,stride",
+    [
+        ((4, 6, 20), 4, None),
+        ((4, 6, 21), 4, None),
+        ((2, 3, 6, 20), 4, 2),
+    ],
+)
+def test_patch_embedding_forward(shape, n_patches, stride):
+    """PatchEmbeddingLayer extracts exact temporal slices as a zero-copy view."""
+    torch.manual_seed(0)
+    x = torch.randn(*shape)
+    patch_size = shape[-1] // n_patches
+    step = patch_size if stride is None else stride
+
+    out = PatchEmbeddingLayer(n_chans=shape[-2], n_patches=n_patches, stride=stride)(x)
+    expected = torch.stack(
+        [
+            x[..., s : s + patch_size]
+            for s in range(0, shape[-1] - patch_size + 1, step)
+        ],
+        dim=-3,
+    )
+    assert torch.equal(out, expected)
+    assert out.untyped_storage().data_ptr() == x.untyped_storage().data_ptr()
