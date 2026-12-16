@@ -4,9 +4,7 @@ from typing import Optional
 
 import torch
 
-from einops.layers.torch import Rearrange
 from torch import nn
-from torch.nn import functional as F
 
 from ..functional.core import sym_to_upper, vec_to_sym
 from ..functional.utils import unvec_batch, vec_batch
@@ -15,18 +13,23 @@ from ..functional.utils import unvec_batch, vec_batch
 class PatchEmbeddingLayer(nn.Module):
     """Patch Embedding Layer.
 
-    This layer extracts patches from an input signal using an unfolding
-    operation, which is similar to a convolution.
+    This layer extracts temporal patches from an input signal using a zero-copy
+    unfolding view.
 
     Parameters
     ----------
     n_chans : int
         Number of input channels.
     n_patches : int
-        Number of patches to extract.
+        Number of patches used to determine the patch size
+        (``time // n_patches``).
     stride : int, optional
-        The step size between patches. If `None`, it defaults to the patch
+        The step size between patches. If ``None``, it defaults to the patch
         size, resulting in non-overlapping patches.
+    device : torch.device, optional
+        Device to place the output tensor on.
+    dtype : torch.dtype, optional
+        Data type of the output tensor.
     """
 
     def __init__(
@@ -50,30 +53,21 @@ class PatchEmbeddingLayer(nn.Module):
         Parameters
         ----------
         x : torch.Tensor
-            Input tensor of shape `(batch, channels, time)`.
+            Input tensor of shape ``(..., channels, time)``.
 
         Returns
         -------
         torch.Tensor
-            A tensor of patches with shape
-            `(batch, n_patches, channels, patch_size)`.
+            A strided view of patches with shape
+            ``(..., n_out_patches, channels, patch_size)`` sharing storage
+            with ``x``. Avoid mutating the returned tensor in-place,
+            especially when ``stride < patch_size``.
         """
         x = x.to(device=self.device, dtype=self.dtype)
 
-        time = x.shape[-1]
-        patch_size = time // self.n_patches
-        stride = (self.stride, 1) if self.stride is not None else (patch_size, 1)
-
-        x_unsqueezed = x.unsqueeze(-1)
-        patches = F.unfold(
-            input=x_unsqueezed, kernel_size=(patch_size, 1), stride=stride
-        )
-        patches = Rearrange(
-            "batch (chans time) patches -> batch patches chans time",
-            time=patch_size,
-            chans=self.n_chans,
-        )(patches)
-        return patches
+        patch_size = x.shape[-1] // self.n_patches
+        stride = patch_size if self.stride is None else self.stride
+        return x.unfold(-1, patch_size, stride).transpose(-3, -2)
 
 
 class Vec(nn.Module):
