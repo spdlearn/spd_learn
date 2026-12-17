@@ -1118,3 +1118,14 @@ and return the modified tensor for convenience.
 
    stiefel_
    spd_identity_
+
+
+Monitoring
+==========
+
+.. currentmodule:: spd_learn
+
+.. autosummary::
+   :toctree: generated/monitoring
+
+   SPDMonitor
