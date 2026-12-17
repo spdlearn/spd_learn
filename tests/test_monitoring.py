@@ -104,8 +104,21 @@ def test_invalid_matrices():
     assert row == {"sampled": 3, "nonfinite": 1, "asymmetric": 1, "min_eigenvalue": 1}
 
 
+def test_summary(capsys):
+    with SPDMonitor(ReEig(0.5), verbose=True) as mon:
+        assert "no sampled" in mon.summary()
+        mon.model(torch.diag(torch.tensor([0.1, 1.0])))
+    assert "50.0%" in capsys.readouterr().out
+
+
 def test_metric_errors_and_cleanup():
     model = ReEig()
+    with pytest.raises(ValueError, match="positive integers"):
+        SPDMonitor(model, every_n_steps=0)
+    with pytest.raises(ValueError, match="at least one metric"):
+        SPDMonitor(model, metrics=[])
+    with pytest.raises(ValueError, match="Duplicate metric"):
+        SPDMonitor(model, metrics=["effective_rank", "effective_rank"])
     with pytest.raises(ValueError, match="Unknown metric"):
         SPDMonitor(model, metrics=["unknown"])
     for name in ("sampled", "indefinite"):
