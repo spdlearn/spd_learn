@@ -9,11 +9,11 @@ How to Monitor SPDNet During Training
 
 The :class:`~spd_learn.SPDMonitor` can help during training by capturing
 the statistics of each SPD layer at the end of every epoch. It can report
-pre-defined metrics such as the minimum eigenvalue and condition number, 
-as well as custom metrics. 
+pre-defined metrics such as the minimum eigenvalue and condition number,
+as well as custom metrics.
 
-To illustrate its use, we simulate a channel fault in synthetic 
-trials and use :class:`~spd_learn.SPDMonitor` to monitor the covariance 
+To illustrate its use, we simulate a channel fault in synthetic
+trials and use :class:`~spd_learn.SPDMonitor` to monitor the covariance
 matrices across epochs.
 
 """
@@ -22,10 +22,10 @@ matrices across epochs.
 # Synthetic Trials with a Channel Fault
 # ------------------------------------------------
 #
-# We generate 32 synthetic trials with three channels and 128 time samples, 
-# that is ``(32,3,128)``, having two classes of equal size. The first two 
-# channels are independent Gaussian noise, while the third channel is a 
-# mixture of the first channel and independent noise. The mixing weight increases 
+# We generate 32 synthetic trials with three channels and 128 time samples,
+# that is ``(32,3,128)``, having two classes of equal size. The first two
+# channels are independent Gaussian noise, while the third channel is a
+# mixture of the first channel and independent noise. The mixing weight increases
 # from 0 to 0.99 across epochs, simulating a channel fault.
 #
 
@@ -52,10 +52,11 @@ def mix_channels(weight):
 # Adding a Custom metric
 # -------------------------------
 #
-# Let us construct a metric that test whether two channels carry the same signal. 
-# For this we can compute the largest absolute correlation between distinct 
+# Let us construct a metric that test whether two channels carry the same signal.
+# For this we can compute the largest absolute correlation between distinct
 # channels in each trial.
 #
+
 
 def peak_corr(x):
     std = x.diagonal(dim1=-2, dim2=-1).sqrt()
@@ -67,11 +68,11 @@ def peak_corr(x):
 # Monitoring the Training
 # ------------------------
 #
-# We can pass ``metrics`` to the :class:`~spd_learn.SPDMonitor` to include 
-# our custom metric alongside the built-in metrics. By setting ``every_n_steps=2``, 
-# we sample the SPD layers every two batches. With ``verbose=True``, we print the 
+# We can pass ``metrics`` to the :class:`~spd_learn.SPDMonitor` to include
+# our custom metric alongside the built-in metrics. By setting ``every_n_steps=2``,
+# we sample the SPD layers every two batches. With ``verbose=True``, we print the
 # running epoch summary after each sampled forward.
-# 
+#
 # Call ``end_epoch()`` after each epoch. Otherwise, subsequent batches keep
 # accumulating in the same history entry.
 # You can also call ``reset()`` to clear the history if needed.
