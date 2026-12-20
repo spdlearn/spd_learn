@@ -268,6 +268,7 @@ html_theme_options = {
         "generated/auto_examples/paper_reproductions/tutorial_06_gevd_and_loewner_backprop": [],
         "generated/auto_examples/paper_reproductions/tutorial_07_msa_similarity": [],
         "generated/auto_examples/paper_reproductions/tutorial_08_imuon": [],
+        "generated/auto_examples/paper_reproductions/tutorial_10_matfae": [],
     },
     "footer_start": ["copyright"],
 }
