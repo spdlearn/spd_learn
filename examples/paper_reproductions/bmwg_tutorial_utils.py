@@ -154,12 +154,11 @@ def plot_localization(labels, d_null, regimes, d_star, ch):
     _, axes = plt.subplots(1, 2, figsize=(8.6, 3.5), sharey=True, layout="constrained")
     x = np.arange(len(labels), dtype=float)
     qn = np.quantile(d_null, 0.95, axis=0)
-    y_max = max(float(np.quantile(d, 0.95, axis=0).max()) for _, d in regimes) * 1.23
+    y_max = max(float(np.quantile(d, 0.95, axis=0).max()) for _, d, _ in regimes) * 1.23
     kw = dict(fmt="o", capsize=3.5, lw=1.7)
-    for ax, (title, dists) in zip(axes, regimes):
+    for ax, (title, dists, r_e) in zip(axes, regimes):
         m = np.median(dists, axis=0)
         q05, q95 = np.quantile(dists, 0.05, axis=0), np.quantile(dists, 0.95, axis=0)
-        r_e = (dists > d_null).mean(axis=0)
         ye = np.vstack([m - q05, q95 - m])
         ax.hlines(
             qn, x - 0.28, x + 0.28, colors=SPD_GREY, ls="--", label=r"Null $q_{0.95}$"
@@ -180,7 +179,7 @@ def plot_localization(labels, d_null, regimes, d_star, ch):
             ax.text(
                 xp,
                 max(q95[e], qn[e]) + 0.08,
-                f"R={r_e[e]:.2f}",
+                f"R={r_e[e]:.3f}",
                 ha="center",
                 size=8,
                 color=c,

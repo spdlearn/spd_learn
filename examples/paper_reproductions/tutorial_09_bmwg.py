@@ -7,25 +7,21 @@ r"""
 BMWG: Bayesian Matrix-Weighted Graphs on the SPD Cone
 =====================================================
 
-Imagine two weather stations across a bay—or two gene modules inside a
-tumor—where each node records two signals. In winter, the first signal locks
-tightly between the two nodes while the second is only loosely coupled. In
-summer, the *total* coupling budget between the two nodes stays identical:
-same trace, same determinant, and same individual eigenvalues. Only *which
-combination* of signals moves together has rotated by 45°—now their sum rises
-and falls in lockstep while their difference decouples.
+Suppose two weather stations record temperature and humidity. We
+standardize both measurements. In winter, the stations usually agree
+on temperature, but their humidity readings can differ. In summer,
+the stations tend to agree on the sum of the two standardized readings.
+For example, one station may be warmer and drier than the other.
 
-If your graph assigns a single number (a scalar weight) to each edge, what
-change does it report between winter and summer? *Zero.*
+How would we represent this change on a graph? A single weight tells us
+how strongly two stations are coupled, but gives us no way to specify
+which combination of measurements they agree on.
 
-Dey introduces **Bayesian Matrix-Weighted Graphs** (BMWG) to resolve this blind
-spot :cite:p:`dey2027bmwg`. Each edge :math:`e=(i,j)` carries its own symmetric
-positive definite (SPD) weight matrix :math:`W_e \in \mathcal{S}_{++}^d`. We
-walk through how BMWG turns context comparison into affine-invariant geometry
-and a single generalized eigenvalue decomposition (GEVD), samples edge
-posteriors on the SPD cone via **ConeMALA** without ever projecting back onto
-the cone, and uses a same-truth null replicate to separate genuine structural
-rewiring from finite-sample noise.
+In Bayesian Matrix-Weighted Graphs (BMWG), :cite:t:`dey2027bmwg` assigns a
+symmetric positive definite (SPD) matrix to each edge. We use a four-node
+example to compare two changes to the same edge. We first specify the
+weights and compute the penalties directly. We then simulate observations
+and estimate the weights to see whether we can identify the changed edge.
 
 .. card::
    :class-card: sd-border-1 sd-shadow-sm sd-mb-4
@@ -44,17 +40,17 @@ rewiring from finite-sample noise.
    :func:`~spd_learn.functional.vec_to_sym`
 
 .. meta::
-   :description: Work through Papri Dey's ICLR 2027 Bayesian Matrix-Weighted Graphs paper in PyTorch with SPD Learn: SPD edge Laplacians, GEVD directional modes, ConeMALA sampling, and null-calibrated change detection.
+   :description: Learn how Bayesian matrix-weighted graphs model multivariate relationships. Use SPD Learn and PyTorch to compare edge weights and sample their posterior with ConeMALA.
 
 .. dropdown:: Run the walkthrough on your computer
 
-   In a fresh Jupyter kernel, run the downloaded notebook from its first cell.
-   It installs the matching SPD Learn source and loads the plotting helpers.
-   All computations run on CPU in a few seconds.
+   Run the downloaded notebook from the first cell in a fresh kernel. The
+   first cell installs the matching version of SPD Learn and loads the
+   plotting helpers. The example runs on CPU.
 
-   To run the Python script from a checkout, install the dependencies with
-   ``python -m pip install -e . matplotlib scipy``. For a separate script
-   download, place
+   From a local checkout, install the dependencies with
+   ``python -m pip install -e . matplotlib scipy``. If you download the
+   script separately, save
    :download:`bmwg_tutorial_utils.py <../../../../../examples/paper_reproductions/bmwg_tutorial_utils.py>`
    and :download:`gevd_tutorial_utils.py <../../../../../examples/paper_reproductions/gevd_tutorial_utils.py>`
    alongside the script.
@@ -62,49 +58,41 @@ rewiring from finite-sample noise.
 1. What does a matrix on an edge penalize?
 ------------------------------------------
 
-Suppose a graph has :math:`m` nodes, each observing a vector
-:math:`x_i \in \mathbb{R}^d`, stacked into :math:`x \in \mathbb{R}^{md}`. For
-each undirected edge :math:`e=(i,j) \in \mathcal{E}`, an incidence block
-:math:`B_e \in \mathbb{R}^{md \times d}` places :math:`+I_d` on node :math:`i`
-and :math:`-I_d` on node :math:`j`, so :math:`B_e^\top x = x_i - x_j` is the
-vector difference across the edge. With edge matrices
-:math:`W_e \in \mathcal{S}_{++}^d` and diagonal ridge :math:`\rho > 0`, BMWG
-models :math:`x \sim \mathcal{N}(0, Q(W)^{-1})` through the block Laplacian
-precision
+Each of the :math:`m` nodes records a vector :math:`x_i\in\mathbb{R}^d`.
+We stack these vectors in node order to form :math:`x\in\mathbb{R}^{md}`.
+For an edge :math:`e=(i,j)`, we want to compare the two endpoints.
+The block incidence matrix :math:`B_e\in\mathbb{R}^{md\times d}` has
+:math:`I_d` at node :math:`i`, :math:`-I_d` at node :math:`j` and zeros
+elsewhere. Multiplying by its transpose gives :math:`B_e^\top x=x_i-x_j`.
+
+We model :math:`x\sim\mathcal{N}(0,Q(W)^{-1})`. For edge weights
+:math:`W_e\in\mathcal{S}_{++}^d` and :math:`\rho>0`, the precision matrix
+and its quadratic form satisfy
 
 .. math::
 
    Q(W) = \rho I_{md} + \sum_{e \in \mathcal{E}} B_e W_e B_e^\top,
    \qquad
    x^\top Q(W) x = \rho \|x\|_2^2
-   + \sum_{(i,j) \in \mathcal{E}} (x_i - x_j)^\top W_{ij} (x_i - x_j) > 0 .
+   + \sum_{(i,j) \in \mathcal{E}} (x_i - x_j)^\top W_{ij} (x_i - x_j).
 
-Think of each edge term :math:`(x_i - x_j)^\top W_{ij} (x_i - x_j)` as an
-**anisotropic multidimensional spring** linking node :math:`i` and node
-:math:`j`. A scalar-weighted graph restricts :math:`W_{ij} = w_{ij} I_d`,
-pulling all :math:`d` channels toward agreement with identical stiffness and
-ignoring cross-channel coupling (such as pressure gradients driving wind
-gradients, or one pathway co-regulating another). Letting
-:math:`W_{ij} \in \mathcal{S}_{++}^d` be a full SPD matrix gives each edge its
-own principal axes and cross-channel stiffnesses while preserving the two key
-guarantees of scalar graph Laplacians:
+For a scalar weight :math:`W_{ij}=w_{ij}I_d`, the edge contributes
+:math:`w_{ij}\|x_i-x_j\|_2^2`. Two differences of equal length receive
+the same penalty. With a full matrix, the penalty also depends on the
+direction of the difference. In the weather example, this lets us assign
+a larger penalty to a difference in temperature than to a difference in
+humidity.
 
-1. **Automatic global positive definiteness.** In an unconstrained
-   :math:`md \times md` precision matrix, editing one off-diagonal block can
-   create negative eigenvalues elsewhere. Here, as long as :math:`\rho > 0` and
-   every :math:`W_e \succ 0` lives on the SPD cone, :math:`Q(W) \succ 0` holds
-   for *every* graph topology without cross-edge feasibility checks.
-2. **Invariance to within-node units.** If we rescale or linearly mix the
-   coordinates inside each node (:math:`x_i' = A x_i` for invertible
-   :math:`A \in \mathrm{GL}(d)`), keeping the physical energy
-   :math:`(x_i - x_j)^\top W_{ij} (x_i - x_j)` unchanged transforms every edge
-   matrix by **congruence**, :math:`W_e' = A^{-\top} W_e A^{-1}`.
+Each edge contributes a nonnegative term. For any :math:`x\ne 0`, the
+ridge term :math:`\rho\|x\|_2^2` is strictly positive, so :math:`Q(W)`
+is positive definite even if the graph is disconnected.
 
-Let us build a 4-module, 5-edge graph (a 4-node cycle plus diagonal chord
-M0–M2, with :math:`d = 2` features per node), rotate the chord M0–M2 by 45° at
-exact affine-invariant distance :math:`D^* = 1.5`, and check what happens to
-Euclidean Frobenius differences versus
-:func:`~spd_learn.functional.airm_distance` when we change sensor units.
+1.1 Building the graph
+^^^^^^^^^^^^^^^^^^^^^^
+
+We connect four nodes in a cycle and add the diagonal M0–M2. Each node
+has two features. We keep the four cycle weights fixed at the identity
+and vary the weight on M0–M2.
 """
 
 # sphinx_gallery_thumbnail_number = 1
@@ -123,48 +111,138 @@ import spd_learn.functional as spd
 enable_style()
 dt = torch.float64
 EDGES = ((0, 1), (1, 2), (2, 3), (3, 0), (0, 2))
-LABELS = ("M0-M1", "M1-M2", "M2-M3", "M3-M0", "M0-M2")
-M, D, E, CH, RHO, NU, D_STAR = 4, 2, 5, 4, 0.5, 4.0, 1.5
-EYE, B = torch.eye(D, dtype=dt), torch.zeros((5, 8, 2), dtype=dt)
-for _e, (_i, _j) in enumerate(EDGES):
-    B[_e, _i * D : (_i + 1) * D] = EYE
-    B[_e, _j * D : (_j + 1) * D] = -EYE
+LABELS = tuple(f"M{i}-M{j}" for i, j in EDGES)
 
-r = float(np.exp(np.arccosh(np.sqrt(np.cosh(D_STAR / np.sqrt(2.0))))))
-W0 = torch.diag(torch.tensor([r, 1.0 / r], dtype=dt))
-R45 = torch.tensor([[1.0, -1.0], [1.0, 1.0]], dtype=dt) / np.sqrt(2.0)
-W_rot = R45 @ W0 @ R45.mT
-W_scale = torch.diag(torch.tensor([r * np.exp(D_STAR), 1.0 / r], dtype=dt))
-
-A = torch.tensor([[2.0, 0.3], [0.0, 0.5]], dtype=dt)
-Ai = torch.linalg.inv(A).mT
-for tag, P, Q in (
-    ("Original units", W0, W_rot),
-    ("Changed units ", Ai @ W0 @ Ai.mT, Ai @ W_rot @ Ai.mT),
-):
-    d_ai = spd.airm_distance(P, Q).item()
-    d_fr = torch.linalg.matrix_norm(Q - P).item()
-    print(f"{tag}   AIRM {d_ai:.6f}   Frobenius ||ΔW||_F {d_fr:.3f}")
+M = 4  # Nodes
+D = 2  # Features per node
+E = len(EDGES)
+changed_edge = EDGES.index((0, 2))
+EYE = torch.eye(D, dtype=dt)
 
 ######################################################################
-# Changing coordinates inside each node inflates the Euclidean matrix
-# difference from 1.571 to 2.491—a 59% jump from a pure change of units—while
-# the affine-invariant distance stays fixed at 1.500000.
+# 1.2 From scalar to matrix-weighted graphs
+# ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+#
+# Each row of ``incidence`` stores :math:`b_e^\top`, with a :math:`+1`
+# at the first node and a :math:`-1` at the second. For M0–M2 this gives
+# :math:`(1,0,-1,0)`. The Kronecker product :math:`B_e=b_e\otimes I_d`
+# replaces each scalar with a scaled identity block. This lets us take
+# the difference between the two nodes one feature at a time.
+
+incidence = torch.zeros((E, M), dtype=dt)
+for e, (i, j) in enumerate(EDGES):
+    incidence[e, i] = 1.0
+    incidence[e, j] = -1.0
+
+# Stack one (M * D, D) block per edge.
+B = torch.kron(incidence.unsqueeze(-1), EYE)
+print(f"Incidence vectors: {incidence.shape}")
+print(f"Block incidence matrices: {B.shape}")
+print(f"Edge {LABELS[changed_edge]}:\n{B[changed_edge]}")
+
+######################################################################
+# 1.3 Two ways to change an edge
+# ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+#
+# We start with :math:`W^{(0)}=\operatorname{diag}(r,r^{-1})`. We can
+# increase the penalty on feature 1 or rotate the weight by 45°. To compare
+# the two changes under the affine-invariant Riemannian metric (AIRM),
+# we fix the distance at :math:`D^*=1.5` and choose :math:`r` as follows.
+#
+# .. math::
+#
+#    \eta = D^*/\sqrt{2}, \qquad
+#    \log r = \operatorname{arccosh}\sqrt{\cosh\eta}.
+#
+# Section 2 derives this choice from the two directional log-ratios.
+
+D_STAR = 1.5
+eta = D_STAR / np.sqrt(2.0)
+log_r = np.arccosh(np.sqrt(np.cosh(eta)))
+r = np.exp(log_r)
+W0 = torch.diag(torch.tensor([r, 1.0 / r], dtype=dt))
+
+# Scale the penalty on feature 1 alone.
+W_scale = W0.clone()
+W_scale[0, 0] *= np.exp(D_STAR)
+
+# Rotate both principal directions while preserving their strengths.
+theta = np.deg2rad(45)
+cos_theta, sin_theta = np.cos(theta), np.sin(theta)
+rotation = torch.tensor(
+    [[cos_theta, -sin_theta], [sin_theta, cos_theta]],
+    dtype=dt,
+)
+W_rot = rotation @ W0 @ rotation.mT
+
+for name, weight in (("Scaling", W_scale), ("Rotation", W_rot)):
+    distance = spd.airm_distance(W0, weight).item()
+    trace_change = torch.trace(weight - W0).item()
+    assert np.isclose(distance, D_STAR)
+    print(f"{name:10s}  AIRM = {distance:.3f}  Δtrace = {trace_change:.3f}")
+
+######################################################################
+# To see what the rotation changes, we evaluate the penalty
+# :math:`\delta^\top W\delta` for four differences :math:`\delta=x_0-x_2`.
+# We normalize each difference to unit length so that only its direction
+# varies.
+
+directions = {
+    "Feature 1": EYE[0],
+    "Feature 2": EYE[1],
+    "Sum": (EYE[0] + EYE[1]) / np.sqrt(2.0),
+    "Difference": (EYE[0] - EYE[1]) / np.sqrt(2.0),
+}
+
+print(f"{'Direction':12s} {'Baseline':>10s} {'Rotated':>10s}")
+for name, delta in directions.items():
+    baseline = delta @ W0 @ delta
+    rotated = delta @ W_rot @ delta
+    print(f"{name:12s} {baseline:10.3f} {rotated:10.3f}")
+
+######################################################################
+# The largest penalty moves from feature 1 to the sum of the two features.
+# Before rotation, a unit difference along the sum or the difference
+# direction costs the same. After rotation, the penalties are 2.057 and
+# 0.486, respectively.
+#
+# 1.4 Does a change of units matter?
+# ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+#
+# Suppose we apply the same invertible transformation :math:`x'_i=Ax_i`
+# at every node. Substituting :math:`x_i=A^{-1}x'_i` in the edge penalty
+# gives :math:`W'=A^{-\top}WA^{-1}`. We apply this transformation to both
+# weights and compare their distances again.
+
+A = torch.tensor([[2.0, 0.3], [0.0, 0.5]], dtype=dt)
+A_inv = torch.linalg.inv(A)
+W0_transformed = A_inv.mT @ W0 @ A_inv
+W_rot_transformed = A_inv.mT @ W_rot @ A_inv
+
+for name, baseline, rotated in (
+    ("Original units", W0, W_rot),
+    ("Changed units", W0_transformed, W_rot_transformed),
+):
+    airm = spd.airm_distance(baseline, rotated).item()
+    frobenius = torch.linalg.matrix_norm(rotated - baseline).item()
+    print(f"{name:16s}  AIRM = {airm:.6f}  Frobenius = {frobenius:.3f}")
+
+######################################################################
+# The Frobenius distance increases from 1.571 to 2.491. The AIRM distance
+# remains 1.5 because :func:`~spd_learn.functional.airm_distance` is invariant
+# under a common congruence transformation.
 #
 # 2. Which directions strengthened, and which weakened?
 # -----------------------------------------------------
 #
-# Knowing that edge M0–M2 moved by :math:`\delta_{\mathrm{AI}} = 1.5` tells us
-# *how much* the relationship changed, not *how* it changed. Both
-# ``W_scale`` (amplifying feature 1 alone, :math:`\Delta\operatorname{tr} = +7.16`)
-# and ``W_rot`` (rotating the coupling axis by 45°,
-# :math:`\Delta\operatorname{tr} = 0`) sit at the exact same AIRM distance
-# :math:`D^* = 1.5` from :math:`W^{(0)}`.
+# Scaling and rotation both give a distance of 1.5. To distinguish them,
+# we can compare the penalties along the same direction in both contexts.
+# For a generalized eigenvector :math:`v_k`, the eigenvalue :math:`\lambda_k`
+# is the ratio of the new penalty to the baseline penalty.
 #
-# To read off the mechanism of change, Dey solves the generalized eigenvalue
-# problem between the baseline edge :math:`W_e^{(0)}` and the new context
-# :math:`W_e^{(1)}` via Cholesky reduction (:cite:t:`congedo2026newlook`,
-# :ref:`tutorial-gevd-loewner`):
+# We solve the generalized eigenvalue problem by Cholesky reduction
+# (:cite:t:`congedo2026newlook`, :ref:`tutorial-gevd-loewner`). The log-ratios
+# :math:`\eta_k` give the AIRM distance directly.
 #
 # .. math::
 #
@@ -173,17 +251,14 @@ for tag, P, Q in (
 #    \delta_{\mathrm{AI}}\bigl(W_e^{(0)}, W_e^{(1)}\bigr)
 #    = \sqrt{\sum_{k=1}^d \eta_k^2} .
 #
-# Simultaneously, :math:`V^\top W_e^{(0)} V = I_d` and
-# :math:`V^\top W_e^{(1)} V = \operatorname{diag}(e^{\eta_k})`:
+# We normalize the eigenvectors so that :math:`V^\top W_e^{(0)}V=I_d`.
+# In this basis, :math:`V^\top W_e^{(1)}V=\operatorname{diag}(e^{\eta_k})`.
+# A positive :math:`\eta_k` means the penalty increased along :math:`v_k`.
+# A negative value means it decreased.
 #
-# - Directions with :math:`\eta_k > 0` (:math:`\lambda_k > 1`) **strengthened**
-#   in context 1.
-# - Directions with :math:`\eta_k < 0` (:math:`\lambda_k < 1`) **weakened** in
-#   context 1.
-# - Because :math:`\sum_k \eta_k = \log\det(W_e^{(1)}) - \log\det(W_e^{(0)})`,
-#   any volume-preserving rotation satisfies :math:`\sum_k \eta_k = 0`:
-#   strengthening and weakening cancel in scalar summaries while splitting
-#   cleanly into opposing signed modes.
+# For scaling, the log-ratios are 0 and 1.5. For rotation, one is negative
+# and the other positive. They sum to zero because their sum is the change
+# in log-determinant, and rotation preserves the determinant.
 
 
 def gevd_modes(W_a, W_b):
@@ -201,12 +276,16 @@ figures.plot_contours(W0, W_scale, W_rot, lam_rot, V_rot.numpy())
 plt.show()
 
 ######################################################################
-# **Figure 1.** Level contours :math:`\{z : z^\top W_e^{-1} z = 1\}` on chord
-# M0–M2. Both perturbations move :math:`W^{(0)}` (dashed grey) by AIRM distance
-# :math:`D^* = 1.5`. The 45° rotation (solid blue) keeps trace and determinant
-# unchanged, while the primal GEVD rays :math:`u_k = W^{(0)} v_k \mapsto \sqrt{\lambda_k}\, u_k`
-# connect the baseline contour directly onto its contracting
-# (:math:`\eta_1 = -1.06`) and expanding (:math:`\eta_2 = +1.06`) axes.
+# **Figure 1.** The dashed contour shows the baseline weight on M0–M2.
+# Scaling stretches the contour along feature 1. Rotation preserves its
+# shape and changes its orientation. We draw :math:`z^\top W_e^{-1}z=1`,
+# so the longer axis corresponds to the larger penalty in Section 1.
+# The arrows connect :math:`u_k=W^{(0)}v_k` on the baseline contour to
+# :math:`\sqrt{\lambda_k}\,u_k` on the rotated contour.
+#
+# The slider interpolates between the two changes in the tangent space
+# at the baseline. We rescale each step to keep the distance at 1.5.
+# The percentage gives the weight of the rotation in this interpolation.
 #
 # .. raw:: html
 #
@@ -249,7 +328,7 @@ for u in np.linspace(0.0, 1.0, 11):
 figures.edge_shift_explorer(slider_frames)
 
 ######################################################################
-# .. dropdown:: Work out the 45° rotation distance and GEVD modes by hand
+# .. dropdown:: Choosing the baseline weight for a 45° rotation
 #
 #    Start from :math:`W^{(0)} = \operatorname{diag}(r, r^{-1})` with
 #    :math:`r > 1`, so :math:`\det W^{(0)} = 1`. Rotating by :math:`45^\circ`
@@ -258,8 +337,8 @@ figures.edge_shift_explorer(slider_frames)
 #    .. math::
 #
 #       W_{\mathrm{rot}} = R(45^\circ)\, W^{(0)} R(45^\circ)^\top
-#       = \frac{1}{2}\begin{bmatrix} r + r^{-1} & r^{-1} - r \\
-#       r^{-1} - r & r + r^{-1} \end{bmatrix}.
+#       = \frac{1}{2}\begin{bmatrix} r + r^{-1} & r - r^{-1} \\
+#       r - r^{-1} & r + r^{-1} \end{bmatrix}.
 #
 #    Whitening by :math:`(W^{(0)})^{-1/2} = \operatorname{diag}(r^{-1/2}, r^{1/2})`
 #    gives a symmetric matrix :math:`C` with unit determinant and diagonal
@@ -281,111 +360,168 @@ figures.edge_shift_explorer(slider_frames)
 #    with exact GEVD modes
 #    :math:`(\eta_1, \eta_2) = (-D^*/\sqrt{2}, +D^*/\sqrt{2}) \approx (-1.061, +1.061)`.
 #
-# 3. Sampling on the SPD cone without falling off (ConeMALA)
-# ----------------------------------------------------------
+# 3. Sampling the edge weights with ConeMALA
+# ------------------------------------------
 #
-# Given :math:`n` zero-mean observations with sample covariance
-# :math:`S = \frac{1}{n}\sum_{\ell=1}^n x^{(\ell)} (x^{(\ell)})^\top`, the
-# Gaussian log-likelihood couples all :math:`E` edge matrices through
-# :math:`\log\det Q(W)`, so the posterior over
-# :math:`(W_1, \dots, W_E) \in (\mathcal{S}_{++}^d)^E` has no conjugate closed
-# form. An ordinary Euclidean Langevin update
-# :math:`W_e - h \nabla_{W_e}\Phi + \sqrt{2h}\,Z_e` routinely steps outside the
-# SPD cone whenever :math:`h` or the noise draw is moderate, and clamping
-# negative eigenvalues breaks Metropolis–Hastings detailed balance.
+# We now assume that we observe only the features at each node. To estimate
+# the distance between two contexts, we fit BMWG separately to each dataset
+# and use ConeMALA to sample the edge weights :cite:p:`dey2027bmwg`.
 #
-# Dey's **ConeMALA** sampler stays strictly inside the cone by matching the
-# prior measure, gradient, and proposal to product AIRM geometry:
+# 3.1 Constructing the posterior potential
+# ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 #
-# 1. **Intrinsic Wishart potential.** Independent Wishart priors
-#    :math:`W_e \sim \mathcal{W}_d(\nu, \Psi)` (with :math:`\nu = d + 2` and
-#    :math:`\Psi = \nu^{-1} I_d` so :math:`\mathbb{E}[W_e] = I_d`) carry
-#    :math:`\frac{\nu - d - 1}{2}\log\det W_e` against flat Lebesgue measure
-#    :math:`dW_e`. Changing reference measure to the affine-invariant volume
-#    element :math:`(\det W_e)^{-(d+1)/2}\,dW_e` cancels :math:`-(d+1)/2`,
-#    leaving the intrinsic potential
-#
-#    .. math::
-#
-#       \Phi(W) = \frac{n}{2}\bigl[\operatorname{tr}(S Q(W)) - \log\det Q(W)\bigr]
-#         - \frac{\nu}{2}\sum_{e=1}^E \log\det W_e
-#         + \frac{1}{2}\sum_{e=1}^E \operatorname{tr}(\Psi^{-1} W_e) .
-#
-# 2. **Whitened tangent proposal and exact exponential map.** At the current
-#    state :math:`W_e`, whiten the Euclidean gradient into the local identity
-#    frame, add isotropic symmetric noise :math:`Z_e \sim \mathcal{N}_{\mathrm{sym}}(0, I)`
-#    via :func:`~spd_learn.functional.vec_to_sym`, and retract onto the cone via
-#    :math:`W_e' = W_e^{1/2} \exp(T_e) W_e^{1/2} \succ 0`:
-#
-#    .. math::
-#
-#       T_e = -h\, W_e^{1/2}\bigl(\nabla_{W_e}\Phi(W)\bigr)W_e^{1/2}
-#             + \sqrt{2h}\, Z_e, \qquad
-#       W_e' = \operatorname{Exp}_{W_e}\bigl(W_e^{1/2} T_e W_e^{1/2}\bigr) .
-#
-# Every proposal is guaranteed SPD with **zero eigenvalue clamping**. Let us
-# write one complete ConeMALA transition and test it at :math:`n = 0` (pure
-# prior sampling, where the exact Wishart mean is :math:`\nu \Psi = I_2`).
+# Consider :math:`n` observations of the four nodes. Since we assume zero
+# mean, the sample covariance is
+# :math:`S = n^{-1}\sum_{\ell=1}^n x^{(\ell)}(x^{(\ell)})^\top`.
+# Even if we are only interested in M0–M2, the term :math:`\log\det Q(W)`
+# in the Gaussian likelihood depends on all five edges. We use the
+# incidence blocks from Section 1 to compute the precision matrix.
+
+RHO = 0.5  # Diagonal ridge in the graph precision
 
 
 def precision(W):
-    lap = torch.einsum("eab,ebf,ecf->ac", B, W, B)
-    return spd.ensure_sym(lap) + RHO * torch.eye(M * D, dtype=dt)
+    laplacian = torch.einsum("eab,ebf,ecf->ac", B, W, B)
+    return spd.ensure_sym(laplacian) + RHO * torch.eye(M * D, dtype=dt)
+
+
+######################################################################
+# For each edge we use an independent Wishart prior with :math:`\nu=d+2`
+# degrees of freedom and scale :math:`\Psi=I_d/\nu`. With this choice,
+# :math:`\mathbb{E}[W_e]=I_d`.
+#
+# The coefficient of :math:`\log\det W_e` in the usual Wishart log-density
+# is :math:`(\nu-d-1)/2`. ConeMALA uses the density with respect to the
+# AIRM volume element :math:`(\det W_e)^{-(d+1)/2}\,dW_e`. Dividing the
+# Wishart density by this volume factor adds :math:`(d+1)/2` to the
+# coefficient. This gives the following negative log-posterior, up to an
+# additive constant.
+#
+# .. math::
+#
+#    \Phi(W) =
+#    \underbrace{\frac{n}{2}[\operatorname{tr}(SQ)-\log\det Q]}_{\text{data}}
+#    + \underbrace{\frac{\nu}{2}\sum_e
+#    [\operatorname{tr}(W_e)-\log\det W_e]}_{\text{prior}}.
+#
+# In ``phi``, ``nu_e`` multiplies the log-determinant and ``psi``
+# multiplies the trace. Both default to :math:`\nu` here. We pass them
+# separately because the MAP estimates in Section 4 use different
+# coefficients.
+
+NU = D + 2
 
 
 def phi(W, S, n, nu_e=NU, psi=NU):
-    Q, trW = precision(W), torch.diagonal(W, dim1=-2, dim2=-1).sum()
-    ldQ = torch.linalg.slogdet(Q).logabsdet
-    ldW = torch.linalg.slogdet(W).logabsdet.sum()
-    return 0.5 * (n * ((S * Q).sum() - ldQ) + psi * trW - nu_e * ldW)
+    """Return the potential with log-determinant and trace coefficients."""
+    Q = precision(W)
+    logdet_Q = torch.linalg.slogdet(Q).logabsdet
+    data_term = n * ((S * Q).sum() - logdet_Q)
 
+    trace_W = torch.diagonal(W, dim1=-2, dim2=-1).sum()
+    logdet_W = torch.linalg.slogdet(W).logabsdet.sum()
+    return 0.5 * (data_term + psi * trace_W - nu_e * logdet_W)
 
-def conemala_step(W, pv, gr, S, n, h, gen):
-    """One projection-free product-AIRM ConeMALA Metropolis-Hastings step."""
-    q, s2h = D * (D + 1) // 2, np.sqrt(2.0 * h)
-    rt, _ = spd.matrix_sqrt_inv.apply(W)
-    mf = spd.ensure_sym(-h * (rt @ gr @ rt))
-    tf = mf + s2h * spd.vec_to_sym(torch.randn(E, q, dtype=dt, generator=gen))
-    te, tv = torch.linalg.eigh(tf)
-    Wp = spd.ensure_sym(rt @ (tv @ torch.diag_embed(te.exp()) @ tv.mT) @ rt)
-
-    Wr = Wp.detach().requires_grad_(True)
-    p_tensor = phi(Wr, S, n)
-    pp = p_tensor.item()
-    gp = spd.ensure_sym(torch.autograd.grad(p_tensor, Wr)[0])
-
-    rtp, irtp = spd.matrix_sqrt_inv.apply(Wp)
-    re, rv = torch.linalg.eigh(spd.ensure_sym(irtp @ W @ irtp))
-    lre = re.log()
-    assert torch.allclose(te, -lre.flip(-1), atol=1e-11)
-    tr = rv @ torch.diag_embed(lre) @ rv.mT
-    mr = spd.ensure_sym(-h * (rtp @ gp @ rtp))
-    lq = (((tr - mr) ** 2).sum() - ((tf - mf) ** 2).sum()).item() / (-4.0 * h)
-    u_draw = float(torch.rand((), generator=gen))
-    if np.log(u_draw) < min(0.0, (-pp + pv) + lq):
-        return Wp, pp, gp, 1
-    return W, pv, gr, 0
-
-
-# Sanity check at n = 0: sample the Wishart prior W_e ~ W_2(4, 1/4 I_2)
-S_zero = torch.zeros((M * D, M * D), dtype=dt)
-gen0, W_cur = torch.Generator().manual_seed(9), EYE.repeat(E, 1, 1)
-W_req = W_cur.clone().requires_grad_(True)
-p0 = phi(W_req, S_zero, 0)
-pv0, gr0 = p0.item(), spd.ensure_sym(torch.autograd.grad(p0, W_req)[0])
-prior_draws = []
-for step in range(320):
-    W_cur, pv0, gr0, _ = conemala_step(W_cur, pv0, gr0, S_zero, 0, 0.12, gen0)
-    if step >= 120:
-        prior_draws.append(W_cur.clone())
-prior_stack = torch.stack(prior_draws)
-min_eig = float(torch.linalg.eigvalsh(prior_stack).min())
-mean_diag = float(prior_stack.mean((0, 1)).diagonal().mean())
-assert min_eig > 0.0 and abs(mean_diag - 1.0) < 0.25
-print(f"Prior (n=0): min eig {min_eig:.3f}, mean diag {mean_diag:.3f}")
 
 ######################################################################
-# .. dropdown:: Why the curved-volume Jacobians cancel in Metropolis–Hastings
+# 3.2 Generating a proposal on the SPD manifold
+# ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+#
+# A direct update of :math:`W_e` with additive Gaussian noise can produce
+# an indefinite matrix. We compute the Langevin step in whitened tangent
+# coordinates. For a step size :math:`h` and Euclidean gradient
+# :math:`\nabla_{W_e}\Phi(W)`, the update in these coordinates is
+#
+# .. math::
+#
+#    T_e = -h W_e^{1/2}\nabla_{W_e}\Phi(W)W_e^{1/2} + \sqrt{2h}\,Z_e.
+#
+# In our example, :math:`Z_e` is a symmetric :math:`2\times 2` matrix.
+# We draw three independent standard normal variables per edge.
+# :func:`~spd_learn.functional.vec_to_sym` divides the off-diagonal
+# coefficient by :math:`\sqrt{2}` since it appears twice in the matrix.
+# The Frobenius norm of :math:`Z_e` then equals the Euclidean norm of
+# the three coefficients.
+#
+# We then compute :math:`W'_e=W_e^{1/2}\exp(T_e)W_e^{1/2}`. Since
+# :math:`T_e` is symmetric, its matrix exponential is positive definite.
+# We use the eigenvalues of :math:`T_e` to check the reverse step.
+
+
+def propose_weights(W, gradient, h, gen):
+    sqrt_W, _ = spd.matrix_sqrt_inv.apply(W)
+    drift = spd.ensure_sym(-h * (sqrt_W @ gradient @ sqrt_W))
+
+    n_coeffs = D * (D + 1) // 2
+    noise = torch.randn(E, n_coeffs, dtype=dt, generator=gen)
+    tangent = drift + np.sqrt(2.0 * h) * spd.vec_to_sym(noise)
+
+    values, vectors = torch.linalg.eigh(tangent)
+    exp_tangent = vectors @ torch.diag_embed(values.exp()) @ vectors.mT
+    proposal = spd.ensure_sym(sqrt_W @ exp_tangent @ sqrt_W)
+    return proposal, tangent, drift, values
+
+
+######################################################################
+# 3.3 Metropolis–Hastings correction
+# ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+#
+# The proposal density :math:`q(W'\mid W)` depends on the gradient at
+# :math:`W`. To evaluate :math:`q(W\mid W')` we also need the gradient at
+# :math:`W'`. We accept or reject all five edge weights together, with
+# acceptance probability
+#
+# .. math::
+#
+#    \alpha(W,W') = \min\left\{1,\exp[\Phi(W)-\Phi(W')]
+#    \frac{q(W\mid W')}{q(W'\mid W)}\right\}.
+#
+# If we reject the proposal, the weights remain unchanged and we can
+# reuse the gradient in the next iteration.
+#
+# .. raw:: html
+#
+#    <details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
+#    <summary class="sd-summary-title sd-card-header">Implementation of a ConeMALA step</summary>
+
+
+def potential_and_gradient(W, S, n):
+    weights = W.detach().requires_grad_(True)
+    potential = phi(weights, S, n)
+    gradient = torch.autograd.grad(potential, weights)[0]
+    return potential.item(), spd.ensure_sym(gradient)
+
+
+def conemala_step(W, potential, gradient, S, n, h, gen):
+    """Propose all edge weights jointly and apply the acceptance test."""
+    proposal, tangent, drift, values = propose_weights(W, gradient, h, gen)
+    new_potential, new_gradient = potential_and_gradient(proposal, S, n)
+
+    # Express the return move in the frame of the proposed weights.
+    root, inv_root = spd.matrix_sqrt_inv.apply(proposal)
+    relative = spd.ensure_sym(inv_root @ W @ inv_root)
+    eigenvalues, vectors = torch.linalg.eigh(relative)
+    reverse_values = eigenvalues.log()
+    assert torch.allclose(values, -reverse_values.flip(-1), atol=1e-11)
+    reverse_tangent = vectors @ torch.diag_embed(reverse_values) @ vectors.mT
+    reverse_drift = spd.ensure_sym(-h * (root @ new_gradient @ root))
+
+    # Gaussian noise has variance 2h in each tangent coordinate.
+    forward_error = (tangent - drift).square().sum()
+    reverse_error = (reverse_tangent - reverse_drift).square().sum()
+    log_ratio = (forward_error - reverse_error).item() / (4.0 * h)
+    log_accept = min(0.0, potential - new_potential + log_ratio)
+    if np.log(float(torch.rand((), generator=gen))) < log_accept:
+        return proposal, new_potential, new_gradient, 1
+    return W, potential, gradient, 0
+
+
+######################################################################
+# .. raw:: html
+#
+#    </details>
+#
+# .. dropdown:: Why do the Jacobians cancel?
 #
 #    Mapping tangent proposals :math:`T_e \in \mathcal{S}^d` onto the SPD cone
 #    via :math:`W_e' = W_e^{1/2}\exp(T_e)W_e^{1/2}` stretches AIRM volume by
@@ -396,68 +532,88 @@ print(f"Prior (n=0): min eig {min_eig:.3f}, mean diag {mean_diag:.3f}")
 #       = \sum_{1 \le i < j \le d}
 #         \log \frac{\sinh\bigl((\xi_i - \xi_j)/2\bigr)}{(\xi_i - \xi_j)/2},
 #
-#    where :math:`\xi_1, \dots, \xi_d` are the eigenvalues of :math:`T_e` (evaluated
-#    via a 5-term Horner expansion when :math:`|\xi_i - \xi_j|` is small so
-#    :math:`\sinh(x)/x` never loses digits).
-#
-#    Why does ``conemala_step`` assert ``te == -lre.flip(-1)`` and omit that
-#    Jacobian difference from ``lq``? Look at the reverse whitened tangent
-#    matrix from :math:`W_e'` back to :math:`W_e`:
+#    where :math:`\xi_i` are the eigenvalues of :math:`T_e`. To see why the
+#    Jacobians cancel, consider the reverse whitened matrix:
 #
 #    .. math::
 #
 #       (W_e')^{-1/2} W_e (W_e')^{-1/2}
 #       \sim W_e^{1/2} (W_e')^{-1} W_e^{1/2} = e^{-T_e}.
 #
-#    Similar matrices share eigenvalues, so the eigenvalues of
-#    :math:`T_e^{\mathrm{rev}} = \log\bigl((W_e')^{-1/2} W_e (W_e')^{-1/2}\bigr)`
-#    are **exact negatives** :math:`(-\xi_d, \dots, -\xi_1)` of :math:`T_e`'s
-#    eigenvalues! Because :math:`\sinh(-x)/(-x) = \sinh(x)/x` is even, the
-#    forward and reverse volume Jacobians agree to machine precision and cancel
-#    identically in the Metropolis–Hastings ratio. Crucially,
-#    :math:`T_e^{\mathrm{rev}} \neq -T_e` as *matrices* (they differ by an
-#    orthogonal polar factor whenever :math:`W_e` and :math:`T_e` do not
-#    commute), so :math:`T_e^{\mathrm{rev}}` is still required for the reverse
-#    Gaussian drift term :math:`\|T_e^{\mathrm{rev}} - M_e^{\mathrm{rev}}\|_F^2`.
+#    If the eigenvalues of :math:`T_e` are in ascending order, those of
+#    the reverse tangent matrix are :math:`(-\xi_d,\ldots,-\xi_1)`.
+#    This is the reason for ``flip(-1)`` in ``conemala_step``. Since
+#    :math:`\sinh(x)/x` is even, the two Jacobians cancel in the ratio.
+#
+#    The same argument does not apply to the eigenvectors. In general,
+#    :math:`T_e^{\mathrm{rev}}\ne -T_e`, so we still need to compute
+#    :math:`T_e^{\mathrm{rev}}=\log((W_e')^{-1/2}W_e(W_e')^{-1/2})`
+#    to evaluate the reverse Gaussian density.
+#
+# **Sampling from the prior.** We can check the implementation by setting
+# :math:`n=0`. The likelihood term vanishes and we know the expected value
+# of each weight matrix, :math:`\nu\Psi=I_2`. We discard the first 120
+# iterations and average the diagonal entries over the five edges and
+# the remaining 200 samples.
+
+S_zero = torch.zeros((M * D, M * D), dtype=dt)
+gen0 = torch.Generator().manual_seed(9)
+W_cur = EYE.repeat(E, 1, 1)
+potential, gradient = potential_and_gradient(W_cur, S_zero, 0)
+prior_draws = []
+for step in range(320):
+    W_cur, potential, gradient, _ = conemala_step(
+        W_cur, potential, gradient, S_zero, 0, 0.12, gen0
+    )
+    if step >= 120:
+        prior_draws.append(W_cur.clone())
+
+prior_stack = torch.stack(prior_draws)
+min_eig = float(torch.linalg.eigvalsh(prior_stack).min())
+mean_diag = float(prior_stack.mean((0, 1)).diagonal().mean())
+assert min_eig > 0.0 and abs(mean_diag - 1.0) < 0.25
+print(f"Prior (n=0): min eig {min_eig:.3f}, mean diag {mean_diag:.3f}")
+
+######################################################################
+# In this run, the average diagonal entry is 0.921 and the smallest
+# eigenvalue is positive. This checks one prior moment and positivity.
+# We would need separate diagnostics to assess posterior convergence.
 #
 # 4. Separating structural rewiring from finite-sample noise
 # ----------------------------------------------------------
 #
-# Suppose two datasets :math:`C_0` and :math:`C_0'` (:math:`n = 600` samples
-# each) are generated from the **exact same baseline graph** :math:`W^\star`.
-# Because :math:`D_e = \delta_{\mathrm{AI}}(W_e^{(0)}, W_e^{(1)})` is a
-# nonnegative distance between noisy estimates, its posterior median is strictly
-# positive on every unchanged edge—and diagonal chord M0–M2 fluctuates more than
-# the four cycle edges because of its local graph neighborhood. A fixed cutoff
-# such as flagging edge :math:`e` whenever :math:`D_e > 0.5` therefore triggers
-# systematic false positives on unchanged edges.
+# If we fit the model twice to independent samples from the same graph,
+# the estimated weights will differ. How large is this difference compared
+# with the effect we introduced on M0–M2?
 #
-# Dey's Experiment A fixes this by separating **effect magnitude** (:math:`D_e`)
-# from **change evidence**:
+# We use a smaller version of Experiment A from :cite:t:`dey2027bmwg`.
+# We simulate four datasets of 600 observations each. The first two,
+# :math:`C_0` and :math:`C'_0`, share the baseline weights. For the other
+# two we change M0–M2 by scaling or rotating its weight as in Section 1.
 #
-# 1. Fit a **same-truth null replicate** :math:`(C_0, C_0')` to obtain each
-#    edge's finite-sample noise distribution :math:`D_{e,\mathrm{null}}` and its
-#    95th percentile :math:`q_{0.95,e}^{\mathrm{null}}`.
-# 2. Score any candidate comparison :math:`(C_0, C_1)` by the posterior
-#    exceedance probability
+# For each edge, the distances between draws from the two baseline fits
+# give us a reference distribution :math:`D_{e,\mathrm{null}}`. We then
+# compare :math:`C_0` with each modified graph. The score :math:`R_e` is
+# the probability that the candidate distance exceeds the null distance.
 #
-#    .. math::
+# .. math::
 #
-#       R_e = \mathbb{P}\bigl(D_{e,\mathrm{cand}} > D_{e,\mathrm{null}}\bigr),
+#    R_e = \mathbb{P}\bigl(D_{e,\mathrm{cand}} > D_{e,\mathrm{null}}\bigr).
 #
-#    calling an edge changed when :math:`R_e \ge 0.95` (under no change,
-#    :math:`R_e \approx 0.50`).
+# We use the paper's cutoff of :math:`R_e\ge 0.95` for this simulation.
+# It does not imply a 5% false positive rate.
 #
-# Let us run Experiment A on our 5-edge graph (:math:`n = 600`, planted
-# :math:`D^* = 1.5` on chord M0–M2) under both the **one-direction scale shift**
-# and the **45° pure rotation**, comparing **BMWG (ConeMALA)** against two
-# natural baselines from Tables 10–12 of the paper:
+# To assess how well we recover the change in the weight matrix, we
+# compare the ConeMALA posterior mean with two point estimates.
 #
-# - **BMWG (Lebesgue MAP):** maximizes the Lebesgue log-posterior (Wishart
-#   exponent :math:`\nu - d - 1`) in log-Cholesky coordinates via L-BFGS-B.
-# - **Isotropic BMWG:** restricts :math:`W_e = w_e I_d` with
-#   :math:`w_e \sim \mathrm{Gamma}(\nu/2, 2/\nu)`—a Bayesian scalar-edge model
-#   sharing the exact same graph likelihood and prior mean :math:`I_d`.
+# - **Lebesgue MAP.** We maximize the posterior density with respect to
+#   :math:`dW` using L-BFGS-B in log-Cholesky coordinates. The coefficient
+#   of :math:`\log\det W_e` in the log-prior is :math:`(\nu-d-1)/2`.
+# - **Isotropic BMWG.** We restrict :math:`W_e=w_eI_d` and use a Gamma prior
+#   with shape :math:`\nu/2` and scale :math:`2/\nu`, so the prior mean of
+#   :math:`W_e` remains :math:`I_d`. For this example we optimize the
+#   density in :math:`\log w_e` (intrinsic MAP). The paper estimates the
+#   posterior mean of :math:`w_e` from MALA samples.
 #
 # .. raw:: html
 #
@@ -465,7 +621,7 @@ print(f"Prior (n=0): min eig {min_eig:.3f}, mean diag {mean_diag:.3f}")
 #    <summary class="sd-summary-title sd-card-header">Python for Lebesgue MAP, Isotropic BMWG, and the four ConeMALA chains</summary>
 
 W_BASE = EYE.repeat(E, 1, 1)
-W_BASE[CH] = W0
+W_BASE[changed_edge] = W0
 
 
 def fit_map(S, n, iso=False):
@@ -517,7 +673,7 @@ def sim_cov(W, n, seed):
 
 
 N_OBS, W_sp, W_rt = 600, W_BASE.clone(), W_BASE.clone()
-W_sp[CH], W_rt[CH] = W_scale, W_rot
+W_sp[changed_edge], W_rt[changed_edge] = W_scale, W_rot
 Ws = (W_BASE, W_BASE, W_sp, W_rt)
 Ss = [sim_cov(W, N_OBS, 151 + k) for k, W in enumerate(Ws)]
 maps = [fit_map(S, N_OBS) for S in Ss]
@@ -526,19 +682,10 @@ pairs = enumerate(zip(Ss, maps))
 runs = [run_chain(S, N_OBS, Wi, seed=11 + k) for k, (S, Wi) in pairs]
 (ch0, a0), (chn, _), (chsp, asp), (chrt, art) = runs
 
-rng = np.random.default_rng(77)
-i0, i1 = rng.choice(len(ch0), 600), rng.choice(len(chn), 600)
-d_null = spd.airm_distance(ch0[i0], chn[i1]).numpy()
-d_sp = spd.airm_distance(ch0[i0], chsp[i1]).numpy()
-d_rt = spd.airm_distance(ch0[i0], chrt[i1]).numpy()
-for dists in (d_sp, d_rt):
-    r_e = (dists > d_null).mean(axis=0)
-    assert r_e[CH] > 0.95 and max(r_e[e] for e in range(E) if e != CH) < 0.85
-
 
 def rel_err(a, b, wt):
-    dw = wt[CH] - W0
-    return float((b[CH] - a[CH] - dw).norm() / dw.norm())
+    dw = wt[changed_edge] - W0
+    return float((b[changed_edge] - a[changed_edge] - dw).norm() / dw.norm())
 
 
 m_cm = (ch0.mean(0), chsp.mean(0), chrt.mean(0))
@@ -547,7 +694,10 @@ errs = [[rel_err(a, b1, W_sp), rel_err(a, b2, W_rt)] for a, b1, b2 in est]
 assert errs[0][0] < errs[2][0] and errs[0][1] < errs[2][1]
 
 methods_eta = [
-    (lb, *(float(v) for v in gevd_modes(a[CH], b[CH])[0].log()))
+    (
+        lb,
+        *(float(v) for v in gevd_modes(a[changed_edge], b[changed_edge])[0].log()),
+    )
     for lb, a, b in (
         ("Planted truth", W_BASE, W_rt),
         ("ConeMALA", m_cm[0], m_cm[2]),
@@ -562,23 +712,65 @@ methods_eta = [
 #    </details>
 
 print(f"ConeMALA acc (C0 / scale / rot): {a0:.2f} / {asp:.2f} / {art:.2f}")
-regimes = [
-    ("One-direction scale shift", d_sp),
-    ("45° orientation rotation (Δtr = 0)", d_rt),
-]
-figures.plot_localization(LABELS, d_null, regimes, D_STAR, CH)
+
+######################################################################
+# We retain 220 draws from one chain per dataset. To form 600 distances
+# for each comparison, we sample with replacement from each chain.
+# We draw new baseline indices for each comparison, even though all three
+# use the same baseline posterior.
+
+
+def draw_product_distances(chain_a, chain_b, rng, n_draws=600):
+    """Return one row per posterior pair and one column per edge."""
+    ia = rng.choice(len(chain_a), n_draws, replace=n_draws > len(chain_a))
+    ib = rng.choice(len(chain_b), n_draws, replace=n_draws > len(chain_b))
+    return spd.airm_distance(chain_a[ia], chain_b[ib]).numpy()
+
+
+######################################################################
+# For each edge we independently resample the candidate and null distances.
+# The fraction of comparisons in which the candidate distance is larger
+# estimates :math:`R_e`. The dashed lines in Figure 2 show the 95th
+# percentiles of the null distances for reference.
+
+
+def separation_scores(candidate, null, rng):
+    """Estimate the probability of exceeding the null distance per edge."""
+    n_pairs = min(len(candidate), len(null))
+    scores = []
+    for dc, dn in zip(candidate.T, null.T, strict=True):
+        candidate_sample = rng.choice(dc, n_pairs, replace=True)
+        null_sample = rng.choice(dn, n_pairs, replace=True)
+        scores.append(np.mean(candidate_sample > null_sample))
+    return np.array(scores)
+
+
+null_rng, scale_rng, rotation_rng = np.random.default_rng(77).spawn(3)
+d_null = draw_product_distances(ch0, chn, null_rng)
+regimes = []
+for title, chain, rng in (
+    ("One-direction scale shift", chsp, scale_rng),
+    ("45° orientation rotation (Δtr = 0)", chrt, rotation_rng),
+):
+    distances = draw_product_distances(ch0, chain, rng)
+    scores = separation_scores(distances, d_null, rng)
+    detected = np.flatnonzero(scores >= 0.95)
+    assert detected.tolist() == [changed_edge]
+    print(f"{title}: {LABELS[changed_edge]} (R = {scores[changed_edge]:.3f})")
+    regimes.append((title, distances, scores))
+
+figures.plot_localization(LABELS, d_null, regimes, D_STAR, changed_edge)
 plt.show()
 
 ######################################################################
-# **Figure 2.** Notice first why null calibration matters: even under no change,
-# the dashed grey 95th-percentile bar (:math:`q_{0.95}^{\mathrm{null}}`) is
-# more than twice as high on diagonal chord M0–M2 (:math:`1.22`) as on cycle
-# edges M0–M1 and M3–M0 (:math:`0.48\text{--}0.68` across the four cycle edges),
-# so a fixed threshold like :math:`D_e > 0.8` would trigger false alarms under
-# the null. Comparing candidate draws against each edge's own null distribution
-# isolates M0–M2 cleanly (:math:`R_{e^*} = 1.00`) in *both* regimes while
-# keeping all four unchanged edges near :math:`0.5` (:math:`R_e \in [0.30, 0.74]`,
-# zero false positives).
+# **Figure 2.** Each point is the median distance between posterior draws.
+# The bars span the 5th to 95th percentiles. The dashed lines mark the
+# 95th percentile of each edge's null distribution. On M0–M2 this value
+# is nearly twice the largest value on the four cycle edges.
+#
+# Only M0–M2 reaches the cutoff in both experiments. The four cycle
+# edges have positive median distances even though their weights stayed
+# fixed.
 
 print("Method           Scale err   Rot err   Rotated (η₁, η₂)")
 for (nm, e1, e2), (es, er) in zip(methods_eta[1:], errs):
@@ -587,34 +779,37 @@ figures.plot_recovery(methods_eta, errs)
 plt.show()
 
 ######################################################################
-# **Figure 3.** Comparing the three estimators brings out two distinct findings
-# from Tables 10–12 of :cite:t:`dey2027bmwg`:
+# **Figure 3.** On the left, the two grey markers overlap because a scalar
+# weight gives the same log-ratio in every direction. For the rotation,
+# the true log-ratios have opposite signs. The isotropic model cannot
+# represent this change.
 #
-# 1. **Matrix vs. scalar edges.** Because Isotropic BMWG forces
-#    :math:`W_e = w_e I_d`, its two GEVD modes are constrained to be equal
-#    (:math:`\eta_1 = \eta_2 = +0.12`, overlapping grey markers near zero on
-#    the left). On the trace-preserving rotation it recovers none of the change
-#    (relative error 1.00, right at the dotted no-recovery baseline), and even
-#    on a single-channel scale shift it incurs 0.92 error because scaling
-#    :math:`I_2` over-perturbs the unchanged feature channel.
-# 2. **Posterior sampling vs. point MAP.** On point matrix error alone,
-#    **Lebesgue MAP and the ConeMALA posterior mean nearly tie** (0.03 vs. 0.04
-#    on scaling; 0.18 vs. 0.20 on rotation). ConeMALA's essential role is not
-#    beating MAP on point error—it is supplying the posterior draw distribution
-#    required for null-calibrated localization (:math:`R_e` in Figure 2) and
-#    non-asymptotic credible intervals on :math:`D_e` and :math:`(\eta_1, \eta_2)`.
+# On the right, we compare the estimated change :math:`\widehat{\Delta W}`
+# on M0–M2 with the change :math:`\Delta W^\star` used to generate the data.
+# The relative error is
+# :math:`\|\widehat{\Delta W}-\Delta W^\star\|_F/\|\Delta W^\star\|_F`.
+# An estimate of zero change gives an error of one. The isotropic estimate
+# is close to this value for the rotation. Even for scaling, it changes
+# both features when only the first one should change.
 #
-# 5. What the author measured at full scale
-# -----------------------------------------
+# The full-matrix MAP and posterior mean give similar errors in this run.
+# For Figure 2 we also need the variation across posterior draws, which
+# a single MAP estimate cannot provide.
 #
-# In the paper's full Experiment A (:math:`m = 5` gene modules, :math:`d = 3`
-# pathways per module, :math:`E = 6` edges, 5 replicate seeds × 4 effect sizes
-# :math:`D^* \in \{0.5, 0.75, 1.0, 1.5\}` = 120 conditions, 4 chains × 12,000
-# retained transitions), Tables 10 and 12 report mean relative deformation error
-# :math:`\|\widehat{\Delta W}_{e^*} - \Delta W_{e^*}^\star\|_F / \|\Delta W_{e^*}^\star\|_F`
-# averaged across effect sizes:
+# 5. Results reported in the paper
+# ---------------------------------
 #
-# .. list-table:: Archived 120-condition Experiment A deformation error (Tables 10 & 12 of :cite:t:`dey2027bmwg`)
+# In Experiment A, :cite:t:`dey2027bmwg` uses five gene modules, three
+# pathways per module and six edges. The 120 conditions combine five seeds,
+# four distances :math:`D^*\in\{0.5,0.75,1.0,1.5\}`, three sample sizes and
+# two types of change. The full model uses four chains with 12,000 retained
+# transitions each.
+#
+# The table below summarizes the paper's results across effect sizes.
+# Within each cell, the three errors correspond to 200, 500 and 1,000
+# observations, respectively.
+#
+# .. list-table:: Mean relative error on the changed edge (Tables 10 and 12 of :cite:t:`dey2027bmwg`)
 #    :header-rows: 1
 #
 #    * - Perturbation family
@@ -633,26 +828,23 @@ plt.show()
 #      - 0.777 / 0.454 / 0.337
 #      - 1.040 / 1.037 / 1.012
 #
-# Three broader results from the `author's reproducibility archive
+# The `reproducibility archive
 # <https://github.com/papridey/bayesian-matrix-weighted-graphs/tree/main/iclr2027>`__
-# place our walkthrough in context:
+# also includes the following experiments.
 #
-# - **Scaling to 100-node graphs with zero false positives (Tables 4–5).**
-#   Across cycle graphs with :math:`m \in \{5, 10, 20, 50, 100\}` nodes and
-#   :math:`d = 3` (up to 600 scalar SPD parameters), ConeMALA reaches worst-case
-#   rank-split :math:`\hat{R} \le 1.0065`, detects 25 of 25 planted changes, and
-#   produces **0 false positives across 900 unchanged-edge opportunities**.
-# - **When Gaussian Wald intervals around MAP break down (Table 2).** Under
-#   heavy-tailed Student-:math:`t_5` observations (:math:`n = 2000`), empirical
-#   MAP variance inflates to :math:`2.83\times` the inverse Fisher information,
-#   dropping nominal 90% Fisher-Wald coverage to **69%** (sandwich-calibrated
-#   intervals restore 89%).
-# - **Real-world multivariate networks (Appendices E & F).** Applied to **8
-#   Bay-Area Meteostat weather stations** (:math:`d = 4`: temperature, humidity,
-#   wind speed, and pressure across 16 geographic edges and 4 seasonal regimes)
-#   and **TCGA-BRCA breast-cancer expression** (ER-positive vs. ER-negative
-#   tumors), GEVD directional spectra uncover seasonal thermodynamic rotations
-#   and pathway-level rewirings that scalar edge weights collapse to zero.
+# - **Graph size (Tables 4–5).** On cycle graphs with 5 to 100 nodes and
+#   three features per node, the rule detected all 25 planted changes.
+#   None of the 900 unchanged edges across these comparisons reached the
+#   cutoff. The largest rank-normalized split :math:`\hat R` was 1.0065.
+# - **Heavy-tailed observations (Table 2).** With 2,000 observations from a
+#   Student distribution with five degrees of freedom, the empirical MAP
+#   variance was 2.83 times the inverse Fisher information. The nominal
+#   90% Wald intervals covered the true value in 69% of cases. Using a
+#   sandwich variance estimate increased coverage to 89%.
+# - **Weather and gene expression (Appendices E and F).** The weather
+#   analysis compares seasonal coupling across eight Bay Area stations
+#   using temperature, humidity, wind speed and pressure. The TCGA-BRCA
+#   analysis compares gene modules in ER-positive and ER-negative tumors.
 #
 # .. seealso::
 #
