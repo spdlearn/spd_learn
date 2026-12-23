@@ -10,8 +10,8 @@ ProLand: Retraction-Free Stiefel Landing and Muon Adapter Updates
 When you adapt a spatial-filter matrix or linear layer through a low-rank
 increment :math:`\Delta\mathbf{W} = \mathbf{B}\mathbf{A}`
 (:math:`\mathbf{B} \in \mathbb{R}^{m \times r}`,
-:math:`\mathbf{A} \in \mathbb{R}^{r \times n}`), unconstrained AdamW often
-drives the columns of :math:`\mathbf{B}` toward collinear directions, wasting
+:math:`\mathbf{A} \in \mathbb{R}^{r \times n}`), unconstrained training can
+leave the columns of :math:`\mathbf{B}` highly correlated, wasting part of
 the available rank budget. Constraining :math:`\mathbf{B}` to the **Stiefel
 manifold** :math:`\operatorname{St}(m, r) = \{\mathbf{B} : \mathbf{B}^\top\mathbf{B} = \mathbf{I}_r\}`
 eliminates basis redundancy without shrinking the expressible rank-:math:`r`
@@ -25,15 +25,14 @@ iterates explore an ambient tube around :math:`\operatorname{St}(m, r)` while
 pulling :math:`\mathbf{B}^\top\mathbf{B} \to \mathbf{I}_r` smoothly.
 
 Zhou, Zeng, Deng, Ge, and Ye introduce **ProLand** (*Product-space Landing*)
-:cite:p:`zhou2027proland`, combining two geometric ideas that cleanly separate
+:cite:p:`zhou2026proland`, combining two geometric ideas that cleanly separate
 objective progress from feasibility restoration:
 
 1. **Muon-style spectral directions in the product differential space**
    :math:`\mathcal{S}_{\mathbf{B},\mathbf{A}} = \{\Delta\mathbf{B}\,\mathbf{A} + \mathbf{B}\,\Delta\mathbf{A}\}`,
-   computed via the canonical polar factor
-   (:func:`~spd_learn.functional.orthogonal_polar_factor`) on an exact
-   :math:`2r \times 2r` thin core—never forming dense :math:`m \times n`
-   optimizer states.
+   computed via the canonical polar factor :math:`\mathbf{U}\mathbf{V}^\top`
+   on a core of at most :math:`2r \times 2r`—never forming dense
+   :math:`m \times n` optimizer states.
 2. **Stiefel-orthogonal factor realization** :math:`\mathbf{B}_t^\top\mathbf{D}_{B,t} = \mathbf{0}`
    *even at infeasible iterates*, which makes the optimization step
    Frobenius-orthogonal to the Landing gradient
@@ -44,7 +43,7 @@ objective progress from feasibility restoration:
 .. card::
    :class-card: sd-border-1 sd-shadow-sm sd-mb-4
 
-   **Fifteenth International Conference on Learning Representations** (ICLR 2027)
+   **arXiv preprint 2611.00236**, 30 October 2026
 
    **Chenyu Zhou** :sup:`1,†`, **Yuxuan Zeng** :sup:`1,†`, **Qi Deng** :sup:`1`,
    **Dongdong Ge** :sup:`1`, **Yinyu Ye** :sup:`1,2,3`
@@ -53,12 +52,12 @@ objective progress from feasibility restoration:
 
    `OpenReview (0CDQfZWRNF) <https://openreview.net/forum?id=0CDQfZWRNF>`__ ·
    `Preprint (arXiv 2611.00236) <https://arxiv.org/abs/2611.00236>`__ ·
-   :func:`~spd_learn.functional.orthogonal_polar_factor` ·
+   :func:`~spd_learn.init.stiefel_` ·
    :func:`~spd_learn.functional.bimap_transform` ·
    :class:`~spd_learn.modules.BiMap`
 
 .. meta::
-   :description: Reproduce Zhou et al. (ICLR 2027) ProLand in PyTorch with SPD Learn: infeasible Stiefel escape from retraction traps, B^T D_B = 0 Gram decoupling, exact 2r x 2r polar core, and BiMap SPD spatial-filter adaptation.
+   :description: Work through Zhou et al. (arXiv 2611.00236) ProLand in PyTorch with SPD Learn: infeasible Stiefel escape from retraction traps, B^T D_B = 0 Gram decoupling, thin polar core, and a synthetic BiMap adapter comparison.
 
 .. dropdown:: Run the walkthrough on your computer
 
@@ -73,11 +72,11 @@ objective progress from feasibility restoration:
    and :download:`gevd_tutorial_utils.py <../../../../../examples/paper_reproductions/gevd_tutorial_utils.py>`
    alongside the script.
 
-1. Why per-step Stiefel retractions can trap an adapter—and how Landing escapes
--------------------------------------------------------------------------------
+1. Why per-step Stiefel retractions can trap an adapter—and how Landing can escape
+----------------------------------------------------------------------------------
 
-Before proving convergence rates, Zhou et al. (Figure 1 and Appendix H) ask a
-deeper question: *does allowing temporary infeasibility change which stationary
+Zhou et al. (Figure 1 and Appendix H) ask a question that convergence rates
+do not answer: *does allowing temporary infeasibility change which stationary
 point an optimizer reaches?* Consider fitting :math:`\operatorname{diag}(1.5, 1)`
 with a rank-1 product :math:`\mathbf{W} = \mathbf{B}\mathbf{A}`
 (:math:`\mathbf{B} \in \operatorname{St}(2, 1)`,
@@ -90,9 +89,8 @@ with a rank-1 product :math:`\mathbf{W} = \mathbf{B}\mathbf{A}`
    \Bigr], \qquad \mathbf{W} = \mathbf{B}\mathbf{A} .
 
 Because :math:`\operatorname{rank}(\mathbf{W}) \le 1` forces
-:math:`w_{12}w_{21} = w_{11}w_{22}`, the off-diagonal penalty creates an
-interior saddle barrier :math:`4|w_{11}w_{22}|` separating **two strict
-axis minima** (up to sign symmetry
+:math:`w_{12}w_{21} = w_{11}w_{22}`, the off-diagonal penalty costs at least
+:math:`4|w_{11}w_{22}|` and separates **two axis minima** (up to sign symmetry
 :math:`(\mathbf{B}, \mathbf{A}) \leftrightarrow (-\mathbf{B}, -\mathbf{A})`):
 
 - the **global minimum** :math:`\mathbf{W}_{\mathrm{good}} = \operatorname{diag}(1.5, 0)`
@@ -103,10 +101,11 @@ axis minima** (up to sign symmetry
 Starting from the *same* feasible point
 :math:`\mathbf{B}_0 = (\tfrac{1}{2}, \tfrac{\sqrt{3}}{2})^\top`,
 :math:`\mathbf{A}_0 = 1.5\,\mathbf{B}_0^\top` under the exact same
-product-space Muon direction rule (Appendix L.4: :math:`\beta = 0.9`,
+product-space Muon direction rule (Appendix L.5: :math:`\beta = 0.9`,
 :math:`\gamma_t = 0.2 \cdot 0.97^{\max(0, t - 100)}`), let us compare
 **ProLand** (:math:`\rho = 0.30`) against **per-step polar retraction** and
-**scale-compensated retraction**.
+**scale-compensated retraction**. The value :math:`\rho = 0.30` is specific to
+this two-factor example; the language benchmarks use :math:`\rho = 0.05`.
 """
 
 # sphinx_gallery_thumbnail_number = 1
@@ -120,20 +119,18 @@ from gevd_tutorial_utils import enable_style
 
 import spd_learn.functional as spd
 
+from spd_learn.init import stiefel_
+
 
 enable_style()
 dt = torch.float64
 
 
 def compact_polar(mat, tol=1e-12):
-    """Canonical polar factor UV^T via orthogonal_polar_factor or thin SVD."""
+    """Canonical polar factor UV^T over the numerically nonzero spectrum."""
     u_m, sv, vh = torch.linalg.svd(mat, full_matrices=False)
-    keep = sv > tol
-    if not bool(keep.any()):
-        return torch.zeros_like(mat)
-    if bool(keep.all()) and mat.shape[-2] == mat.shape[-1]:
-        return spd.orthogonal_polar_factor(mat)
-    return u_m[..., :, keep] @ vh[..., keep, :]
+    keep = sv > tol * sv.max()
+    return u_m[:, keep] @ vh[keep, :]
 
 
 def project_product(mat, b_fac, a_fac):
@@ -144,7 +141,7 @@ def project_product(mat, b_fac, a_fac):
 
 
 def run_rank1_benchmark(mode="proland", rho=0.30, steps=800):
-    """Run Appendix H & L.4 rank-1 two-minimum benchmark."""
+    """Run Appendix H & L.5 rank-1 two-minimum benchmark."""
     b_cur = torch.tensor([[0.5], [np.sqrt(3.0) / 2.0]], dtype=dt)
     a_cur = 1.5 * b_cur.mT.clone()
     h_ema = torch.zeros((2, 2), dtype=dt)
@@ -194,47 +191,54 @@ _, f_scl, _, _ = run_rank1_benchmark("scaled")
 assert abs(f_pro - 0.500) < 1e-6 and ve_pro < 1e-12
 assert abs(f_ret - 1.125) < 1e-6 and abs(f_scl - 1.125) < 1e-6
 print(
-    f"ProLand (ρ=0.30): f = {f_pro:.3f} (global min), "
-    f"peak |BᵀB-1| = {vm_pro:.3f}, final = {ve_pro:.1e}"
+    f"ProLand (ρ=0.30): f = {f_pro:.3f} (global min)\n"
+    f"  peak |BᵀB-1| = {vm_pro:.3f}, final = {ve_pro:.1e}"
 )
 print(
-    f"Polar retraction: f = {f_ret:.3f} | "
-    f"Scale-comp. retraction: f = {f_scl:.3f} (local trap)"
+    f"Polar retraction: f = {f_ret:.3f} (local min)\n"
+    f"Scale-compensated retraction: f = {f_scl:.3f} (local min)"
 )
 figures.plot_infeasible_escape(b_pro, b_ret)
 plt.show()
 
 ######################################################################
-# **Figure 1.** Starting from :math:`\mathbf{B}_0 = (0.5, \sqrt{3}/2)^\top`,
-# per-step polar retraction (dashed orange) stays glued to the Stiefel circle
-# :math:`\mathbf{B}^\top\mathbf{B} = 1` and stalls at the strict local trap
+# **Figure 1.** Grey contours show the loss of the balanced slice
+# :math:`\mathbf{A} = c\,\mathbf{B}^\top`, minimized over the scale :math:`c`;
+# the actual iterates also move :math:`\mathbf{A}` freely. Starting from
+# :math:`\mathbf{B}_0 = (0.5, \sqrt{3}/2)^\top`, per-step polar retraction (dashed orange) stays glued to the Stiefel circle
+# :math:`\mathbf{B}^\top\mathbf{B} = 1` and stalls at the local minimum
 # :math:`\operatorname{diag}(0, 1)` (:math:`f = 1.125`). **ProLand** (blue,
-# :math:`\rho = 0.30`) temporarily steps into the surrounding ambient tube
-# (:math:`\max |\mathbf{B}^\top\mathbf{B} - 1| = 0.494`), swings past the
-# barrier, and lands on the global optimum :math:`\operatorname{diag}(1.5, 0)`
-# at :math:`(-1, 0)^\top` (:math:`f = 0.500`) with machine-zero final
-# feasibility error.
+# :math:`\rho = 0.30`) temporarily leaves the circle
+# (:math:`\max |\mathbf{B}^\top\mathbf{B} - 1| = 0.494`) and lands on the
+# global optimum :math:`\operatorname{diag}(1.5, 0)` at :math:`(-1, 0)^\top`
+# (:math:`f = 0.500`) with machine-zero final feasibility error.
+#
+# This is one starting point and one schedule. The explorer below repeats the
+# run for other values of :math:`\rho`: both outcomes occur, and they are not
+# split by a single threshold (:math:`\rho = 0.23` ends in the local minimum
+# between two values that escape).
 #
 # .. raw:: html
 #
 #    <details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
-#    <summary class="sd-summary-title sd-card-header">Python for sweeping the Landing tube across ρ in the interactive explorer</summary>
+#    <summary class="sd-summary-title sd-card-header">Python for running the sampled values of ρ shown in the explorer</summary>
 
 explorer_frames = []
 rho_specs = [
-    ("proland", 0.08, "Soft Landing (ρ = 0.08)"),
-    ("proland", 0.14, "Light Landing (ρ = 0.14)"),
-    ("proland", 0.20, "ProLand window (ρ = 0.20)"),
-    ("proland", 0.30, "ProLand paper default (ρ = 0.30)"),
-    ("proland", 0.34, "Upper escape window (ρ = 0.34)"),
-    ("proland", 0.48, "Stiff Landing (ρ = 0.48)"),
-    ("proland", 0.70, "Near-hard Landing (ρ = 0.70)"),
-    ("retract", 0.00, "Per-step Polar Retraction"),
+    ("proland", 0.08, "Landing, ρ = 0.08"),
+    ("proland", 0.14, "Landing, ρ = 0.14"),
+    ("proland", 0.20, "Landing, ρ = 0.20"),
+    ("proland", 0.23, "Landing, ρ = 0.23"),
+    ("proland", 0.30, "Landing, ρ = 0.30 (Appendix L.5)"),
+    ("proland", 0.34, "Landing, ρ = 0.34"),
+    ("proland", 0.48, "Landing, ρ = 0.48"),
+    ("proland", 0.70, "Landing, ρ = 0.70"),
+    ("retract", 0.00, "Per-step polar retraction"),
 ]
 for md, rv, lb in rho_specs:
     bh, fl, vm, ve = run_rank1_benchmark(md, rho=rv)
     sub = np.vstack([bh[:180:3], bh[180::20], bh[-1:]])
-    bsn = "Global min diag(1.5, 0)" if fl < 0.7 else "Local trap diag(0, 1)"
+    bsn = "Global min diag(1.5, 0)" if fl < 0.7 else "Local min diag(0, 1)"
     explorer_frames.append(
         dict(
             pts=np.round(sub, 4).tolist(),
@@ -255,8 +259,8 @@ for md, rv, lb in rho_specs:
 figures.proland_landing_explorer(explorer_frames)
 
 ######################################################################
-# 2. Orthogonal decoupling (:math:`\mathbf{B}^\top\mathbf{D}_B = \mathbf{0}`) and the exact :math:`2r \times 2r` core
-# -------------------------------------------------------------------------------------------------------------------
+# 2. Orthogonal decoupling (:math:`\mathbf{B}^\top\mathbf{D}_B = \mathbf{0}`) and the thin polar core
+# ------------------------------------------------------------------------------------------------------
 #
 # Why does ProLand recover feasibility so cleanly while moving along a
 # Muon-style spectral direction? At iteration :math:`t`, let
@@ -264,7 +268,7 @@ figures.proland_landing_explorer(explorer_frames)
 # :math:`\Pi_t(\mathbf{Z}) = \mathbf{P}_{B_t}\mathbf{Z} + (\mathbf{I} - \mathbf{P}_{B_t})\mathbf{Z}\mathbf{P}_{A_t}`
 # be the orthogonal projector onto the first-order product space
 # :math:`\mathcal{S}_t = \operatorname{range}\mathrm{D}\Phi(\mathbf{B}_t, \mathbf{A}_t)`.
-# Algorithm 1 of :cite:t:`zhou2027proland` forms a reprojected Nesterov
+# Algorithm 1 of :cite:t:`zhou2026proland` forms a reprojected Nesterov
 # lookahead :math:`\mathbf{J}_t \in \mathcal{S}_t`, computes its polar factor
 # :math:`\mathbf{Y}_t = \operatorname{polar}(\mathbf{J}_t)`, and realizes
 # :math:`\boldsymbol{\xi}_t = \Pi_t\mathbf{Y}_t = \mathbf{B}_t\mathbf{D}_{A,t} + \mathbf{D}_{B,t}\mathbf{A}_t`
@@ -282,8 +286,8 @@ figures.proland_landing_explorer(explorer_frames)
 # we always have :math:`\mathbf{B}_t^\top\mathbf{D}_{B,t} = \mathbf{0}` and
 # therefore :math:`\langle \mathbf{D}_{B,t}, \mathbf{B}_t\mathbf{C}_t \rangle_F = 0`
 # where :math:`\mathbf{C}_t = \mathbf{B}_t^\top\mathbf{B}_t - \mathbf{I}_r`.
-# Expanding :math:`\mathbf{C}_{t+1}` yields the **exact cubic Gram recursion**
-# (Proposition 4.1):
+# Expanding :math:`\mathbf{C}_{t+1}` yields the **exact Gram recursion**
+# (Appendix C.1):
 #
 # .. math::
 #
@@ -292,34 +296,52 @@ figures.proland_landing_explorer(explorer_frames)
 #      + \rho^2\mathbf{C}_t^3
 #      + \gamma_t^2\,\mathbf{D}_{B,t}^\top\mathbf{D}_{B,t} .
 #
-# Every :math:`\mathcal{O}(\gamma_t)` linear term vanishes! As a result,
-# steady-state constraint violation scales **quadratically** as
-# :math:`\mathcal{O}(\gamma^2)` rather than :math:`\mathcal{O}(\gamma)`.
+# Every :math:`\mathcal{O}(\gamma_t)` linear term vanishes. Proposition 4.1
+# turns this into a feasibility bound under conditions: the singular values of
+# :math:`\mathbf{A}_t` stay in :math:`[a_-, A_{\max}]` with :math:`a_- > 0`
+# (Assumption 4.2), :math:`\|\mathbf{C}_0\|_{\mathrm{op}} \le \epsilon < 1`,
+# :math:`0 < \rho \le 1/2`, and
+# :math:`\gamma_t \le a_-\sqrt{\epsilon(1 - q_C)}` with
+# :math:`q_C = 1 - (1 - \epsilon)(2\rho + \rho^2\epsilon)`. A constant step
+# :math:`\gamma` then satisfies
 #
-# Better still, since every matrix in :math:`\mathcal{S}_t` has rank at most
-# :math:`2r`, Algorithm 2 of :cite:t:`zhou2027proland` tracks momentum solely
-# through factor gradients :math:`\mathbf{g}_{A,t} = \mathbf{B}_t^\top\mathbf{G}_t`
-# and :math:`\mathbf{g}_{B,t} = \mathbf{G}_t\mathbf{A}_t^\top` and evaluates
-# :math:`\operatorname{polar}(\mathbf{J}_t)` via thin QR plus a tiny
-# :math:`2r \times 2r` core—matching dense :math:`m \times n` arithmetic to
-# machine precision in :math:`\mathcal{O}((m + n)r^2 + r^3)` operations!
+# .. math::
 #
-# .. dropdown:: Derivation — Exact 2r × 2r thin-core polar realization (Proposition B.1)
+#    \|\mathbf{C}_t\|_{\mathrm{op}}
+#    \le q_C^t\,\|\mathbf{C}_0\|_{\mathrm{op}}
+#      + \frac{\gamma^2 (1 - q_C^t)}{a_-^2 (1 - q_C)} ,
+#
+# an :math:`\mathcal{O}(\gamma^2)` upper bound on the violation. The condition on
+# :math:`\mathbf{A}_t` matters: Proposition C.4 builds a counterexample in which
+# full row rank alone is not enough.
+#
+# Since every matrix in :math:`\mathcal{S}_t` has rank at most :math:`2r`,
+# Algorithm 2 of :cite:t:`zhou2026proland` tracks momentum solely through factor
+# gradients :math:`\mathbf{g}_{A,t} = \mathbf{B}_t^\top\mathbf{G}_t` and
+# :math:`\mathbf{g}_{B,t} = \mathbf{G}_t\mathbf{A}_t^\top` and evaluates
+# :math:`\operatorname{polar}(\mathbf{J}_t)` via thin QR plus a core of at most
+# :math:`2r \times 2r`, in :math:`\mathcal{O}((m + n)r^2 + r^3)` operations. In
+# exact arithmetic, and from the same initial state and gradients, it produces
+# the iterates of the dense Algorithm 1 (Proposition B.1).
+#
+# .. dropdown:: Derivation — Thin-core polar factor (Proposition B.1)
 #
 #    Writing :math:`\mathbf{J}_t = \mathbf{L}_{J,t}\mathbf{R}_{J,t}^\top` with
-#    thin :math:`2r`-column reconstructions
+#    :math:`2r`-column reconstructions
 #    :math:`\mathbf{L}_{J,t} = [(\mathbf{B}_t^\dagger)^\top,\; (\mathbf{I} - \mathbf{P}_{B_t})\widehat{\mathbf{M}}_{B,t}]`
 #    and :math:`\mathbf{R}_{J,t} = [\widehat{\mathbf{M}}_{A,t}^\top,\; \mathbf{A}_t^\dagger]`,
 #    take reduced QR factorizations :math:`\mathbf{L}_{J,t} = \mathbf{Q}_L\mathbf{L}_c`
 #    and :math:`\mathbf{R}_{J,t} = \mathbf{Q}_R\mathbf{R}_c`. Because
 #    :math:`\mathbf{Q}_L` and :math:`\mathbf{Q}_R` have orthonormal columns,
-#    the singular values of :math:`\mathbf{J}_t` coincide with those of the
-#    :math:`2r \times 2r` core :math:`\mathbf{K}_c = \mathbf{L}_c\mathbf{R}_c^\top`,
-#    so :math:`\operatorname{polar}(\mathbf{J}_t) = (\mathbf{Q}_L\operatorname{polar}(\mathbf{K}_c))\mathbf{Q}_R^\top`.
+#    the nonzero singular values of :math:`\mathbf{J}_t` coincide with those of
+#    the core :math:`\mathbf{K}_c = \mathbf{L}_c\mathbf{R}_c^\top`,
+#    which is at most :math:`2r \times 2r` (rectangular when :math:`m` or
+#    :math:`n` is below :math:`2r`), so
+#    :math:`\operatorname{polar}(\mathbf{J}_t) = (\mathbf{Q}_L\operatorname{polar}(\mathbf{K}_c))\mathbf{Q}_R^\top`.
 
 
 def proland_thin_step(b_t, a_t, g_a, g_b, l_h, r_h, gam, rho=0.05, beta=0.9):
-    """One exact Algorithm 2 ProLand update using a 2r x 2r polar core."""
+    """One Algorithm 2 ProLand update using a thin polar core."""
     m_a = beta * ((b_t.mT @ l_h) @ r_h.mT) + (1.0 - beta) * g_a
     m_b = beta * (l_h @ (r_h.mT @ a_t.mT)) + (1.0 - beta) * g_b
     hm_a = beta * m_a + (1.0 - beta) * g_a
@@ -344,12 +366,12 @@ def proland_thin_step(b_t, a_t, g_a, g_b, l_h, r_h, gam, rho=0.05, beta=0.9):
 # .. raw:: html
 #
 #    <details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
-#    <summary class="sd-summary-title sd-card-header">Python for verifying the cubic Gram recursion, 2r-core equivalence, and O(γ²) scaling</summary>
+#    <summary class="sd-summary-title sd-card-header">Python for checking the Gram recursion, thin-core equivalence, and O(γ²) scaling</summary>
 
 torch.manual_seed(7)
 M_D, N_D, R_D = 24, 16, 3
 I_R = torch.eye(R_D, dtype=dt)
-B_init = spd.orthogonal_polar_factor(torch.randn(M_D, M_D, dtype=dt))[:, :R_D]
+B_init = stiefel_(torch.empty(M_D, R_D, dtype=dt))
 B_init = B_init + 0.10 * torch.randn(M_D, R_D, dtype=dt)
 A_init = 0.5 * torch.randn(R_D, N_D, dtype=dt)
 
@@ -400,10 +422,11 @@ for _ in range(25):
 
 assert err_ortho < 1e-14 and err_gram < 1e-14 and err_core < 1e-13
 
-# Steady-state feasibility floor across step sizes gamma: O(gamma^2) vs O(gamma)
+# Illustration with prescribed orthonormal directions (no objective, no A):
+# d_orth obeys B^T D = 0; d_unp adds a component along B.
 gammas = [0.004, 0.008, 0.016, 0.032, 0.064]
 viol_orth, viol_unproj = [], []
-U_fix = spd.orthogonal_polar_factor(torch.randn(M_D, M_D, dtype=dt))
+U_fix = stiefel_(torch.empty(M_D, M_D, dtype=dt))
 for gm in gammas:
     b_o = U_fix[:, :R_D].clone()
     b_u = U_fix[:, :R_D].clone()
@@ -425,11 +448,6 @@ log_v = np.log(viol_orth[-1] / viol_orth[0])
 slope_orth = log_v / np.log(gammas[-1] / gammas[0])
 assert 1.97 < slope_orth < 2.03
 
-dims = np.array([32, 64, 128, 256, 512, 1024, 2048], dtype=float)
-r_fl = 4.0
-cost_dense = 6.0 * (dims**3) + 4.0 * (dims**2) * r_fl
-cost_thin = 16.0 * dims * (r_fl**2) + 6.0 * ((2.0 * r_fl) ** 3)
-
 ######################################################################
 # .. raw:: html
 #
@@ -437,129 +455,151 @@ cost_thin = 16.0 * dims * (r_fl**2) + 6.0 * ((2.0 * r_fl) ** 3)
 
 print(
     f"Max ‖BᵀD_B‖_F = {err_ortho:.2e} | Gram err = {err_gram:.2e}\n"
-    f"2r-core vs dense err = {err_core:.2e} | "
-    f"log-log slope = {slope_orth:.3f} (theory 2.000)"
+    f"Thin core vs dense err = {err_core:.2e} | "
+    f"log-log slope = {slope_orth:.3f} (C.1: 2)"
 )
-figures.plot_gram_floor_and_core_cost(
-    gammas, viol_orth, viol_unproj, dims, cost_dense, cost_thin
-)
+figures.plot_gram_floor(gammas, viol_orth, viol_unproj)
 plt.show()
 
 ######################################################################
-# **Figure 2.** Left: Enforcing :math:`\mathbf{B}_t^\top\mathbf{D}_{B,t} = \mathbf{0}`
-# cancels linear :math:`\mathcal{O}(\gamma)` interference with Landing,
-# yielding an exact quadratic :math:`\mathcal{O}(\gamma^2)` steady-state
-# feasibility floor (measured log-log slope ``2.00``). Right: ProLand's thin
-# :math:`2r \times 2r` core reproduces dense :math:`m \times n` polar updates
-# to :math:`< 10^{-14}` while cutting per-step arithmetic from
-# :math:`\mathcal{O}(m^3)` to :math:`\mathcal{O}(mr^2 + r^3)`.
+# **Figure 2.** Constraint violation after 100 updates with *prescribed*
+# orthonormal directions and :math:`\rho = 0.15`. This controlled illustration
+# isolates the Gram recursion; it runs neither an objective nor
+# ``proland_thin_step``. Directions with
+# :math:`\mathbf{B}^\top\mathbf{D}_B = \mathbf{0}` (blue) leave a violation that
+# grows as :math:`\gamma^2` (fitted slope ``2.00``); adding a component along
+# :math:`\mathbf{B}` (orange) brings back the :math:`\mathcal{O}(\gamma)` term.
+# On the :math:`24 \times 16`, :math:`r = 3` problem above, the thin core and
+# the dense update agree to rounding error over 25 steps.
 #
-# 3. Adapting a frozen ``BiMap`` spatial filter on SPD EEG covariances
-# --------------------------------------------------------------------
+# 3. Adapting a frozen ``BiMap`` filter: a synthetic comparison
+# -------------------------------------------------------------
 #
-# In ``spd_learn``, :class:`~spd_learn.modules.BiMap` projects multichannel
-# sensor covariances :math:`\mathbf{C} \in \mathcal{S}_{++}^m` onto informative
-# spatial subspaces via
+# This section is **our adaptation, not an experiment from the paper**.
+# :class:`~spd_learn.modules.BiMap` projects a sensor covariance
+# :math:`\mathbf{C} \in \mathcal{S}_{++}^m` to
 # :math:`\mathbf{W}^\top\mathbf{C}\mathbf{W} \in \mathcal{S}_{++}^p`
-# (:func:`~spd_learn.functional.bimap_transform`). Across recording sessions
-# or subjects, electrode shifts perturb a pretrained spatial filter
-# :math:`\mathbf{W}_0 \in \operatorname{St}(m, p)` by a low-rank adapter
-# :math:`\mathbf{W} = \mathbf{W}_0 + \mathbf{B}\mathbf{A}` with
-# :math:`\mathbf{B} \in \operatorname{St}(m, r)` and
-# :math:`\mathbf{A} \in \mathbb{R}^{r \times p}`.
+# (:func:`~spd_learn.functional.bimap_transform`). We freeze
+# :math:`\mathbf{W}_0 \in \operatorname{St}(m, p)` and fit a low-rank adapter
+# :math:`\mathbf{W} = \mathbf{W}_0 + \mathbf{B}\mathbf{A}` to the outputs of a
+# known teacher :math:`\mathbf{W}_0 + \mathbf{B}_\star\mathbf{A}_\star`, on
+# covariances of Gaussian noise (:math:`m = 12`, :math:`p = 6`,
+# :math:`r = 3`), with the squared AIRM loss
+# (:func:`~spd_learn.functional.airm_distance`).
 #
-# Let us adapt :math:`(\mathbf{B}, \mathbf{A})` (:math:`m = 12` sensors,
-# :math:`p = 6` spatial filters, rank :math:`r = 3`) under intrinsic squared
-# **AIRM geodesic loss** (:func:`~spd_learn.functional.airm_distance`) using
-# our exact :math:`2r \times 2r` ``proland_thin_step`` (:math:`\rho = 0.12`),
-# comparing against **ProLand without Landing** (:math:`\rho = 0`) and
-# **uncoordinated per-factor Muon**.
+# We compare **ProLand** (:math:`\rho = 0.12`), the same update **without
+# Landing** (:math:`\rho = 0`), and **per-factor Muon**, which orthogonalizes the
+# two factor gradients separately. All three get the same budget: five learning
+# rates, chosen by the median final loss on five tuning problems, then ten new
+# problems with fixed seeds. The schedule is constant for 60 updates and decays
+# linearly to zero over the last 40; it belongs to this tutorial, not to the
+# paper.
 #
 # .. raw:: html
 #
 #    <details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
-#    <summary class="sd-summary-title sd-card-header">Python for BiMap SPD spatial-filter adaptation with ProLand</summary>
+#    <summary class="sd-summary-title sd-card-header">Python for the synthetic BiMap adapter comparison</summary>
 
-torch.manual_seed(19)
-M_CH, P_SUB, R_AD, N_B = 12, 6, 3, 24
+M_CH, P_SUB, R_AD, N_STEP = 12, 6, 3, 100
 I_AD = torch.eye(R_AD, dtype=dt)
 
 
-def rand_stiefel(rows, cols):
-    q_m = spd.orthogonal_polar_factor(torch.randn(rows, rows, dtype=dt))
-    return q_m[:, :cols]
-
-
-W0, B_gt = rand_stiefel(M_CH, P_SUB), rand_stiefel(M_CH, R_AD)
-A_gt = 0.45 * torch.randn(R_AD, P_SUB, dtype=dt)
-X_ep = torch.randn(N_B, M_CH, 40, dtype=dt)
-C_ep = (X_ep @ X_ep.mT) / 40.0 + 0.1 * torch.eye(M_CH, dtype=dt)
-Y_ep = spd.bimap_transform(C_ep, W0 + B_gt @ A_gt)
-
-
-def adapt_bimap_lora(rho_val, coordinated=True, n_steps=100):
-    torch.manual_seed(42)
-    b_f = rand_stiefel(M_CH, R_AD)
+def adapt_bimap_lora(seed, method, lr):
+    """Return loss and violation at all N_STEP + 1 states, and the final W."""
+    torch.manual_seed(seed)
+    w_0 = stiefel_(torch.empty(M_CH, P_SUB, dtype=dt))
+    b_gt = stiefel_(torch.empty(M_CH, R_AD, dtype=dt))
+    a_gt = 0.45 * torch.randn(R_AD, P_SUB, dtype=dt)
+    c_ep = spd.real_covariance(torch.randn(24, M_CH, 40, dtype=dt))
+    c_ep = c_ep + 0.1 * torch.eye(M_CH, dtype=dt)
+    y_ep = spd.bimap_transform(c_ep, w_0 + b_gt @ a_gt)
+    b_f = stiefel_(torch.empty(M_CH, R_AD, dtype=dt))
     a_f = 0.05 * torch.randn(R_AD, P_SUB, dtype=dt)
     lh = torch.zeros((M_CH, 1), dtype=dt)
     rh = torch.zeros((P_SUB, 1), dtype=dt)
     ha, hb = torch.zeros_like(a_f), torch.zeros_like(b_f)
-    losses, viols = [], []
-    for t in range(n_steps):
-        w_eff = (W0 + b_f @ a_f).detach().requires_grad_(True)
-        y_hat = spd.bimap_transform(C_ep, w_eff)
-        loss = (spd.airm_distance(y_hat, Y_ep) ** 2).mean()
+    hist = []
+    for t in range(N_STEP + 1):
+        w_eff = (w_0 + b_f @ a_f).requires_grad_(True)
+        y_hat = spd.bimap_transform(c_ep, w_eff)
+        loss = (spd.airm_distance(y_hat, y_ep) ** 2).mean()
+        viol = torch.linalg.matrix_norm(b_f.mT @ b_f - I_AD, ord=2)
+        hist.append((loss.item(), viol.item()))
+        if t == N_STEP:
+            return np.array(hist).T, w_eff.detach()
         (g_w,) = torch.autograd.grad(loss, w_eff)
-        losses.append(float(loss.item()))
-        v_op = torch.linalg.matrix_norm(b_f.mT @ b_f - I_AD, ord=2).item()
-        viols.append(float(v_op))
-        # Linear decay over final 40% of updates (matching Section 5.1)
-        decay = max(0.12, 1.0 - max(0, t - 60) / 42.0)
-        gam = 0.048 * decay
+        gam = lr * min(1.0, (N_STEP - t) / 40.0)
         g_a, g_b = b_f.mT @ g_w, g_w @ a_f.mT
-        if coordinated:
-            b_f, a_f, _, lh, rh = proland_thin_step(
-                b_f, a_f, g_a, g_b, lh, rh, gam=gam, rho=rho_val, beta=0.85
-            )
+        if method == "Per-factor Muon":
+            ha, hb = 0.85 * ha + 0.15 * g_a, 0.85 * hb + 0.15 * g_b
+            a_f = a_f - gam * compact_polar(0.85 * ha + 0.15 * g_a)
+            b_f = b_f - gam * compact_polar(0.85 * hb + 0.15 * g_b)
         else:
-            ha = 0.85 * ha + 0.15 * g_a
-            hb = 0.85 * hb + 0.15 * g_b
-            da = compact_polar(0.85 * ha + 0.15 * g_a)
-            db = compact_polar(0.85 * hb + 0.15 * g_b)
-            b_f = b_f - 0.5 * gam * db
-            a_f = a_f - 0.5 * gam * da
-    return np.array(losses), np.array(viols)
+            rho = 0.12 if method == "ProLand" else 0.0
+            b_f, a_f, _, lh, rh = proland_thin_step(
+                b_f, a_f, g_a, g_b, lh, rh, gam=gam, rho=rho, beta=0.85
+            )
 
 
-l_pro, v_pro = adapt_bimap_lora(0.12, coordinated=True)
-l_nol, v_nol = adapt_bimap_lora(0.00, coordinated=True)
-l_pfm, v_pfm = adapt_bimap_lora(0.00, coordinated=False)
-red_pct = 100.0 * (1.0 - v_pro[-1] / v_nol[-1])
-assert red_pct > 98.0 and l_pro[-1] < 0.25 * l_pfm[-1]
+def final_loss(seed, method, lr):
+    """Final loss of one run, or inf if the run diverges."""
+    try:
+        return adapt_bimap_lora(seed, method, lr)[0][0, -1]
+    except torch.linalg.LinAlgError:
+        return np.inf
+
+
+LR_GRID = (0.0125, 0.025, 0.05, 0.1, 0.2)
+runs, lr_best = {}, {}
+for name in ("ProLand", "No Landing", "Per-factor Muon"):
+    tune = [[final_loss(s, name, lr) for s in range(5)] for lr in LR_GRID]
+    lr_best[name] = LR_GRID[int(np.argmin(np.median(tune, axis=1)))]
+    n_fail = int(np.isinf(tune).sum())
+    out = [adapt_bimap_lora(s, name, lr_best[name]) for s in range(100, 110)]
+    runs[name] = np.stack([hist for hist, _ in out])
+    w_fin = torch.stack([w for _, w in out])
+    s_min = torch.linalg.svdvals(w_fin).min().item()
+    w_gram = w_fin.mT @ w_fin - torch.eye(P_SUB, dtype=dt)
+    w_viol = torch.linalg.matrix_norm(w_gram, ord=2).median().item()
+    q_l, q_v = np.median(runs[name][:, :, -1], axis=0)
+    print(
+        f"{name:15s} lr={lr_best[name]} loss={q_l:.1e} viol={q_v:.1e}\n"
+        f"    W: min sing. value {s_min:.2f}, ||W'W - I|| {w_viol:.2f}, "
+        f"diverged in tuning: {n_fail}"
+    )
 
 ######################################################################
 # .. raw:: html
 #
 #    </details>
 
-print(
-    f"BiMap AIRM loss — ProLand: {l_pro[-1]:.2e} | "
-    f"NoLand: {l_nol[-1]:.2e} | PerFactor: {l_pfm[-1]:.2e}\n"
-    f"Stiefel viol — ProLand: {v_pro[-1]:.2e} vs "
-    f"NoLand: {v_nol[-1]:.3f} ({red_pct:.1f}% lower)"
-)
-figures.plot_bimap_spd_adaptation(
-    np.arange(len(l_pro)), l_pro, l_nol, l_pfm, v_pro, v_nol, v_pfm
-)
+figures.plot_bimap_spd_adaptation(runs)
 plt.show()
 
 ######################################################################
-# **Figure 3.** Left: Product-space spectral coordination drives the
-# :class:`~spd_learn.modules.BiMap` AIRM distance down an order of magnitude
-# faster than uncoordinated per-factor Muon. Right: Without Landing
-# (:math:`\rho = 0`), basis columns drift far off :math:`\operatorname{St}(12, 3)`,
-# whereas ProLand (:math:`\rho = 0.12`) cuts final Stiefel violation by over
-# ``99%`` with zero per-step SVD/QR retractions.
+# **Figure 3.** Median and interquartile range over ten held-out problems, each
+# method at its own tuned learning rate. **A**, with an equal tuning budget the
+# three losses overlap: we see no fitting advantage for ProLand on this task.
+# **B**, the difference is in feasibility: ProLand ends near
+# :math:`\|\mathbf{B}^\top\mathbf{B} - \mathbf{I}\|_{\mathrm{op}} \approx 10^{-3}`,
+# while the medians of both updates without Landing finish above ``1``.
+#
+# Landing does not remove the need to choose the step size. At the largest rate,
+# ``0.2``, ProLand diverged on ``4`` of the ``5`` tuning problems, and the other
+# two methods on none. Here :math:`\mathbf{A}` starts small, so
+# :math:`\mathbf{D}_B`, which contains :math:`\mathbf{A}^\dagger`, is large in the
+# first updates; once an eigenvalue of
+# :math:`\mathbf{B}^\top\mathbf{B} - \mathbf{I}` exceeds :math:`2 / \rho`, the
+# Landing correction amplifies it instead of shrinking it. Proposition 4.1 avoids
+# this by bounding :math:`\gamma` relative to the smallest singular value of
+# :math:`\mathbf{A}`, a condition that this experiment does not enforce.
+#
+# Landing also constrains :math:`\mathbf{B}` only. The adapted filter
+# :math:`\mathbf{W}_0 + \mathbf{B}\mathbf{A}` is **not** on the Stiefel manifold
+# (its Gram error is about ``1.6`` for every method), and nothing in the update
+# prevents it from losing rank, which would make
+# :math:`\mathbf{W}^\top\mathbf{C}\mathbf{W}` singular. The printed smallest
+# singular value checks that this did not happen here.
 #
 # 4. What the authors measured across GLUE and 3B–16B language models
 # -------------------------------------------------------------------
@@ -568,18 +608,20 @@ plt.show()
 # configurations**—DeBERTa-v3-base on 4 GLUE tasks (:math:`r = 16`),
 # AdamW-pretrained **Qwen2.5-3B** and **Llama-3.2-3B** (:math:`r \in \{4, 8, 16\}`),
 # and Muon-pretrained **Moonlight-16B-A3B** (:math:`r = 16`)—Zhou et al.
-# report ProLand first in **every** model–rank average (:math:`\rho = 0.05`
-# throughout, zero hyperparameter search beyond the shared 3-point learning-rate
-# grid):
+# report ProLand first in **every** model–rank average, with
+# :math:`\rho = 0.05` throughout. The learning-rate protocol differs by model:
+# a fixed :math:`3 \times 10^{-4}` for DeBERTa, a three-point grid selected on a
+# PIQA holdout for the two 3B models, and rates taken from the sMuon paper for
+# Moonlight. The comparator column lists the best non-AdamW baseline:
 #
-# .. list-table:: Reported LoRA fine-tuning benchmarks and Landing ablation (:cite:t:`zhou2027proland`)
+# .. list-table:: Reported LoRA fine-tuning benchmarks and Landing ablation (:cite:t:`zhou2026proland`)
 #    :header-rows: 1
 #
 #    * - Backbone & Benchmark
 #      - Rank
 #      - AdamW
-#      - Strongest Baseline
-#      - ProLand (Ours)
+#      - Best other baseline
+#      - ProLand
 #    * - DeBERTa-v3-base (4 GLUE avg)
 #      - r = 16
 #      - 81.42
@@ -603,26 +645,26 @@ plt.show()
 #    * - OpenBookQA Landing ablation
 #      - r = 16 (Acc / Med viol)
 #      - —
-#      - 38.93% / 101.4e-3 (ρ = 0)
-#      - 40.73% / 7.6e-3 (−92.5% viol)
+#      - 38.93% / 101.4e-3 (ρ = 0); 39.67% / 0.5e-3 (retraction)
+#      - 40.73% / 7.6e-3 (−92.5% viol vs ρ = 0)
 #
-# Three practical takeaways stand out for geometric deep learning in
-# ``spd_learn``:
+# Three takeaways:
 #
-# - **Joint stationarity + feasibility rates (Theorem 4.2).** ProLand achieves
-#   :math:`\mathcal{O}(T^{-1/2})` product-space nuclear-norm stationarity and
-#   :math:`\mathcal{O}(T^{-1})` Stiefel violation deterministically, and
-#   :math:`\mathcal{O}(T^{-1/4})` stationarity with :math:`\mathcal{O}(T^{-3/2})`
-#   Stiefel violation under stochastic gradients—at a single common output!
-# - **Optimizer compatibility matters.** On the Muon-pretrained Moonlight-16B
-#   checkpoint, retaining spectral updates in product space outperforms AdamW
-#   LoRA by ``+5.25`` percentage points while still beating per-factor Muon and
-#   retraction-based Riemannion.
-# - **Drop-in retraction-free Stiefel adapters for SPD networks.** Any
-#   orthonormal :class:`~spd_learn.modules.BiMap` spatial projection can be
-#   adapted or trained inside a controllable feasibility tube using
-#   ``proland_thin_step`` without differentiating through per-step SVD/QR
-#   retractions.
+# - **Rates for stationarity and feasibility (Theorem 4.2).** Under Assumptions
+#   4.1–4.2 and the conditions of Proposition 4.1, at an iterate drawn
+#   uniformly from the tail of the run, the expected product-space nuclear-norm
+#   stationarity is :math:`\mathcal{O}(T^{-1/2})` and the expected violation
+#   :math:`\mathcal{O}(T^{-1})` with exact gradients (fixed :math:`\beta`,
+#   :math:`\gamma = \theta T^{-1/2}`). With stochastic gradients they are
+#   :math:`\mathcal{O}(T^{-1/4})` and :math:`\mathcal{O}(T^{-3/2})`
+#   (:math:`1 - \beta = c_\beta T^{-1/2}`,
+#   :math:`\gamma = c_\gamma T^{-3/4}`).
+# - **Moonlight.** On this Muon-pretrained checkpoint ProLand exceeds the AdamW
+#   adapter by ``+5.25`` points and per-factor Muon by ``+0.46``.
+# - **For** ``spd_learn``. ``proland_thin_step`` keeps the adapter basis
+#   :math:`\mathbf{B}` near orthonormal without per-step retractions (it still
+#   uses thin QR, pseudo-inverses, and a small SVD). It does not keep an adapted
+#   :class:`~spd_learn.modules.BiMap` filter orthonormal, or full rank.
 #
 # .. seealso::
 #
