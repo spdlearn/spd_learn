@@ -53,6 +53,9 @@ We report every seed.
    :func:`~spd_learn.functional.cholesky_log` ·
    :func:`~spd_learn.functional.sym_to_upper`
 
+   Equation, table and appendix numbers below follow arXiv version 1
+   (24 September 2026).
+
 .. meta::
    :description: Work through Singh and Zhang's ICLR 2027 MatFAE paper in PyTorch with SPD Learn: multi-head BiMap diversity, geodesic-shrinkage activated pooling, functional B-spline autoencoders, and basis-corrected temporal saliency.
 
@@ -352,9 +355,10 @@ figures.activated_pooling_explorer(pool_frames)
 # switches :math:`\mathrm{B} \to \mathrm{A}`, and channels 2–3 carry a stronger
 # shared resting oscillation with a random phase.
 #
-# We train three variants from the same ten initializations: the full compact
-# model, one head only, and a model that sees each trajectory replaced by its
-# time average. Three controls need no training: the frame mean of the
+# We train three variants with the seeds 0 to 9: the full compact model, one head
+# only, and a model that sees each trajectory replaced by its time average. The
+# one-head model has other tensor shapes, so the same seed gives it other
+# initial weights and the runs are not paired. Three controls need no training: the frame mean of the
 # log-matrices, their last frame minus their first, and one fixed head on
 # channels 0–1 with temporal weight :math:`1 - 2t`. The last control uses our
 # knowledge of the planted channels.
@@ -612,11 +616,12 @@ plt.show()
 ######################################################################
 # **Figure 3.** Burst at :math:`t = 0.50`, seed 0. A: clamped cubic B-splines inflate
 # the ends of the envelope (:math:`e(0) = e(1) = 1.00` vs. interior minimum
-# :math:`0.65`, dashed grey). Dividing by :math:`e(t)` lowers the ends of the raw
-# profile, but this burst is strong enough to dominate the raw profile too. B:
-# the corrected profile :math:`\tilde{g}(t)` and the cohort divergence both peak
-# inside the shaded :math:`[0.40, 0.60]` window, although no class labels enter
-# the training. The saliency peak is much wider than the burst.
+# :math:`0.65`, dashed grey). Dividing by :math:`e(t)` raises the interior
+# relative to the ends, which look lower here because each curve is scaled to
+# its own maximum. This burst is strong enough to dominate the raw profile too.
+# B: the corrected profile :math:`\tilde{g}(t)` and the cohort divergence both
+# peak inside the shaded :math:`[0.40, 0.60]` window, although no class labels
+# enter the training. The saliency peak is much wider than the burst.
 #
 # Over ten seeds, the saliency peaks at 0.486–0.514 for a burst at 0.50, at
 # 0.229 for a burst at 0.25, and at 0.771–0.800 for a burst at 0.75, so it
@@ -685,8 +690,8 @@ plt.show()
 #      - 0.628 ± 0.063
 #
 # The table omits two baselines that also solve Rung A: TSRVF (AMI 0.998) and the
-# autoencoder DC (0.989). Rung A alone therefore does not show an
-# advantage of MatFAE.
+# autoencoder DC (0.989). Rung A alone therefore does not show an advantage of
+# MatFAE.
 #
 # Three practical takeaways stand out from their ablation and neuroimaging
 # analyses:
@@ -700,17 +705,19 @@ plt.show()
 # - **Saliency overlaps the cohort divergence (Appendix G.6).** On
 #   COBRE (:math:`n = 70` schizophrenia, :math:`n = 74` controls, :math:`q = 68`
 #   windows), :math:`\tilde{g}(t)` peaks at window :math:`t = 35`. The authors
-#   centre a window of 20% of the scan on this peak, :math:`[28, 41]`, and it
-#   contains the maxima of two cohort-divergence measures (:math:`t = 28` for the
-#   mean absolute Welch statistic, :math:`t = 30` for the distance between cohort
-#   means). Restricting Log-Euclidean Fréchet pooling to that slice preserves
+#   report the peak window :math:`[28, 41]`, which contains the maxima of two
+#   cohort-divergence measures (:math:`t = 28` for the mean absolute Welch
+#   statistic, :math:`t = 30` for the distance between cohort means). Restricting Log-Euclidean Fréchet pooling to that slice preserves
 #   the Default-Mode / Salience / Frontoparietal hyperconnectivity pattern: the
 #   60 strongest edges have :math:`|t_{\mathrm{Welch}}| \in [3.9, 5.1]` vs.
 #   :math:`[4.0, 5.4]` across the full scan.
+#   The stated rule, :math:`\lfloor 0.20\,T \rfloor = 13` windows centred on the
+#   peak, would give :math:`[29, 41]`. The reported interval has 14 windows, and
+#   the Welch maximum at :math:`t = 28` is its first one.
 # - **Scaling bottleneck.** The matrix-to-vector module with its two multi-head
 #   ``BiMap`` layers needs only :math:`H(m_1 m + m_2 m_1) + 1` parameters,
-#   independent of sequence length. The second functional layer of the paper's decoder,
-#   :math:`\boldsymbol{W}^{(2)}(t)`, scales as :math:`\mathcal{O}(K p_2^4)`, which
+#   independent of sequence length. The second functional layer of the paper's
+#   decoder, :math:`\boldsymbol{W}^{(2)}(t)`, scales as :math:`\mathcal{O}(K p_2^4)`, which
 #   the authors name as the limit for finer parcellations (Appendix H).
 #
 # .. seealso::
