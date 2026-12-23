@@ -775,7 +775,7 @@ print(f"Score R on {LABELS[changed_edge]} in the {N_REP} repetitions")
 for k, title in enumerate(REGIMES):
     score = all_scores[:, k, changed_edge]
     other = all_scores[:, k][:, unchanged]
-    print(f"{title}: " + " ".join(f"{v:.2f}" for v in score))
+    print(f"{title}:\n  " + " ".join(f"{v:.2f}" for v in score))
     hits, false_hits = np.sum(score >= 0.95), np.sum(other >= 0.95)
     print(
         f"  at or above 0.95: changed edge {hits}/{score.size}, "
