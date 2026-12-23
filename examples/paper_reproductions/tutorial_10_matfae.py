@@ -533,7 +533,8 @@ plt.show()
 # Because :math:`\boldsymbol{W}^{(1)}(t)` multiplies :math:`\boldsymbol{y}(t)`
 # directly under the time integral, its Frobenius norm
 # :math:`g(t) = \|\boldsymbol{W}^{(1)}(t)\|_F` measures how strongly the encoder
-# weights each scan window. Singh and Zhang point out a subtle pitfall
+# weights each scan window. It is a proxy that reads only the weights, not the
+# size of :math:`\boldsymbol{y}(t)`. Singh and Zhang point out a subtle pitfall
 # with clamped open-uniform B-splines (Appendix G.6): at the scan
 # boundaries :math:`t \in \{0, 1\}`, a single basis function takes value 1, so
 # the basis :math:`\ell_2` envelope
@@ -591,7 +592,13 @@ for center in (0.50, 0.25, 0.75):
         cohort_div = np.linalg.norm(
             y_f[y_burst == 1].mean(0) - y_f[y_burst == 0].mean(0), axis=1
         )
-        runs.append((cluster_ari(z_b, y_burst), raw_g, raw_g / B_env, cohort_div))
+        # Weights outside the span of the features never reach the output
+        feats = y_f.reshape(-1, y_f.shape[-1])
+        _, sv, V_y = np.linalg.svd(feats, full_matrices=False)
+        used_g = np.linalg.norm(W_enc @ V_y[sv > 1e-9 * sv[0]].T, axis=(1, 2))
+        moved = np.argmax(used_g / B_env) != np.argmax(raw_g / B_env)
+        ari = cluster_ari(z_b, y_burst)
+        runs.append((ari, raw_g, raw_g / B_env, cohort_div, moved))
     burst_rows.append((center, ari_mean, runs))
 
 ######################################################################
@@ -606,9 +613,10 @@ for center, ari_mean, runs in burst_rows:
     print(
         f"Burst at {center:.2f}: saliency peaks {min(peaks):.3f}-{max(peaks):.3f}, "
         f"divergence peaks {min(div_peaks):.3f}-{max(div_peaks):.3f}, "
-        f"min ARI {min(run[0] for run in runs):.2f}, frame-mean ARI {ari_mean:.2f}"
+        f"min ARI {min(run[0] for run in runs):.2f}, frame-mean ARI {ari_mean:.2f}, "
+        f"peaks moved by unused weights: {sum(run[4] for run in runs)}/{len(runs)}"
     )
-_, raw_g, corr_g, cohort_div = burst_rows[0][2][0]
+_, raw_g, corr_g, cohort_div, _ = burst_rows[0][2][0]
 win = (0.40, 0.60)
 figures.plot_temporal_saliency(t_np, B_env, raw_g, corr_g, cohort_div, win)
 plt.show()
@@ -628,6 +636,11 @@ plt.show()
 # follows the burst. All runs reach ``ARI = 1.00``, but so does the frame mean of
 # the log-matrices: this burst is easy to cluster, and only the localization is
 # of interest here.
+#
+# The norm also counts weights that cannot act. With :math:`m_1 = m_2 = 2`, the
+# three heads of the second BiMap are rotated copies of one :math:`2 \times 2`
+# tangent matrix, so the nine features have rank 3. Removing the weights on the
+# other six directions leaves the peak in the same window in all 30 runs.
 #
 # 5. What the authors measured across simulations and 6 fMRI cohorts
 # ------------------------------------------------------------------
