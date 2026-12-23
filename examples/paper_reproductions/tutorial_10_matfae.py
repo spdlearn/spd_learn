@@ -149,8 +149,8 @@ torch.manual_seed(4)
 W_dup = qr_rows(torch.randn(1, 2, 6, dtype=dt)).repeat(3, 1, 1)
 W_orth = torch.eye(6, dtype=dt).reshape(3, 2, 6)
 print(
-    f"Diversity loss (3 identical heads vs. 3 complementary 2x6 heads): "
-    f"{div_penalty(W_dup).item():.3f} -> {div_penalty(W_orth).item():.3f}"
+    f"Diversity loss (3 identical heads vs. 3 complementary 2x6 heads):\n"
+    f"  {div_penalty(W_dup).item():.3f} -> {div_penalty(W_orth).item():.3f}"
 )
 
 ######################################################################
@@ -242,7 +242,8 @@ d_lc3 = spd.log_cholesky_distance(I2, X3_lc)
 r_lc = (d_lc3 / spd.log_cholesky_distance(I2, X2_lc)).item()
 assert abs(r_le - ALPHA) < 1e-13 and abs(r_lc - ALPHA) < 1e-13
 print(f"Interlacing bound λ₃=1.000 vs. pooled μ₁={mu1_kf:.3f}")
-print(f"ReEig scale gap: {scale_gap:.3f} | Shrinkage LE={r_le:.3f}, LC={r_lc:.3f}")
+print(f"ReEig scale gap: {scale_gap:.3f}")
+print(f"Shrinkage LE={r_le:.3f}, LC={r_lc:.3f}")
 
 figures.plot_activated_pooling(X1_h, X2_le, X3_le, X3_lc, ALPHA)
 plt.show()
@@ -443,7 +444,7 @@ def fit_matfae(X, n_heads=3, use_func=True, epochs=80, seed=7):
             mod.M2_lift.grad.zero_()
     with torch.no_grad():
         z, U, y, W_t = mod(X)
-    for W in (mod.W1, mod.W4, mod.M2_lift.mT):  # still on the Stiefel manifold
+    for W in (mod.W1, mod.W4, mod.M2_lift.mT):  # still on Stiefel
         eye = torch.eye(W.shape[-2], dtype=dt).expand(*W.shape[:-1], -1)
         torch.testing.assert_close((W @ W.mT).detach(), eye)
     assert torch.linalg.eigvalsh(spd.matrix_exp.apply(U)).min() > 0
@@ -482,6 +483,7 @@ fixed_head = torch.eye(M, dtype=dt)[:, :M1]
 log_head = spd.matrix_log.apply(spd.bimap_transform(X_ord, fixed_head))
 head_vec = spd.sym_to_upper(log_head).numpy()
 fixed_feat = np.einsum("q,nqp->np", 1.0 - 2.0 * t_np, head_vec)
+last_first = log_vec[:, -1] - log_vec[:, 0]
 
 SEEDS = range(10)
 variants = [
@@ -491,7 +493,7 @@ variants = [
 ]
 ari_rows = [
     ("Frame-mean LogEig", [cluster_ari(log_vec.mean(1), y_ord)]),
-    ("Last minus first frame", [cluster_ari(log_vec[:, -1] - log_vec[:, 0], y_ord)]),
+    ("Last minus first frame", [cluster_ari(last_first, y_ord)]),
     ("Fixed head, weight 1 - 2t", [cluster_ari(fixed_feat, y_ord)]),
 ]
 for name, kwargs in variants:
@@ -508,7 +510,7 @@ c_ba = (log_ord[y_ord == 1, :, 0, 1] - log_ord[y_ord == 1, :, 4, 5]).mean(0)
 #    </details>
 
 for name, scores in ari_rows:
-    print(f"{name:26s} ARI = " + " ".join(f"{v:+.2f}" for v in scores))
+    print(f"{name}\n  ARI = " + " ".join(f"{v:+.2f}" for v in scores))
 figures.plot_regime_ablation(t_np, c_ab, c_ba, ari_rows)
 plt.show()
 
@@ -610,11 +612,14 @@ print(f"Spline envelope end/min: {B_env[0]:.2f} / {B_env.min():.2f}")
 for center, ari_mean, runs in burst_rows:
     peaks = [t_np[np.argmax(run[2])] for run in runs]
     div_peaks = [t_np[np.argmax(run[3])] for run in runs]
+    min_ari = min(run[0] for run in runs)
+    n_moved = sum(run[4] for run in runs)
     print(
-        f"Burst at {center:.2f}: saliency peaks {min(peaks):.3f}-{max(peaks):.3f}, "
-        f"divergence peaks {min(div_peaks):.3f}-{max(div_peaks):.3f}, "
-        f"min ARI {min(run[0] for run in runs):.2f}, frame-mean ARI {ari_mean:.2f}, "
-        f"peaks moved by unused weights: {sum(run[4] for run in runs)}/{len(runs)}"
+        f"Burst at {center:.2f}: min ARI {min_ari:.2f}, "
+        f"frame-mean ARI {ari_mean:.2f}\n"
+        f"  saliency peaks   {min(peaks):.3f}-{max(peaks):.3f}, "
+        f"moved by unused weights: {n_moved}/{len(runs)}\n"
+        f"  divergence peaks {min(div_peaks):.3f}-{max(div_peaks):.3f}"
     )
 _, raw_g, corr_g, cohort_div, _ = burst_rows[0][2][0]
 win = (0.40, 0.60)
