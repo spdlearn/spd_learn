@@ -191,7 +191,7 @@ def evolve_metrics(g_init, src, dst, beta, eps=0.06, n_steps=20):
     return gt, np.array(es), np.array(in_d), np.array(cr_d)
 
 
-# Build a disassortative 16-node graph (cross-edge p=0.55 > within-edge p=0.35)
+# Build a disassortative 16-node graph (cross-edge p=0.55 > within p=0.35)
 rng_h = np.random.default_rng(7)
 N_V, D_M = 16, 4
 cls_v = np.array([0] * 8 + [1] * 8)
@@ -245,7 +245,8 @@ e_req = (1.0 - torch.exp(-beta_c * d2_req)).sum() / (4.0 * beta_c)
 ric_0, _ = spd_ricci_operator(G_init, src_v, dst_v, beta=beta_c)
 de_dt = -(grad_e * ric_0).sum()
 rt, inv_rt = spd.matrix_sqrt_inv.apply(G_init)
-r_edge = spd.matrix_log.apply(sym(inv_rt[src_v] @ G_init[dst_v] @ inv_rt[src_v]))
+whitened = inv_rt[src_v] @ G_init[dst_v] @ inv_rt[src_v]
+r_edge = spd.matrix_log.apply(sym(whitened))
 w_edge = torch.exp(-beta_c * d2_req.detach())[:, None, None]
 phi = torch.zeros_like(G_init).index_add_(0, src_v, w_edge * r_edge)
 rate = -torch.einsum("nab,nbc,ncd,nda->", rt, phi, inv_rt, phi)
@@ -263,7 +264,8 @@ print(
     f"  cross {cr_iso[0]:.2f} -> {cr_iso[-1]:.2f}\n"
     f"β=2.5, closest cross-class edge after 20 steps: {d_bridge.min():.2f}\n"
     f"β=2.5, dE/dt at t=0: {de_dt:.4f} (formula {rate:.4f})\n"
-    f"β=1.2, cross after 20 / 200 steps: {cr_long[20]:.2f} / {cr_long[-1]:.2f}\n"
+    f"β=1.2, cross after 20 / 200 steps: "
+    f"{cr_long[20]:.2f} / {cr_long[-1]:.2f}\n"
     f"β=0.0, ε=0.4: E_0 {e_big[0]:.0f} -> {e_big[1]:.0f} in one step"
 )
 figures.plot_metric_evolution_vs_oversmoothing(
@@ -424,9 +426,13 @@ def grad_norm(rectify, mat):
     return float(torch.linalg.norm(x_req.grad).item())
 
 
+def reeig_at_one(mat):
+    return spd.clamp_eigvals.apply(mat, 1.0)
+
+
 X_rep = torch.diag(torch.tensor([0.5, 0.5, 2.0, 3.0], dtype=dt))
 g_tg = [grad_norm(tgrelu_spd, x) for x in (X_deg, X_rep)]
-g_re = [grad_norm(lambda m: spd.clamp_eigvals.apply(m, 1.0), x) for x in (X_deg, X_rep)]
+g_re = [grad_norm(reeig_at_one, x) for x in (X_deg, X_rep)]
 assert np.isfinite([*g_re, g_tg[0]]).all() and not np.isfinite(g_tg[1])
 assert gap_re_val < 1e-12 and gaps_tg[deltas.index(0.625)] < 1e-12
 
@@ -440,7 +446,8 @@ print(
     f"Min output gap: TGReLU = {gaps_tg[2]:.4f} (Δ=0.2), "
     f"{gaps_tg[6]:.0e} (Δ=0.625)\n"
     f"  ReEig (threshold 1) = {gap_re_val:.1e}\n"
-    f"Gradient norm, distinct inputs: TGReLU {g_tg[0]:.2f} | ReEig {g_re[0]:.2f}\n"
+    f"Gradient norm, distinct inputs: TGReLU {g_tg[0]:.2f} | "
+    f"ReEig {g_re[0]:.2f}\n"
     f"Gradient norm, repeated inputs: TGReLU {g_tg[1]} | ReEig {g_re[1]:.2f}"
 )
 figures.plot_deturck_and_tgrelu(etas, lin_errs, deltas, gaps_tg, gaps_re)
@@ -516,9 +523,11 @@ te_mask = torch.arange(1, N_N, 2)
 # Does the Ricci operator commute with a change of frame W?
 def frame_mismatch(w_g):
     ric_g, _ = spd_ricci_operator(G_init, src_v, dst_v)
-    ric_w, _ = spd_ricci_operator(spd.bimap_transform(G_init, w_g), src_v, dst_v)
+    g_w = spd.bimap_transform(G_init, w_g)
+    ric_w, _ = spd_ricci_operator(g_w, src_v, dst_v)
     pulled = spd.bimap_transform(ric_w, torch.linalg.inv(w_g))
-    return float((torch.linalg.norm(pulled - ric_g) / torch.linalg.norm(ric_g)).item())
+    norm = torch.linalg.norm
+    return float(norm(pulled - ric_g) / norm(ric_g))
 
 
 W_shear = torch.eye(4, dtype=dt)
@@ -556,10 +565,10 @@ def train_graph_model(seed, beta_val, eps=0.12, use_spd=True, epochs=70):
             for l_i in range(2):
                 w_g = i_d + 0.08 * torch.tanh(gauge_p[l_i])
                 g_lat = spd.bimap_transform(g_cur, w_g)
-                ric_l, d2_l = spd_ricci_operator(g_lat, src_n, dst_n, beta_val)
+                ric_l, d2 = spd_ricci_operator(g_lat, src_n, dst_n, beta_val)
                 g_step = g_lat - eps * ric_l
                 gate_max = max(
-                    gate_max, float(torch.exp(-beta_val * d2_l.detach().min()))
+                    gate_max, float(torch.exp(-beta_val * d2.detach().min()))
                 )
                 ev_min = torch.linalg.eigvalsh(g_step.detach())[:, 0]
                 n_indefinite += int((ev_min <= 0).sum())
@@ -587,26 +596,34 @@ SEEDS = range(10)
 runs_ricci = [train_graph_model(s, 12.0) for s in SEEDS]
 runs_none = [train_graph_model(s, 12.0, eps=0.0) for s in SEEDS]
 ISO_STEPS = (0.12, 0.012, 0.0012, 0.00012)
-runs_iso = {e: [train_graph_model(s, 0.0, eps=e) for s in SEEDS] for e in ISO_STEPS}
+runs_iso = {}
+for e in ISO_STEPS:
+    runs_iso[e] = [train_graph_model(s, 0.0, eps=e) for s in SEEDS]
+runs_gcn = [train_graph_model(s, 0.0, use_spd=False) for s in SEEDS]
 acc_ricci = np.array([run[0] for run in runs_ricci])
 acc_none = np.array([run[0] for run in runs_none])
 acc_iso = np.array([run[0] for run in runs_iso[0.12]])
-acc_gcn = np.array([train_graph_model(s, 0.0, use_spd=False)[0] for s in SEEDS])
+acc_gcn = np.array([run[0] for run in runs_gcn])
 
 # Per-node homophilic neighbor fraction vs mean neighbor AIRM discrepancy
 deg_n = torch.bincount(src_n, minlength=N_N).to(dt)
 assert bool((deg_n > 0).all())
 same_n = (y_lbl[src_n] == y_lbl[dst_n]).to(dt)
-hom_node = (torch.zeros(N_N, dtype=dt).index_add_(0, src_n, same_n) / deg_n).numpy()
+
+
+def node_mean(edge_vals):
+    """Average the values on the edges of each node."""
+    total = torch.zeros(N_N, dtype=dt).index_add_(0, src_n, edge_vals)
+    return (total / deg_n).numpy()
 
 
 def neighbor_tension(g_learned):
-    edge_d = spd.airm_distance(g_learned[src_n], g_learned[dst_n])
-    return (torch.zeros(N_N, dtype=dt).index_add_(0, src_n, edge_d) / deg_n).numpy()
+    return node_mean(spd.airm_distance(g_learned[src_n], g_learned[dst_n]))
 
 
+hom_node = node_mean(same_n)
 corr_ricci, corr_none = (
-    np.array([np.corrcoef(hom_node, neighbor_tension(run[1]))[0, 1] for run in runs])
+    np.corrcoef([hom_node, *(neighbor_tension(r[1]) for r in runs)])[0, 1:]
     for runs in (runs_ricci, runs_none)
 )
 
@@ -632,7 +649,7 @@ print(
     f"  Same network, no messages: {mean_sd(acc_none[:, -1])}\n"
     f"  Isotropic SPD (β=0): {mean_sd(acc_iso[:, -1])}\n"
     f"  GCN: {mean_sd(acc_gcn[:, -1])}\n"
-    f"Isotropic SPD by step size (updates that leave the SPD cone, whole run):"
+    f"Isotropic SPD by step size (updates off the cone in the whole run):"
 )
 for e, runs in runs_iso.items():
     accs = [run[0][-1] for run in runs]
@@ -643,8 +660,8 @@ print(
     f"  any epoch {np.abs(acc_ricci - acc_none).max():.1f} | "
     f"last epoch {np.abs(acc_ricci - acc_none)[:, -1].max():.1f}\n"
     f"Largest gate weight: {gate_all.max():.2f} in training, "
-    f"{gate_all[:, 20:].max():.0e} after 20 updates, {gate_all[:, -1].max():.0e} "
-    f"in the trained networks\n"
+    f"{gate_all[:, 20:].max():.0e} after 20 updates,\n"
+    f"  {gate_all[:, -1].max():.0e} in the trained networks\n"
     f"Homophily vs tension r (seed 0: {corr_ricci[0]:.2f}):\n"
     f"  Ricci {corr_ricci.mean():.2f} "
     f"[{corr_ricci.min():.2f}, {corr_ricci.max():.2f}]\n"
