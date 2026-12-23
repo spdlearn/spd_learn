@@ -10,9 +10,9 @@ SPD Ricci Flow: Graph Representation Learning via Node Metric Evolution
 Classical graph neural networks aggregate Euclidean vectors across edges, and
 even Ollivier or Forman graph Ricci flows only reweight *scalar* edge lengths.
 On **heterophilic** (disassortative) graphs—such as WebKB university networks
-where faculty pages link primarily to student and course pages, or brain
-networks with long-range inhibitory bridges—isotropic message passing rapidly
-over-smooths distinct classes into an indistinguishable average.
+where faculty pages link primarily to student and course pages—isotropic
+message passing can over-smooth distinct classes into an indistinguishable
+average.
 
 **SPD Ricci Flow** :cite:p:`peng2027spdricci` takes a fundamentally different
 geometric view inspired by Hamilton's Ricci flow :cite:p:`hamilton1982three`:
@@ -29,15 +29,19 @@ discrepancies (:func:`~spd_learn.functional.airm_distance`,
 1. **Matrix-valued AIRM Ricci curvature** :math:`\operatorname{Ric}_i(\mathbf{G})`
    gated by heat-kernel edge weights
    :math:`w_{ij} = \exp\bigl(-\beta\,\delta_{\mathrm{AI}}^2(\mathbf{G}_i, \mathbf{G}_j)\bigr)`,
-   which monotonically dissipates Dirichlet metric energy while blocking
-   heterophilic cross-boundary collapse.
-2. **Exact Ricci–DeTurck heat-equation continuum limit**, recovering the graph
-   Laplacian heat operator :math:`-(\mathbf{L}\mathbf{H})_i` around a uniform
-   background metric.
-3. **Gauge-equivariant invertible** :class:`~spd_learn.modules.BiMap`
-   **conjugation** paired with a **tangent-spaced** ``TGReLU`` **activation**
-   that prevents repeated-eigenvalue singularities during ``eigh``
-   backpropagation.
+   which dissipates a Dirichlet metric energy in continuous time and slows
+   mixing across dissimilar neighbors.
+2. **Linearized heat limit**, recovering the graph Laplacian heat operator
+   :math:`-(\mathbf{L}\mathbf{H})_i` around the identity metric. The paper's
+   abstract relates its continuum limit to Ricci–DeTurck evolution.
+3. **Invertible** :class:`~spd_learn.modules.BiMap`\ **-style conjugation**
+   paired with a **tangent-spaced** ``TGReLU`` **activation** that spreads the
+   eigenvalues a clamp would merge.
+
+The equations below follow the abstract and the
+`authors' public code <https://github.com/Yuhan0524/SPDRicci>`__; they have not
+been checked against the text of the paper. All graphs and features here are
+small and synthetic, so nothing on this page reproduces a published result.
 
 .. card::
    :class-card: sd-border-1 sd-shadow-sm sd-mb-4
@@ -55,13 +59,13 @@ discrepancies (:func:`~spd_learn.functional.airm_distance`,
    :func:`~spd_learn.functional.sym_to_upper`
 
 .. meta::
-   :description: Work through the ICLR 2027 SPD Ricci Flow paper in PyTorch with SPD Learn: AIRM matrix-valued graph Ricci curvature, energy dissipation, linearized Ricci-DeTurck heat limit, TGReLU spectral spacing, and heterophilic node classification.
+   :description: Work through the ICLR 2027 SPD Ricci Flow paper in PyTorch with SPD Learn: AIRM matrix-valued graph Ricci curvature, energy dissipation, linearized heat limit, TGReLU spectral spacing, and a no-message control for node classification.
 
 .. dropdown:: Run the walkthrough on your computer
 
    In a fresh Jupyter kernel, run the downloaded notebook from its first cell.
    It installs the matching SPD Learn source and loads the plotting helpers.
-   All computations run on CPU in a few seconds.
+   All computations run on CPU in well under a minute.
 
    To run the Python script from a checkout, install the dependencies with
    ``python -m pip install -e . matplotlib``. For a separate script download,
@@ -106,13 +110,28 @@ operator** and its discrete forward evolution (:math:`\epsilon > 0`):
        \mathbf{G}_i^{(t)} - \epsilon\,\operatorname{Ric}_i(\mathbf{G}^{(t)})
      \bigr) .
 
-This evolution monotonically dissipates the bounded AIRM Dirichlet energy
+On an undirected graph, the continuous-time flow
+:math:`\dot{\mathbf{G}}_i = -\operatorname{Ric}_i(\mathbf{G})` dissipates the
+bounded AIRM Dirichlet energy
 :math:`\mathcal{E}_\beta(\mathbf{G}) = \frac{1}{4\beta}\sum_{(i, j) \in \mathcal{E}}\bigl(1 - e^{-\beta\,\delta_{\mathrm{AI}}^2(\mathbf{G}_i, \mathbf{G}_j)}\bigr)`
-(:math:`\to \frac{1}{4}\sum \delta_{\mathrm{AI}}^2` as :math:`\beta \to 0`).
-Crucially, on a **heterophilic** graph (more cross-class bridges than
-within-class edges), :math:`\beta = 0` collapses all node metrics onto a single
-matrix, whereas :math:`\beta > 0` exponentially attenuates high-discrepancy
-cross-class bridges while smoothing within-class neighborhoods!
+(:math:`\to \frac{1}{4}\sum \delta_{\mathrm{AI}}^2` as :math:`\beta \to 0`),
+where each undirected edge is counted in both directions:
+
+.. math::
+
+   \frac{d\mathcal{E}_\beta}{dt}
+   = -\sum_i \operatorname{tr}\!\bigl(
+       \mathbf{G}_i^{1/2}\boldsymbol{\Phi}_i
+       \mathbf{G}_i^{-1/2}\boldsymbol{\Phi}_i
+     \bigr)
+   \le -\sum_i \|\boldsymbol{\Phi}_i\|_F^2 \le 0 .
+
+The discrete step inherits this decrease only when :math:`\epsilon` is small
+enough for the graph: we check it along each trajectory and show a step that
+breaks it. On a connected **heterophilic** graph (more cross-class bridges than
+within-class edges), small steps at :math:`\beta = 0` pull all node metrics
+together, whereas :math:`\beta > 0` exponentially attenuates high-discrepancy
+cross-class bridges while still smoothing within-class neighborhoods!
 """
 
 # sphinx_gallery_thumbnail_number = 1
@@ -131,11 +150,7 @@ import spd_learn.functional as spd
 
 enable_style()
 dt = torch.float64
-
-
-def sym(mat):
-    """Symmetrize square matrix batch along its last two axes."""
-    return 0.5 * (mat + mat.mT)
+sym = spd.ensure_sym
 
 
 def spd_ricci_operator(g_nodes, src, dst, beta=2.5):
@@ -161,16 +176,18 @@ def evolve_metrics(g_init, src, dst, beta, eps=0.06, n_steps=20):
     """Run discrete SPD Ricci flow and record energy + class distances."""
     gt = g_init.clone()
     es, in_d, cr_d = [], [], []
-    half = len(gt) // 2
-    for _ in range(n_steps + 1):
+    n_nodes = len(gt)
+    cls = torch.arange(n_nodes) >= n_nodes // 2
+    p_i, p_j = torch.triu_indices(n_nodes, n_nodes, offset=1)
+    within = cls[p_i] == cls[p_j]
+    for step in range(n_steps + 1):
+        if step > 0:
+            ric, _ = spd_ricci_operator(gt, src, dst, beta=beta)
+            gt = spd.clamp_eigvals.apply(sym(gt - eps * ric), 1e-4)
         es.append(dirichlet_energy_airm(gt, src, dst, beta))
-        d_in = spd.airm_distance(gt[:half], gt[:half].roll(1, 0)).mean()
-        d_cr = spd.airm_distance(gt[:half], gt[half:]).mean()
-        in_d.append(float(d_in.item()))
-        cr_d.append(float(d_cr.item()))
-        ric, _ = spd_ricci_operator(gt, src, dst, beta=beta)
-        ev, vc = torch.linalg.eigh(sym(gt - eps * ric))
-        gt = sym((vc * ev.clamp_min(1e-4).unsqueeze(-2)) @ vc.mT)
+        d_all = spd.airm_distance(gt[p_i], gt[p_j])
+        in_d.append(float(d_all[within].mean().item()))
+        cr_d.append(float(d_all[~within].mean().item()))
     return gt, np.array(es), np.array(in_d), np.array(cr_d)
 
 
@@ -211,16 +228,43 @@ G_init = torch.stack(
     ]
 )
 
-_, e_ric, in_ric, cr_ric = evolve_metrics(G_init, src_v, dst_v, beta=2.5)
+g_ric, e_ric, in_ric, cr_ric = evolve_metrics(G_init, src_v, dst_v, beta=2.5)
 _, e_iso, in_iso, cr_iso = evolve_metrics(G_init, src_v, dst_v, beta=0.0)
 assert bool(np.all(np.diff(e_ric) <= 1e-9))
 assert bool(np.all(np.diff(e_iso) <= 1e-9))
-assert cr_ric[-1] > 2.0 and cr_iso[-1] < 0.05
+assert bool((torch.linalg.eigvalsh(g_ric) > 0).all())
+bridge = torch.tensor(cls_v)[src_v] != torch.tensor(cls_v)[dst_v]
+d_bridge = spd.airm_distance(g_ric[src_v[bridge]], g_ric[dst_v[bridge]])
+
+# Check the continuous-time identity dE/dt = -sum tr(G^½ Φ G^-½ Φ) at t = 0
+beta_c = 2.5
+g_req = G_init.clone().requires_grad_(True)
+d2_req = spd.airm_distance(g_req[src_v], g_req[dst_v]) ** 2
+e_req = (1.0 - torch.exp(-beta_c * d2_req)).sum() / (4.0 * beta_c)
+(grad_e,) = torch.autograd.grad(e_req, g_req)
+ric_0, _ = spd_ricci_operator(G_init, src_v, dst_v, beta=beta_c)
+de_dt = -(grad_e * ric_0).sum()
+rt, inv_rt = spd.matrix_sqrt_inv.apply(G_init)
+r_edge = spd.matrix_log.apply(sym(inv_rt[src_v] @ G_init[dst_v] @ inv_rt[src_v]))
+w_edge = torch.exp(-beta_c * d2_req.detach())[:, None, None]
+phi = torch.zeros_like(G_init).index_add_(0, src_v, w_edge * r_edge)
+rate = -torch.einsum("nab,nbc,ncd,nda->", rt, phi, inv_rt, phi)
+assert torch.isclose(de_dt, rate) and rate <= -(phi**2).sum()
+
+# Two limits: a long run at moderate beta, and an oversized Euler step
+_, _, _, cr_long = evolve_metrics(G_init, src_v, dst_v, 1.2, n_steps=200)
+_, e_big, _, _ = evolve_metrics(G_init, src_v, dst_v, 0.0, eps=0.4)
 print(
-    f"SPD Ricci (β=2.5): E_β {e_ric[0]:.2f} -> {e_ric[-1]:.2f} (monotone) | "
-    f"cross δ_AI = {cr_ric[-1]:.2f}\n"
-    f"Isotropic (β=0.0): E_0 {e_iso[0]:.1f} -> {e_iso[-1]:.2f} (monotone) | "
-    f"cross δ_AI = {cr_iso[-1]:.3f}"
+    f"β=2.5: E_β {e_ric[0]:.2f} -> {e_ric[-1]:.2f} | "
+    f"within {in_ric[0]:.2f} -> {in_ric[-1]:.2f}\n"
+    f"  cross {cr_ric[0]:.2f} -> {cr_ric[-1]:.2f}\n"
+    f"β=0.0: E_0 {e_iso[0]:.1f} -> {e_iso[-1]:.2f} | "
+    f"within {in_iso[0]:.2f} -> {in_iso[-1]:.2f}\n"
+    f"  cross {cr_iso[0]:.2f} -> {cr_iso[-1]:.2f}\n"
+    f"β=2.5, closest cross-class edge after 20 steps: {d_bridge.min():.2f}\n"
+    f"β=2.5, dE/dt at t=0: {de_dt:.4f} (formula {rate:.4f})\n"
+    f"β=1.2, cross after 20 / 200 steps: {cr_long[20]:.2f} / {cr_long[-1]:.2f}\n"
+    f"β=0.0, ε=0.4: E_0 {e_big[0]:.0f} -> {e_big[1]:.0f} in one step"
 )
 figures.plot_metric_evolution_vs_oversmoothing(
     np.arange(len(cr_ric)), cr_ric, in_ric, cr_iso, in_iso
@@ -228,12 +272,18 @@ figures.plot_metric_evolution_vs_oversmoothing(
 plt.show()
 
 ######################################################################
-# **Figure 1.** On a disassortative 2-community graph, isotropic metric
-# diffusion (:math:`\beta = 0`, orange/grey) drives both within-class and
-# inter-class AIRM distances to zero (complete over-smoothing). **SPD Ricci
-# Flow** (:math:`\beta = 2.5`, blue/green) monotonically dissipates
-# :math:`\mathcal{E}_\beta` while cutting within-class scatter and preserving a
-# ``> 2.3`` AIRM gap across heterophilic bridges.
+# **Figure 1.** Mean AIRM distance over all within-class and all between-class
+# node pairs of a disassortative 2-community graph. Isotropic metric diffusion
+# (:math:`\beta = 0`, orange) drives both to ``0.01`` within 20 steps (complete
+# over-smoothing). **SPD Ricci Flow** (:math:`\beta = 2.5`, blue) cuts
+# within-class scatter from ``1.19`` to ``0.98`` while the between-class mean
+# only moves from ``2.53`` to ``2.46``; the closest cross-class edge ends at
+# ``2.09``.
+#
+# The gate slows mixing; it does not forbid it. At :math:`\beta = 1.2` the
+# between-class mean is still ``2.30`` after 20 steps but ``0.00`` after 200.
+# The step size matters too: at :math:`\beta = 0`, one step with
+# :math:`\epsilon = 0.4` raises the energy from ``133`` to ``7304``.
 #
 # .. raw:: html
 #
@@ -248,12 +298,12 @@ for b_cur in (0.0, 0.4, 1.2, 2.5, 4.0, 6.0):
     x_proj = (logs_end * U_a).sum(dim=(-1, -2)).numpy()
     y_proj = (logs_end * V_orth).sum(dim=(-1, -2)).numpy()
     pts_2d = np.column_stack([x_proj, y_proj])
-    if bf < 0.2:
-        reg = "Over-smoothed collapse (isotropic)"
-    elif bf < 1.8:
-        reg = "Partial boundary leakage"
+    if cr_tr[-1] < 0.5 * cr_tr[0]:
+        reg = "Both classes merged"
+    elif in_tr[-1] < 0.9 * in_tr[0]:
+        reg = "Within-class smoothing, gap kept"
     else:
-        reg = "Anisotropic Ricci clustering"
+        reg = "Nearly frozen (gate shuts diffusion)"
     beta_frames.append(
         dict(
             beta=bf,
@@ -261,6 +311,7 @@ for b_cur in (0.0, 0.4, 1.2, 2.5, 4.0, 6.0):
             c1=np.round(pts_2d[8:], 3).tolist(),
             e_start=float(e_tr[0]),
             e_end=float(e_tr[-1]),
+            within_0=float(in_tr[0]),
             within_d=float(in_tr[-1]),
             cross_d=float(cr_tr[-1]),
             regime=reg,
@@ -275,35 +326,44 @@ for b_cur in (0.0, 0.4, 1.2, 2.5, 4.0, 6.0):
 figures.spd_ricci_beta_explorer(beta_frames)
 
 ######################################################################
-# 2. Ricci–DeTurck heat limit and why ``TGReLU`` prevents ``eigh`` singularities
-# ------------------------------------------------------------------------------
+# 2. Linearized heat limit and what ``TGReLU`` does to the spectrum
+# -----------------------------------------------------------------
 #
-# Two analytical ingredients make SPD Ricci Flow both theoretically grounded
-# and numerically trainable in deep networks :cite:p:`peng2027spdricci`:
+# Two ingredients of SPD Ricci Flow :cite:p:`peng2027spdricci` can be checked
+# directly on small matrices:
 #
-# 1. **Linearized Ricci–DeTurck continuum limit.** Perturb the identity metric
+# 1. **Linearized heat limit.** Perturb the identity metric
 #    as :math:`\mathbf{G}_i(\eta) = \exp(\eta\,\mathbf{H}_i)` with symmetric
 #    tangent tensors :math:`\mathbf{H}_i` and graph Laplacian
 #    :math:`(\mathbf{L}\mathbf{H})_i = \sum_{j \in \mathcal{N}(i)}(\mathbf{H}_i - \mathbf{H}_j)`.
 #    Since :math:`\mathbf{R}_{ij} = \eta(\mathbf{H}_j - \mathbf{H}_i) + \mathcal{O}(\eta^2)`
 #    and :math:`w_{ij} = 1 + \mathcal{O}(\eta^2)`, we obtain
 #    :math:`\operatorname{Ric}_i(\mathbf{G}(\eta)) = \eta\,(\mathbf{L}\mathbf{H})_i + \mathcal{O}(\eta^2)`,
-#    so :math:`-\operatorname{Ric}_i` matches the **heat-type principal part**
-#    :math:`-(\mathbf{L}\mathbf{H})_i` of Ricci–DeTurck metric evolution to
-#    second order!
-# 2. **Tangent-spaced** ``TGReLU`` **vs. degenerate** :class:`~spd_learn.modules.ReEig`.
+#    so :math:`-\operatorname{Ric}_i` is the graph **heat term**
+#    :math:`-\eta\,(\mathbf{L}\mathbf{H})_i` up to a quadratic error. This is a
+#    finite-graph Taylor expansion. The abstract goes further: under
+#    graph-Laplacian consistency, the continuum limit matches the heat-type
+#    principal part of Ricci–DeTurck evolution, which we do not test here.
+# 2. **Tangent-spaced** ``TGReLU`` **vs. clamped** :class:`~spd_learn.modules.ReEig`.
 #    After an explicit Euler step :math:`\mathbf{G}_i - \epsilon\operatorname{Ric}_i`,
 #    clamping sub-threshold eigenvalues to a constant floor creates **repeated
-#    eigenvalues** (:math:`\lambda_j = \lambda_k`), where the symmetric
-#    eigendecomposition backward formula :math:`1 / (\lambda_j - \lambda_k)`
-#    divides by zero! ``TGReLU`` instead replaces negative log-eigenvalues with
-#    a strictly separated tangent ladder :math:`0, \Delta, 2\Delta, \dots`
-#    before exponentiating back onto :math:`\mathcal{S}_{++}^d`, guaranteeing a
-#    nonzero spectral gap at every forward/backward pass.
+#    eigenvalues** (:math:`\lambda_j = \lambda_k`). If the *next* layer
+#    differentiates a plain ``eigh``, its backward formula
+#    :math:`1 / (\lambda_j - \lambda_k)` divides by zero! ``TGReLU`` instead
+#    replaces negative log-eigenvalues with a tangent ladder
+#    :math:`0, \Delta, 2\Delta, \dots` before exponentiating back onto
+#    :math:`\mathcal{S}_{++}^d`.
+#
+#    This helps the next layer but is not a guarantee. A ladder value can land
+#    on an eigenvalue that was kept, and ``TGReLU`` itself still differentiates
+#    ``eigh`` at its *input*, where repeated eigenvalues break it. SPD Learn's
+#    own spectral functions avoid the problem differently: their backward pass
+#    uses Loewner divided differences, which stay finite at repeated
+#    eigenvalues (see :ref:`tutorial-gevd-loewner`).
 
 
 def tgrelu_spd(mat, floor=1e-4, delta=0.2):
-    """Tangent-spaced SPD rectifier keeping clamped eigenvalues separated."""
+    """Tangent-spaced SPD rectifier spreading clamped eigenvalues apart."""
     ev, vc = torch.linalg.eigh(sym(mat))
     lg = ev.clamp_min(floor).log()
     ladder = delta * torch.arange(mat.shape[-1], dtype=mat.dtype)
@@ -315,7 +375,7 @@ def tgrelu_spd(mat, floor=1e-4, delta=0.2):
 # .. raw:: html
 #
 #    <details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
-#    <summary class="sd-summary-title sd-card-header">Python for verifying the O(η²) Ricci–DeTurck limit and TGReLU spectral gap</summary>
+#    <summary class="sd-summary-title sd-card-header">Python for checking the O(η²) heat limit and the TGReLU spectral gap</summary>
 
 torch.manual_seed(5)
 N_L, D_L = 8, 3
@@ -344,10 +404,10 @@ M_sub = spd.matrix_exp.apply(
     torch.diag(torch.tensor([-0.7, -0.4, -0.1, 1.25], dtype=dt))
 )
 X_deg = sym(Q_rot @ M_sub @ Q_rot.mT)
-deltas = [0.05, 0.10, 0.15, 0.20, 0.30, 0.40]
+deltas = [0.05, 0.10, 0.20, 0.30, 0.40, 0.50, 0.625, 0.70, 0.80]
 gaps_tg, gaps_re = [], []
 ev_raw, _ = torch.linalg.eigh(X_deg)
-ev_re = ev_raw.clamp_min(1.0)
+ev_re = torch.linalg.eigvalsh(spd.clamp_eigvals.apply(X_deg, 1.0))
 gap_re_val = float(torch.pdist(ev_re.unsqueeze(1)).min().item())
 for dl in deltas:
     out_tg = tgrelu_spd(X_deg, delta=dl)
@@ -355,13 +415,19 @@ for dl in deltas:
     gaps_tg.append(float(torch.pdist(ev_t.unsqueeze(1)).min().item()))
     gaps_re.append(gap_re_val)
 
-# Verify finite backward gradient through tgrelu_spd on degenerate spectrum
-X_req = X_deg.clone().requires_grad_(True)
-I_4 = torch.eye(4, dtype=dt)
-loss_tg = spd.airm_distance(tgrelu_spd(X_req, delta=0.2), I_4)
-loss_tg.backward()
-assert X_req.grad is not None and bool(torch.isfinite(X_req.grad).all())
-assert gap_re_val == 0.0 and min(gaps_tg) > 0.04
+
+# Compare backward passes on distinct and on repeated *input* eigenvalues
+def grad_norm(rectify, mat):
+    x_req = mat.clone().requires_grad_(True)
+    (rectify(x_req) * G_init[0]).sum().backward()
+    return float(torch.linalg.norm(x_req.grad).item())
+
+
+X_rep = torch.diag(torch.tensor([0.5, 0.5, 2.0, 3.0], dtype=dt))
+g_tg = [grad_norm(tgrelu_spd, x) for x in (X_deg, X_rep)]
+g_re = [grad_norm(lambda m: spd.clamp_eigvals.apply(m, 1.0), x) for x in (X_deg, X_rep)]
+assert np.isfinite([*g_re, g_tg[0]]).all() and not np.isfinite(g_tg[1])
+assert gap_re_val < 1e-12 and gaps_tg[deltas.index(0.625)] < 1e-12
 
 ######################################################################
 # .. raw:: html
@@ -369,9 +435,12 @@ assert gap_re_val == 0.0 and min(gaps_tg) > 0.04
 #    </details>
 
 print(
-    f"Ricci-DeTurck linearization slope: {slope_dt:.3f} (theory = 2.000)\n"
-    f"Min spectral gap (Δ=0.2): TGReLU = {gaps_tg[3]:.4f} vs "
-    f"Clamped ReEig = {gap_re_val:.1e}"
+    f"Heat-limit linearization slope: {slope_dt:.3f} (theory = 2.000)\n"
+    f"Min output gap: TGReLU = {gaps_tg[2]:.4f} (Δ=0.2), "
+    f"{gaps_tg[6]:.0e} (Δ=0.625)\n"
+    f"  ReEig = {gap_re_val:.1e}\n"
+    f"Gradient norm, distinct inputs: TGReLU {g_tg[0]:.2f} | ReEig {g_re[0]:.2f}\n"
+    f"Gradient norm, repeated inputs: TGReLU {g_tg[1]} | ReEig {g_re[1]:.2f}"
 )
 figures.plot_deturck_and_tgrelu(etas, lin_errs, deltas, gaps_tg, gaps_re)
 plt.show()
@@ -382,32 +451,44 @@ plt.show()
 # Laplacian heat term :math:`\eta\,\mathbf{L}\mathbf{H}` vanishes as
 # :math:`\mathcal{O}(\eta^2)` (slope ``1.98``). Right: Clamping sub-threshold
 # modes collapses three eigenvalues to a single repeated value (zero spectral
-# gap, orange), whereas ``TGReLU`` preserves a smooth :math:`e^\Delta - 1`
-# spectral gap across all ladder spacings :math:`\Delta`.
+# gap, orange), whereas ``TGReLU`` opens a gap of :math:`e^\Delta - 1` for small
+# :math:`\Delta`. The gap closes again at :math:`\Delta = 0.625`, where
+# :math:`2\Delta` equals the kept log-eigenvalue ``1.25``.
 #
-# 3. Heterophilic node classification with gauge-equivariant ``BiMap`` layers
-# ---------------------------------------------------------------------------
+# The printed gradients tell the other half: on distinct input eigenvalues both
+# rectifiers are finite, but on a repeated input eigenvalue ``TGReLU`` returns
+# ``nan`` while the Loewner-based :class:`~spd_learn.modules.ReEig` stays finite.
+#
+# 3. Heterophilic node classification with invertible ``BiMap`` frames
+# --------------------------------------------------------------------
 #
 # A full **SPD Ricci Flow** network maps node features onto
 # :math:`\mathcal{S}_{++}^d` via :func:`~spd_learn.functional.matrix_exp`,
-# conjugates each layer into a learned invertible gauge frame
+# conjugates each layer into a learned gauge frame
 # :math:`\mathbf{W}_\ell = \mathbf{I}_d + \delta_{\max}\tanh(\boldsymbol{\Theta}_\ell)`
 # via :func:`~spd_learn.functional.bimap_transform`, evolves one AIRM Ricci +
 # ``TGReLU`` step, pulls back via :math:`\mathbf{W}_\ell^{-1}`, and classifies
-# isometric log-tangent coordinates (:func:`~spd_learn.functional.matrix_log` +
+# log-tangent coordinates (:func:`~spd_learn.functional.matrix_log` +
 # :func:`~spd_learn.functional.sym_to_upper`).
 #
+# The frame matters because :math:`\operatorname{Ric}` commutes with rotations
+# :math:`\mathbf{G} \mapsto \mathbf{Q}^\top\mathbf{G}\mathbf{Q}` but not with a
+# general congruence, although :math:`\delta_{\mathrm{AI}}` is invariant under
+# both. The code checks this on the metrics of Section 1.
+#
 # Let us train a 2-layer SPD Ricci Flow network (:math:`d = 4, \beta = 12`) on
-# a 60-node, 3-class **WebKB-style disassortative graph** (edge homophily
-# ``0.15``, matching Wisconsin/Texas hyperlink structure), comparing against
-# **isotropic SPD diffusion** (:math:`\beta = 0`) and a **2-layer Euclidean
-# GCN**, while inspecting each node's learned neighbor AIRM metric discrepancy
-# as a geometric heterophily diagnostic!
+# a **synthetic** 60-node, 3-class **disassortative graph** (edge homophily
+# ``0.145``), comparing against **isotropic SPD diffusion** (:math:`\beta = 0`)
+# and a **2-layer Euclidean GCN**, while inspecting each node's neighbor AIRM
+# metric discrepancy! The node features are drawn around well-separated class
+# means, so we also need a control: the **same network with** :math:`\epsilon = 0`,
+# which never sees an edge. Every model runs on the same ten seeds (0 to 9),
+# which redraw the features and the initialization on one fixed graph.
 #
 # .. raw:: html
 #
 #    <details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
-#    <summary class="sd-summary-title sd-card-header">Python for training 2-layer SPD Ricci Flow vs. isotropic SPD and GCN</summary>
+#    <summary class="sd-summary-title sd-card-header">Python for training 2-layer SPD Ricci Flow, its no-message control, isotropic SPD and GCN</summary>
 
 rng_w = np.random.default_rng(17)
 N_N, N_CL, F_DIM, D_S = 60, 3, 12, 4
@@ -425,18 +506,34 @@ hom_ratio = same_e / tot_e
 src_n = torch.tensor([e[0] for e in e_web], dtype=torch.long)
 dst_n = torch.tensor([e[1] for e in e_web], dtype=torch.long)
 
-torch.manual_seed(23)
-mu_cl = 1.15 * torch.randn(N_CL, F_DIM, dtype=dt)
-X_node = mu_cl[y_lbl] + 0.85 * torch.randn(N_N, F_DIM, dtype=dt)
 tr_mask = torch.arange(0, N_N, 2)
 te_mask = torch.arange(1, N_N, 2)
 
 
-def train_graph_model(beta_val, use_spd=True, epochs=70):
-    torch.manual_seed(9)
+# Does the Ricci operator commute with a change of frame W?
+def frame_mismatch(w_g):
+    ric_g, _ = spd_ricci_operator(G_init, src_v, dst_v)
+    ric_w, _ = spd_ricci_operator(spd.bimap_transform(G_init, w_g), src_v, dst_v)
+    pulled = spd.bimap_transform(ric_w, torch.linalg.inv(w_g))
+    return float((torch.linalg.norm(pulled - ric_g) / torch.linalg.norm(ric_g)).item())
+
+
+W_shear = torch.eye(4, dtype=dt)
+W_shear[0, 1] = 0.07
+err_rot, err_shear = frame_mismatch(Q_rot), frame_mismatch(W_shear)
+assert err_rot < 1e-10 and err_shear > 1e-3
+print(f"Ric mismatch: rotation {err_rot:.0e} | shear {100 * err_shear:.2f}%")
+
+
+def train_graph_model(seed, beta_val, eps=0.12, use_spd=True, epochs=70):
+    """Train on one feature/initialization seed; eps=0 sends no messages."""
+    torch.manual_seed(seed)
+    mu_cl = 1.15 * torch.randn(N_CL, F_DIM, dtype=dt)
+    X_node = mu_cl[y_lbl] + 0.85 * torch.randn(N_N, F_DIM, dtype=dt)
     proj_in = nn.Linear(F_DIM, D_S * D_S, dtype=dt)
     gauge_p = nn.Parameter(torch.zeros(2, D_S, D_S, dtype=dt))
-    clf = nn.Linear(D_S * (D_S + 1) // 2, N_CL, dtype=dt)
+    n_hidden = D_S * (D_S + 1) // 2 if use_spd else D_S * D_S
+    clf = nn.Linear(n_hidden, N_CL, dtype=dt)
     params = list(proj_in.parameters()) + [gauge_p] + list(clf.parameters())
     opt = torch.optim.Adam(params, lr=0.04, weight_decay=5e-4)
     i_d = torch.eye(D_S, dtype=dt)
@@ -455,13 +552,13 @@ def train_graph_model(beta_val, use_spd=True, epochs=70):
                 w_g = i_d + 0.08 * torch.tanh(gauge_p[l_i])
                 g_lat = spd.bimap_transform(g_cur, w_g)
                 ric_l, _ = spd_ricci_operator(g_lat, src_n, dst_n, beta_val)
-                g_act = tgrelu_spd(g_lat - 0.12 * ric_l, delta=0.2)
+                g_act = tgrelu_spd(g_lat - eps * ric_l, delta=0.2)
                 g_cur = spd.bimap_transform(g_act, torch.linalg.inv(w_g))
             g_lat_last = g_cur.detach()
             logits = clf(spd.sym_to_upper(spd.matrix_log.apply(g_cur)))
         else:
             h_1 = F.relu(p_gcn @ proj_in(X_node))
-            logits = clf((p_gcn @ h_1)[:, : D_S * (D_S + 1) // 2])
+            logits = clf(p_gcn @ h_1)
         loss = F.cross_entropy(logits[tr_mask], y_lbl[tr_mask])
         loss.backward()
         opt.step()
@@ -472,65 +569,102 @@ def train_graph_model(beta_val, use_spd=True, epochs=70):
     return np.array(te_accs), g_lat_last
 
 
-acc_ricci, g_learned = train_graph_model(12.0, use_spd=True)
-acc_iso, _ = train_graph_model(0.0, use_spd=True)
-acc_gcn, _ = train_graph_model(0.0, use_spd=False)
-assert acc_ricci[-1] >= acc_iso[-1] + 20.0
-assert acc_ricci[-1] >= acc_gcn[-1] + 15.0
+SEEDS = range(10)
+runs_ricci = [train_graph_model(s, 12.0) for s in SEEDS]
+runs_none = [train_graph_model(s, 12.0, eps=0.0) for s in SEEDS]
+acc_ricci = np.array([acc for acc, _ in runs_ricci])
+acc_none = np.array([acc for acc, _ in runs_none])
+acc_iso = np.array([train_graph_model(s, 0.0)[0] for s in SEEDS])
+acc_gcn = np.array([train_graph_model(s, 0.0, use_spd=False)[0] for s in SEEDS])
 
 # Per-node homophilic neighbor fraction vs mean neighbor AIRM discrepancy
-assert g_learned is not None
-edge_d = spd.airm_distance(g_learned[src_n], g_learned[dst_n])
-hom_node, tension_node = np.zeros(N_N), np.zeros(N_N)
-for i in range(N_N):
-    m_i = src_n == i
-    nbrs = dst_n[m_i]
-    if len(nbrs) > 0:
-        hom_node[i] = float((y_lbl[nbrs] == y_lbl[i]).float().mean().item())
-        tension_node[i] = float(edge_d[m_i].mean().item())
-corr_ht = float(np.corrcoef(hom_node, tension_node)[0, 1])
-assert corr_ht < -0.50
+deg_n = torch.bincount(src_n, minlength=N_N).to(dt)
+assert bool((deg_n > 0).all())
+same_n = (y_lbl[src_n] == y_lbl[dst_n]).to(dt)
+hom_node = (torch.zeros(N_N, dtype=dt).index_add_(0, src_n, same_n) / deg_n).numpy()
+
+
+def neighbor_tension(g_learned):
+    edge_d = spd.airm_distance(g_learned[src_n], g_learned[dst_n])
+    return (torch.zeros(N_N, dtype=dt).index_add_(0, src_n, edge_d) / deg_n).numpy()
+
+
+gate_max = max(
+    torch.exp(-12.0 * spd.airm_distance(g[src_n], g[dst_n]) ** 2).max().item()
+    for _, g in runs_ricci
+)
+corr_ricci, corr_none = (
+    np.array([np.corrcoef(hom_node, neighbor_tension(g))[0, 1] for _, g in runs])
+    for runs in (runs_ricci, runs_none)
+)
 
 ######################################################################
 # .. raw:: html
 #
 #    </details>
 
+
+def mean_sd(vals):
+    return f"{np.mean(vals):.1f} ± {np.std(vals, ddof=1):.1f}%"
+
+
 print(
-    f"Graph homophily = {hom_ratio:.3f} | Held-out test accuracy:\n"
-    f"  SPD Ricci (β=12): {acc_ricci[-1]:.1f}% | "
-    f"Isotropic SPD: {acc_iso[-1]:.1f}% | GCN: {acc_gcn[-1]:.1f}%\n"
-    f"Homophily vs neighbor AIRM tension r = {corr_ht:.3f}"
+    f"Graph homophily = {hom_ratio:.3f}\n"
+    f"Final test accuracy, mean ± SD over {len(SEEDS)} seeds:\n"
+    f"  SPD Ricci (β=12): {mean_sd(acc_ricci[:, -1])}\n"
+    f"  Same network, no messages: {mean_sd(acc_none[:, -1])}\n"
+    f"  Isotropic SPD (β=0): {mean_sd(acc_iso[:, -1])}\n"
+    f"  GCN: {mean_sd(acc_gcn[:, -1])}\n"
+    f"Largest gap, Ricci vs no messages, in points:\n"
+    f"  any epoch {np.abs(acc_ricci - acc_none).max():.1f} | "
+    f"last epoch {np.abs(acc_ricci - acc_none)[:, -1].max():.1f}\n"
+    f"Largest gate weight on the final metrics: {gate_max:.0e}\n"
+    f"Homophily vs tension r (seed 0: {corr_ricci[0]:.2f}):\n"
+    f"  Ricci {corr_ricci.mean():.2f} "
+    f"[{corr_ricci.min():.2f}, {corr_ricci.max():.2f}]\n"
+    f"  No messages {corr_none.mean():.2f} "
+    f"[{corr_none.min():.2f}, {corr_none.max():.2f}]"
 )
 figures.plot_heterophilic_classification(
-    np.arange(1, len(acc_ricci) + 1),
+    np.arange(1, acc_ricci.shape[1] + 1),
     acc_ricci,
+    acc_none,
     acc_iso,
     acc_gcn,
     hom_node,
-    tension_node,
+    neighbor_tension(runs_ricci[0][1]),
 )
 plt.show()
 
 ######################################################################
-# **Figure 3.** Left: On a disassortative 3-class graph (homophily ``0.145``),
-# isotropic SPD diffusion (:math:`\beta = 0`) and Euclidean GCN suffer from
-# neighbor mixing, whereas 2-layer **SPD Ricci Flow** (:math:`\beta = 12`)
-# reaches ``100.0%`` held-out accuracy. Right: Mean neighbor AIRM discrepancy
-# :math:`\bar{\delta}_{\mathrm{AI}}(i)` on the evolved 2-layer metric fiber
-# tracks local heterophily inversely (:math:`r = -0.55`), showing which edges
-# the heat-kernel curvature gate suppresses.
+# **Figure 3.** Left: Held-out accuracy on a disassortative 3-class graph
+# (homophily ``0.145``), mean and SD over ten seeds (band cut at 100%). **SPD Ricci Flow**
+# (:math:`\beta = 12`) reaches ``98.0 ± 2.3%``, above isotropic SPD diffusion
+# (``81.7 ± 8.6%``) and the Euclidean GCN (``72.7 ± 9.9%``). The same network
+# without messages also reaches ``98.0 ± 2.3%``, with the same final accuracy
+# in every seed. Right: Mean neighbor AIRM discrepancy
+# :math:`\bar{\delta}_{\mathrm{AI}}(i)` against the same-class neighbor
+# fraction for seed 0 (:math:`r = -0.23`).
+#
+# **The graph therefore adds nothing on this task.** The features alone separate
+# the classes, and the gate ends almost completely shut (largest weight about
+# ``2e-30`` on the final metrics). What Ricci flow shows here is that it can
+# *ignore* harmful neighbors, which isotropic diffusion and this GCN cannot; it
+# does not show that it learns from useful ones. The discrepancy is a weak
+# diagnostic for the same reason: across seeds :math:`r` averages ``-0.34``
+# (from ``-0.49`` to ``-0.03``), with or without messages.
 #
 # 4. Reference hyperparameters and multi-domain scope
 # ---------------------------------------------------
 #
-# In :cite:t:`peng2027spdricci`, SPD Ricci Flow is evaluated across
-# **heterophilic node classification** (including WebKB Wisconsin, where the
-# 2-layer :math:`d = 16` configuration reaches ``89.80 ± 3.52%`` across 10
-# split seeds), **molecular property prediction**, and **financial spillover
-# prediction**:
+# According to its abstract, :cite:t:`peng2027spdricci` evaluate SPD Ricci Flow
+# on **node classification**, **molecular property prediction**, and
+# **financial spillover prediction**. The settings below come from the authors'
+# `public Wisconsin code <https://github.com/Yuhan0524/SPDRicci>`__, whose
+# stored results average ``89.80 ± 3.52%`` over 10 split and training seeds
+# (population SD). We did not rerun that experiment:
 #
-# .. list-table:: Reference Wisconsin architecture and geometric mechanisms (:cite:t:`peng2027spdricci`)
+# .. list-table:: Reference Wisconsin architecture and geometric mechanisms (authors' public code)
 #    :header-rows: 1
 #
 #    * - Component
@@ -542,26 +676,31 @@ plt.show()
 #      - :func:`~spd_learn.functional.matrix_exp`
 #      - Maps Euclidean node features onto SPD metric cone
 #    * - Gauge Frame
-#      - W = I + 0.08 tanh(Θ) (σ_min ≥ 0.1)
+#      - W = I + 0.08 tanh(Θ), singular values floored at 0.1
 #      - :func:`~spd_learn.functional.bimap_transform`
 #      - Invertible congruence WᵀGW → Ricci → W⁻ᵀ(·)W⁻¹
 #    * - AIRM Ricci Step
 #      - L = 2 layers, β = 300, ε = 0.1
 #      - :func:`~spd_learn.functional.matrix_log`
-#      - Heat-kernel-gated curvature flow blocking over-smoothing
+#      - Heat-kernel-gated curvature flow slowing over-smoothing
 #    * - Spectral Rectifier
 #      - TGReLU (Δ = 0.2, floor = 1e-4)
-#      - :class:`~spd_learn.modules.ReEig` (spaced)
-#      - Separates clamped log-eigenvalues for stable eigh backprop
+#      - None (``tgrelu_spd`` above); compare :class:`~spd_learn.modules.ReEig`
+#      - Spreads clamped log-eigenvalues apart
 #    * - Tangent Readout
 #      - Log_I → upper-triangle Classifier
 #      - :func:`~spd_learn.functional.sym_to_upper`
-#      - Isometric tangent projection (89.80 ± 3.52% on Wisconsin)
+#      - Tangent coordinates (√2 off-diagonal scaling here, none in the authors' code)
 #
-# For functional connectivity and brain-graph decoding in ``spd_learn``, SPD
-# Ricci Flow generalizes scalar adjacency propagation
-# (:func:`~spd_learn.functional.spd_graph_aggregate`) into an intrinsic,
-# curvature-gated PDE over regional covariance metrics.
+# The floor on the singular values is a separate step: for :math:`d = 16`,
+# :math:`\mathbf{I} + 0.08\tanh(\boldsymbol{\Theta})` alone can become singular.
+# At :math:`d = 4` it cannot, because the perturbation has norm below
+# :math:`4 \times 0.08 = 0.32`, so this tutorial omits it.
+#
+# For brain-graph decoding in ``spd_learn``, SPD Ricci Flow offers an
+# alternative to fixed-weight propagation
+# (:func:`~spd_learn.functional.spd_graph_aggregate`): the edge weights follow
+# the AIRM distance between regional covariance metrics.
 #
 # .. seealso::
 #

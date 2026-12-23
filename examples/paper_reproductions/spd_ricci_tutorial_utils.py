@@ -11,7 +11,6 @@ import numpy as np
 
 from gevd_tutorial_utils import (
     SPD_BLUE,
-    SPD_GREEN,
     SPD_GREY,
     SPD_ORANGE,
     SPD_PURPLE,
@@ -23,52 +22,25 @@ from gevd_tutorial_utils import (
 def plot_metric_evolution_vs_oversmoothing(
     steps, cross_ricci, in_ricci, cross_iso, in_iso
 ):
-    """Plot AIRM cross-class separation vs within-class scatter on heterophilic graph."""
+    """Plot mean between-class and within-class AIRM distances over all pairs."""
     _, ax = plt.subplots(figsize=(5.6, 3.8), layout="constrained")
-    ax.plot(
-        steps,
-        cross_ricci,
-        "o-",
-        color=SPD_BLUE,
-        lw=2.3,
-        ms=4.6,
-        label="SPD Ricci (β = 2.5): inter-class AIRM gap",
-    )
-    ax.plot(
-        steps,
-        in_ricci,
-        "s--",
-        color=SPD_GREEN,
-        lw=2.0,
-        ms=4.4,
-        label="SPD Ricci (β = 2.5): within-class scatter",
-    )
-    ax.plot(
-        steps,
-        cross_iso,
-        "^:",
-        color=SPD_ORANGE,
-        lw=2.1,
-        ms=4.8,
-        label="Isotropic β = 0: inter-class collapses → 0",
-    )
-    ax.plot(
-        steps,
-        in_iso,
-        "--",
-        color=SPD_GREY,
-        lw=1.4,
-        alpha=0.8,
-        label="Isotropic β = 0: within-class → 0",
-    )
+    ax.plot(steps, cross_ricci, "o-", color=SPD_BLUE, lw=2.3, ms=4.6)
+    ax.plot(steps, in_ricci, "s--", color=SPD_BLUE, lw=2.0, ms=4.4)
+    ax.plot(steps, cross_iso, "^-", color=SPD_ORANGE, lw=2.1, ms=4.8)
+    ax.plot(steps, in_iso, "--", color=SPD_ORANGE, lw=1.6)
+    for x, y, text, color in (
+        (20, cross_ricci[-1] + 0.12, "β = 2.5, between classes", SPD_BLUE),
+        (20, in_ricci[-1] + 0.12, "β = 2.5, within class", SPD_BLUE),
+        (20, 0.12, "β = 0, between (solid) and within (dashed)", SPD_ORANGE),
+    ):
+        ax.text(x, y, text, color=color, fontsize=8.5, ha="right", va="bottom")
     ax.set(
-        title="AIRM Ricci flow smooths classes without heterophilic collapse",
-        xlabel="Discrete metric-evolution step t",
-        ylabel="Mean pairwise AIRM distance δ_AI",
-        ylim=(-0.08, 3.55),
+        title="Class distances under metric flow",
+        xlabel="Metric-evolution step t",
+        ylabel="Mean pairwise AIRM distance",
+        ylim=(-0.08, 3.0),
     )
-    ax.legend(loc="upper right", frameon=False, fontsize=7.4)
-    style_axes(ax, grid_axis="both")
+    style_axes(ax)
 
 
 def spd_ricci_beta_explorer(frames):
@@ -99,6 +71,7 @@ def spd_ricci_beta_explorer(frames):
                 e0=f"{f['e_start']:.2f}",
                 e1=f"{f['e_end']:.2f}",
                 cr=f"{f['cross_d']:.2f}",
+                w0=f"{f['within_0']:.2f}",
                 wi=f"{f['within_d']:.2f}",
                 st=f["regime"],
             )
@@ -144,8 +117,8 @@ def spd_ricci_beta_explorer(frames):
                   font-family:ui-monospace,monospace;font-size:11.5px;">
         <div>Regime: <strong data-st style="color:{SPD_BLUE};">{f0["st"]}</strong></div>
         <div>Energy E_β(G⁰ → G²⁰): <strong data-e0>{f0["e0"]}</strong> → <strong data-e1>{f0["e1"]}</strong></div>
-        <div>Inter-class AIRM gap: <strong data-cr>{f0["cr"]}</strong></div>
-        <div>Within-class scatter: <strong data-wi>{f0["wi"]}</strong></div>
+        <div>Between-class mean distance: <strong data-cr>{f0["cr"]}</strong></div>
+        <div>Within-class mean distance: <strong data-w0>{f0["w0"]}</strong> → <strong data-wi>{f0["wi"]}</strong></div>
       </div>"""
     script = f"""
       const r = document.getElementById("{uid}");
@@ -163,16 +136,16 @@ def spd_ricci_beta_explorer(frames):
           el.setAttribute("x", (pt[0] - 3.8).toFixed(1));
           el.setAttribute("y", (pt[1] - 3.8).toFixed(1));
         }});
-        ["b", "e0", "e1", "cr", "wi", "st"].forEach(k =>
+        ["b", "e0", "e1", "cr", "w0", "wi", "st"].forEach(k =>
           r.querySelector(`[data-${{k}}]`).textContent = f[k]);
         s.setAttribute("aria-valuetext", "beta " + f.b);
       }});
       r.querySelector("[data-c]").hidden = false;"""
     return _widget_card(
         uid,
-        "Interactive AIRM Curvature-Gating Explorer: Over-Smoothing vs. Metric Clustering",
-        "Sweep β from 0 (isotropic Laplacian collapse across heterophilic bridges) to "
-        "6.0 (anisotropic AIRM Ricci flow condensing each class onto its own SPD metric).",
+        "Interactive AIRM Curvature-Gating Explorer: Over-Smoothing vs. Frozen Metrics",
+        "Sweep β from 0 (isotropic diffusion merges the classes) to 6.0 (the kernel "
+        "suppresses almost all diffusion, so the metrics barely move in 20 steps).",
         svg,
         controls,
         script,
@@ -182,99 +155,74 @@ def spd_ricci_beta_explorer(frames):
 
 
 def plot_deturck_and_tgrelu(etas, lin_errs, deltas, gaps_tg, gaps_re):
-    """Plot O(eta^2) Ricci-DeTurck heat limit and TGReLU vs ReEig spectral gap."""
+    """Plot O(eta^2) heat-limit residual and TGReLU vs ReEig spectral gap."""
     _, (ax1, ax2) = plt.subplots(1, 2, figsize=(8.6, 3.6), layout="constrained")
-    ax1.loglog(
-        etas,
-        lin_errs,
-        "o-",
-        color=SPD_BLUE,
-        lw=2.3,
-        ms=6.2,
-        label="‖Ric(exp(ηH)) − η LH‖_F",
-    )
+    ax1.loglog(etas, lin_errs, "o-", color=SPD_BLUE, lw=2.3, ms=6.2)
     ref_e2 = lin_errs[-1] * (np.asarray(etas) / etas[-1]) ** 2
-    ax1.loglog(
-        etas,
-        ref_e2,
-        "--",
-        color=SPD_GREY,
-        lw=1.4,
-        label="Exact O(η²) quadratic Taylor slope",
+    ax1.loglog(etas, ref_e2, "--", color=SPD_GREY, lw=1.4)
+    ax1.text(
+        0.03, 0.93, "‖Ric(exp(ηH)) − η LH‖", color=SPD_BLUE, transform=ax1.transAxes
     )
+    ax1.text(0.03, 0.85, "reference slope η²", color=SPD_GREY, transform=ax1.transAxes)
     ax1.xaxis.set_minor_formatter(plt.NullFormatter())
     ax1.set_xticks([6e-3, 1.5e-2, 4e-2, 1e-1])
     ax1.set_xticklabels(["0.006", "0.015", "0.04", "0.1"])
     ax1.set(
-        title="Continuum limit matches Ricci–DeTurck heat LH",
+        title="Heat-limit residual",
         xlabel="Tangent perturbation scale η",
         ylabel="Linearization residual norm",
     )
-    ax1.legend(loc="upper left", frameon=False, fontsize=7.8)
 
-    ax2.plot(
-        deltas,
-        gaps_tg,
-        "o-",
-        color=SPD_BLUE,
-        lw=2.3,
-        ms=6.2,
-        label="TGReLU tangent ladder (non-degenerate)",
-    )
-    ax2.plot(
-        deltas,
-        gaps_re,
-        "s--",
-        color=SPD_ORANGE,
-        lw=2.1,
-        ms=6.0,
-        label="Clamped ReEig (repeated floor → gap = 0)",
+    ax2.plot(deltas, gaps_tg, "o-", color=SPD_BLUE, lw=2.3, ms=6.2)
+    ax2.plot(deltas, gaps_re, "s--", color=SPD_ORANGE, lw=2.1, ms=6.0)
+    ax2.text(0.33, 0.5, "TGReLU", color=SPD_BLUE, ha="right")
+    ax2.text(0.2, 0.03, "ReEig", color=SPD_ORANGE, va="bottom")
+    i_hit = int(np.argmin(gaps_tg))
+    ax2.annotate(
+        "ladder hits a\nkept eigenvalue",
+        (deltas[i_hit], gaps_tg[i_hit]),
+        xytext=(0.53, 0.13 * max(gaps_tg)),
+        ha="right",
+        fontsize=8,
+        arrowprops=dict(arrowstyle="->", color=SPD_GREY),
     )
     ax2.set(
-        title="TGReLU prevents repeated-eigenvalue collapse",
+        title="Output eigenvalue gap",
         xlabel="Tangent-ladder spacing Δ",
         ylabel="Minimum output eigenvalue gap",
-        ylim=(-0.04, max(gaps_tg) * 1.28),
+        ylim=(-0.04, max(gaps_tg) * 1.15),
     )
-    ax2.legend(loc="upper left", frameon=False, fontsize=7.7)
-    style_axes((ax1, ax2), grid_axis="both")
+    style_axes((ax1, ax2), panel_letters="AB")
 
 
 def plot_heterophilic_classification(
-    epochs, acc_ricci, acc_iso, acc_gcn, hom_frac, tension_vals
+    epochs, acc_ricci, acc_none, acc_iso, acc_gcn, hom_frac, tension_vals
 ):
-    """Plot heterophilic test accuracy curves and neighbor AIRM tension vs homophily."""
+    """Plot accuracy over seeds (mean, SD band) and tension vs homophily."""
     _, (ax1, ax2) = plt.subplots(1, 2, figsize=(8.6, 3.6), layout="constrained")
-    ax1.plot(
-        epochs,
-        acc_ricci,
-        color=SPD_BLUE,
-        lw=2.3,
-        label="2-layer SPD Ricci Flow (β = 12)",
-    )
-    ax1.plot(
-        epochs,
-        acc_iso,
-        "--",
-        color=SPD_PURPLE,
-        lw=2.0,
-        label="Isotropic SPD diffusion (β = 0)",
-    )
-    ax1.plot(
-        epochs,
-        acc_gcn,
-        ":",
-        color=SPD_ORANGE,
-        lw=2.1,
-        label="2-layer Euclidean GCN",
-    )
+    for acc, style, color, lw in (
+        (acc_ricci, "-", SPD_BLUE, 3.4),
+        (acc_none, "--", "black", 1.4),
+        (acc_iso, "-.", SPD_PURPLE, 2.0),
+        (acc_gcn, ":", SPD_ORANGE, 2.1),
+    ):
+        mean, sd = acc.mean(0), acc.std(0, ddof=1)
+        ax1.plot(epochs, mean, style, color=color, lw=lw)
+        upper = np.minimum(mean + sd, 100.0)
+        ax1.fill_between(epochs, mean - sd, upper, color=color, alpha=0.12, lw=0)
+    for y, text, color in (
+        (0.27, "SPD Ricci (β = 12)", SPD_BLUE),
+        (0.20, "Same network, no messages", "black"),
+        (0.13, "Isotropic SPD (β = 0)", SPD_PURPLE),
+        (0.06, "GCN", SPD_ORANGE),
+    ):
+        ax1.text(0.97, y, text, color=color, ha="right", transform=ax1.transAxes)
     ax1.set(
-        title="Disassortative graph accuracy (homophily = 0.15)",
+        title="Test accuracy over 10 seeds",
         xlabel="Training epoch",
         ylabel="Held-out test accuracy (%)",
-        ylim=(25.0, 106.0),
+        ylim=(15.0, 106.0),
     )
-    ax1.legend(loc="lower right", frameon=False, fontsize=7.8)
 
     ax2.scatter(
         hom_frac,
@@ -284,27 +232,16 @@ def plot_heterophilic_classification(
         alpha=0.80,
         edgecolors="white",
         linewidths=0.5,
-        label="Graph nodes (N = 60)",
     )
     coef = np.polyfit(hom_frac, tension_vals, 1)
     xs = np.linspace(float(np.min(hom_frac)), float(np.max(hom_frac)), 50)
-    ax2.plot(
-        xs,
-        np.polyval(coef, xs),
-        "--",
-        color=SPD_ORANGE,
-        lw=1.9,
-        label="Linear trend (curvature tension)",
+    ax2.plot(xs, np.polyval(coef, xs), "--", color=SPD_ORANGE, lw=1.9)
+    ax2.text(
+        0.97, 0.93, "linear fit", color=SPD_ORANGE, ha="right", transform=ax2.transAxes
     )
-    y_span = float(np.max(tension_vals) - np.min(tension_vals))
     ax2.set(
-        title="Neighbor AIRM tension tracks heterophily",
-        xlabel="Node homophilic neighbor fraction",
-        ylabel="Mean neighbor AIRM discrepancy",
-        ylim=(
-            float(np.min(tension_vals)) - 0.12 * y_span,
-            float(np.max(tension_vals)) + 0.28 * y_span,
-        ),
+        title="Neighbor discrepancy, seed 0",
+        xlabel="Same-class neighbor fraction",
+        ylabel="Mean neighbor AIRM distance",
     )
-    ax2.legend(loc="upper right", frameon=False, fontsize=7.8)
-    style_axes((ax1, ax2), grid_axis="both")
+    style_axes((ax1, ax2), panel_letters="AB")
