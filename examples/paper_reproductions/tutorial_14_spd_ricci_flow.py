@@ -59,7 +59,7 @@ small and synthetic, so nothing on this page reproduces a published result.
    :func:`~spd_learn.functional.sym_to_upper`
 
 .. meta::
-   :description: Work through the ICLR 2027 SPD Ricci Flow paper in PyTorch with SPD Learn: AIRM matrix-valued graph Ricci curvature, energy dissipation, linearized heat limit, TGReLU spectral spacing, and a no-message control for node classification.
+   :description: Work through the ICLR 2027 SPD Ricci Flow paper in PyTorch with SPD Learn: AIRM matrix-valued graph Ricci curvature, energy dissipation, linearized heat limit, TGReLU spectral spacing, and node classification with a no-message control.
 
 .. dropdown:: Run the walkthrough on your computer
 
@@ -543,38 +543,49 @@ def train_graph_model(seed, beta_val, eps=0.12, use_spd=True, epochs=70):
     p_gcn = d_inv[:, None] * a_gcn * d_inv[None, :]
     te_accs, g_lat_last = [], None
 
-    for _ in range(epochs):
+    # Pass k evaluates the parameters after k updates, for k = 0, ..., epochs
+    for epoch in range(epochs + 1):
         opt.zero_grad()
+        gate_max, n_indefinite = 0.0, 0
         if use_spd:
             t_0 = sym(proj_in(X_node).reshape(N_N, D_S, D_S))
             g_cur = spd.matrix_exp.apply(t_0)
             for l_i in range(2):
                 w_g = i_d + 0.08 * torch.tanh(gauge_p[l_i])
                 g_lat = spd.bimap_transform(g_cur, w_g)
-                ric_l, _ = spd_ricci_operator(g_lat, src_n, dst_n, beta_val)
-                g_act = tgrelu_spd(g_lat - eps * ric_l, delta=0.2)
+                ric_l, d2_l = spd_ricci_operator(g_lat, src_n, dst_n, beta_val)
+                g_step = g_lat - eps * ric_l
+                gate_max = max(
+                    gate_max, float(torch.exp(-beta_val * d2_l.detach().min()))
+                )
+                ev_min = torch.linalg.eigvalsh(g_step.detach())[:, 0]
+                n_indefinite += int((ev_min <= 0).sum())
+                g_act = tgrelu_spd(g_step, delta=0.2)
                 g_cur = spd.bimap_transform(g_act, torch.linalg.inv(w_g))
             g_lat_last = g_cur.detach()
             logits = clf(spd.sym_to_upper(spd.matrix_log.apply(g_cur)))
         else:
             h_1 = F.relu(p_gcn @ proj_in(X_node))
             logits = clf(p_gcn @ h_1)
-        loss = F.cross_entropy(logits[tr_mask], y_lbl[tr_mask])
-        loss.backward()
-        opt.step()
-        with torch.no_grad():
-            pred_te = logits[te_mask].argmax(dim=-1)
-            acc = float((pred_te == y_lbl[te_mask]).float().mean().item())
-            te_accs.append(100.0 * acc)
-    return np.array(te_accs), g_lat_last
+        pred_te = logits[te_mask].argmax(dim=-1)
+        acc = float((pred_te == y_lbl[te_mask]).float().mean().item())
+        te_accs.append(100.0 * acc)
+        if epoch < epochs:
+            loss = F.cross_entropy(logits[tr_mask], y_lbl[tr_mask])
+            loss.backward()
+            opt.step()
+    stats = dict(gate=gate_max, indefinite=100.0 * n_indefinite / (2 * N_N))
+    return np.array(te_accs), g_lat_last, stats
 
 
 SEEDS = range(10)
 runs_ricci = [train_graph_model(s, 12.0) for s in SEEDS]
 runs_none = [train_graph_model(s, 12.0, eps=0.0) for s in SEEDS]
-acc_ricci = np.array([acc for acc, _ in runs_ricci])
-acc_none = np.array([acc for acc, _ in runs_none])
-acc_iso = np.array([train_graph_model(s, 0.0)[0] for s in SEEDS])
+ISO_STEPS = (0.12, 0.012, 0.0012)
+runs_iso = {e: [train_graph_model(s, 0.0, eps=e) for s in SEEDS] for e in ISO_STEPS}
+acc_ricci = np.array([run[0] for run in runs_ricci])
+acc_none = np.array([run[0] for run in runs_none])
+acc_iso = np.array([run[0] for run in runs_iso[0.12]])
 acc_gcn = np.array([train_graph_model(s, 0.0, use_spd=False)[0] for s in SEEDS])
 
 # Per-node homophilic neighbor fraction vs mean neighbor AIRM discrepancy
@@ -589,12 +600,8 @@ def neighbor_tension(g_learned):
     return (torch.zeros(N_N, dtype=dt).index_add_(0, src_n, edge_d) / deg_n).numpy()
 
 
-gate_max = max(
-    torch.exp(-12.0 * spd.airm_distance(g[src_n], g[dst_n]) ** 2).max().item()
-    for _, g in runs_ricci
-)
 corr_ricci, corr_none = (
-    np.array([np.corrcoef(hom_node, neighbor_tension(g))[0, 1] for _, g in runs])
+    np.array([np.corrcoef(hom_node, neighbor_tension(run[1]))[0, 1] for run in runs])
     for runs in (runs_ricci, runs_none)
 )
 
@@ -608,6 +615,10 @@ def mean_sd(vals):
     return f"{np.mean(vals):.1f} ± {np.std(vals, ddof=1):.1f}%"
 
 
+def indefinite(runs):
+    return f"{np.mean([run[2]['indefinite'] for run in runs]):.0f}%"
+
+
 print(
     f"Graph homophily = {hom_ratio:.3f}\n"
     f"Final test accuracy, mean ± SD over {len(SEEDS)} seeds:\n"
@@ -615,10 +626,18 @@ print(
     f"  Same network, no messages: {mean_sd(acc_none[:, -1])}\n"
     f"  Isotropic SPD (β=0): {mean_sd(acc_iso[:, -1])}\n"
     f"  GCN: {mean_sd(acc_gcn[:, -1])}\n"
+    f"Isotropic SPD by step size (updates that leave the SPD cone):"
+)
+for e, runs in runs_iso.items():
+    accs = [run[0][-1] for run in runs]
+    print(f"  ε={e}: {mean_sd(accs)} ({indefinite(runs)})")
+print(
+    f"  Ricci, ε=0.12, for comparison: ({indefinite(runs_ricci)})\n"
     f"Largest gap, Ricci vs no messages, in points:\n"
     f"  any epoch {np.abs(acc_ricci - acc_none).max():.1f} | "
     f"last epoch {np.abs(acc_ricci - acc_none)[:, -1].max():.1f}\n"
-    f"Largest gate weight on the final metrics: {gate_max:.0e}\n"
+    f"Largest gate weight in the trained networks: "
+    f"{max(run[2]['gate'] for run in runs_ricci):.0e}\n"
     f"Homophily vs tension r (seed 0: {corr_ricci[0]:.2f}):\n"
     f"  Ricci {corr_ricci.mean():.2f} "
     f"[{corr_ricci.min():.2f}, {corr_ricci.max():.2f}]\n"
@@ -626,7 +645,7 @@ print(
     f"[{corr_none.min():.2f}, {corr_none.max():.2f}]"
 )
 figures.plot_heterophilic_classification(
-    np.arange(1, acc_ricci.shape[1] + 1),
+    np.arange(acc_ricci.shape[1]),
     acc_ricci,
     acc_none,
     acc_iso,
@@ -638,21 +657,30 @@ plt.show()
 
 ######################################################################
 # **Figure 3.** Left: Held-out accuracy on a disassortative 3-class graph
-# (homophily ``0.145``), mean and SD over ten seeds (band cut at 100%). **SPD Ricci Flow**
-# (:math:`\beta = 12`) reaches ``98.0 ± 2.3%``, above isotropic SPD diffusion
-# (``81.7 ± 8.6%``) and the Euclidean GCN (``72.7 ± 9.9%``). The same network
-# without messages also reaches ``98.0 ± 2.3%``, with the same final accuracy
-# in every seed. Right: Mean neighbor AIRM discrepancy
+# (homophily ``0.145``), mean and SD over ten seeds (band cut at 100%). After 70
+# updates, **SPD Ricci Flow** (:math:`\beta = 12`) reaches ``98.0 ± 2.3%``. The
+# same network without messages reaches ``97.7 ± 3.2%``; no seed differs by more
+# than ``3.3`` points, one test node. At the same step :math:`\epsilon = 0.12`,
+# isotropic SPD diffusion reaches ``81.7 ± 8.6%``, and the Euclidean GCN
+# ``73.0 ± 9.7%``. Right: Mean neighbor AIRM discrepancy
 # :math:`\bar{\delta}_{\mathrm{AI}}(i)` against the same-class neighbor
 # fraction for seed 0 (:math:`r = -0.23`).
 #
-# **The graph therefore adds nothing on this task.** The features alone separate
-# the classes, and the gate ends almost completely shut (largest weight about
-# ``2e-30`` on the final metrics). What Ricci flow shows here is that it can
-# *ignore* harmful neighbors, which isotropic diffusion and this GCN cannot; it
-# does not show that it learns from useful ones. The discrepancy is a weak
-# diagnostic for the same reason: across seeds :math:`r` averages ``-0.34``
-# (from ``-0.49`` to ``-0.03``), with or without messages.
+# **The messages add almost nothing on this task.** The features alone separate
+# the classes, and in the trained networks the gate is shut: no edge weight
+# exceeds ``2e-29``. The edges do carry label information (classes avoid each
+# other), but this model does not use it, so the experiment shows that the gate
+# can *ignore* neighbors, not that it learns from them.
+#
+# **The gap to isotropic diffusion depends on the step size.** At
+# :math:`\epsilon = 0.12`, ``97%`` of the isotropic updates leave the SPD cone
+# and must be repaired by ``TGReLU``, against ``0%`` for the gated flow. With
+# :math:`\epsilon = 0.012` isotropic diffusion reaches ``94.3 ± 5.0%``, and with
+# :math:`\epsilon = 0.0012`, where it hardly mixes neighbors, ``97.7 ± 3.2%``.
+#
+# The discrepancy is a weak heterophily diagnostic: across seeds :math:`r`
+# averages ``-0.34`` with or without messages, and reaches only ``-0.04`` in the
+# weakest Ricci run.
 #
 # 4. Reference hyperparameters and multi-domain scope
 # ---------------------------------------------------

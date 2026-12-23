@@ -213,13 +213,13 @@ def plot_heterophilic_classification(
     for y, text, color in (
         (0.27, "SPD Ricci (β = 12)", SPD_BLUE),
         (0.20, "Same network, no messages", "black"),
-        (0.13, "Isotropic SPD (β = 0)", SPD_PURPLE),
+        (0.13, "Isotropic SPD (β = 0, ε = 0.12)", SPD_PURPLE),
         (0.06, "GCN", SPD_ORANGE),
     ):
         ax1.text(0.97, y, text, color=color, ha="right", transform=ax1.transAxes)
     ax1.set(
         title="Test accuracy over 10 seeds",
-        xlabel="Training epoch",
+        xlabel="Optimizer updates",
         ylabel="Held-out test accuracy (%)",
         ylim=(15.0, 106.0),
     )
