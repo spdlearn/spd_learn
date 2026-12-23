@@ -25,7 +25,7 @@ iterates explore an ambient tube around :math:`\operatorname{St}(m, r)` while
 pulling :math:`\mathbf{B}^\top\mathbf{B} \to \mathbf{I}_r` smoothly.
 
 Zhou, Zeng, Deng, Ge, and Ye introduce **ProLand** (*Product-space Landing*)
-:cite:p:`zhou2026proland`, combining two geometric ideas that cleanly separate
+:cite:p:`zhou2027proland`, combining two geometric ideas that cleanly separate
 objective progress from feasibility restoration:
 
 1. **Muon-style spectral directions in the product differential space**
@@ -43,7 +43,7 @@ objective progress from feasibility restoration:
 .. card::
    :class-card: sd-border-1 sd-shadow-sm sd-mb-4
 
-   **arXiv preprint 2611.00236**, 30 October 2026
+   **Fifteenth International Conference on Learning Representations** (ICLR 2027)
 
    **Chenyu Zhou** :sup:`1,†`, **Yuxuan Zeng** :sup:`1,†`, **Qi Deng** :sup:`1`,
    **Dongdong Ge** :sup:`1`, **Yinyu Ye** :sup:`1,2,3`
@@ -56,8 +56,11 @@ objective progress from feasibility restoration:
    :func:`~spd_learn.functional.bimap_transform` ·
    :class:`~spd_learn.modules.BiMap`
 
+   Equation, table and appendix numbers below follow arXiv version 1
+   (30 October 2026).
+
 .. meta::
-   :description: Work through Zhou et al. (arXiv 2611.00236) ProLand in PyTorch with SPD Learn: infeasible Stiefel escape from retraction traps, B^T D_B = 0 Gram decoupling, thin polar core, and a synthetic BiMap adapter comparison.
+   :description: Work through Zhou et al. (ICLR 2027) ProLand in PyTorch with SPD Learn: infeasible Stiefel escape from retraction traps, B^T D_B = 0 Gram decoupling, thin polar core, and a synthetic BiMap adapter comparison.
 
 .. dropdown:: Run the walkthrough on your computer
 
@@ -268,7 +271,7 @@ figures.proland_landing_explorer(explorer_frames)
 # :math:`\Pi_t(\mathbf{Z}) = \mathbf{P}_{B_t}\mathbf{Z} + (\mathbf{I} - \mathbf{P}_{B_t})\mathbf{Z}\mathbf{P}_{A_t}`
 # be the orthogonal projector onto the first-order product space
 # :math:`\mathcal{S}_t = \operatorname{range}\mathrm{D}\Phi(\mathbf{B}_t, \mathbf{A}_t)`.
-# Algorithm 1 of :cite:t:`zhou2026proland` forms a reprojected Nesterov
+# Algorithm 1 of :cite:t:`zhou2027proland` forms a reprojected Nesterov
 # lookahead :math:`\mathbf{J}_t \in \mathcal{S}_t`, computes its polar factor
 # :math:`\mathbf{Y}_t = \operatorname{polar}(\mathbf{J}_t)`, and realizes
 # :math:`\boldsymbol{\xi}_t = \Pi_t\mathbf{Y}_t = \mathbf{B}_t\mathbf{D}_{A,t} + \mathbf{D}_{B,t}\mathbf{A}_t`
@@ -318,7 +321,7 @@ figures.proland_landing_explorer(explorer_frames)
 # enough.
 #
 # Since every matrix in :math:`\mathcal{S}_t` has rank at most :math:`2r`,
-# Algorithm 2 of :cite:t:`zhou2026proland` tracks momentum solely through factor
+# Algorithm 2 of :cite:t:`zhou2027proland` tracks momentum solely through factor
 # gradients :math:`\mathbf{g}_{A,t} = \mathbf{B}_t^\top\mathbf{G}_t` and
 # :math:`\mathbf{g}_{B,t} = \mathbf{G}_t\mathbf{A}_t^\top` and evaluates
 # :math:`\operatorname{polar}(\mathbf{J}_t)` via thin QR plus a core of at most
@@ -629,7 +632,7 @@ plt.show()
 # PIQA holdout for the two 3B models, and rates taken from the sMuon paper for
 # Moonlight. The comparator column lists the best non-AdamW baseline:
 #
-# .. list-table:: Reported LoRA fine-tuning benchmarks and Landing ablation (:cite:t:`zhou2026proland`)
+# .. list-table:: Reported LoRA fine-tuning benchmarks and Landing ablation (:cite:t:`zhou2027proland`)
 #    :header-rows: 1
 #
 #    * - Backbone & Benchmark
