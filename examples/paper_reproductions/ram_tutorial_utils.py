@@ -78,11 +78,14 @@ def curvature_energy_explorer(frames):
         for xv, yv in zip(xs, ys):
             px = x0 + float(xv) * (x1 - x0)
             py = y0 - ((float(yv) - y_min) / (y_max - y_min)) * (y0 - y1)
-            py = min(max(py, y1), y0)
             pts.append(f"{px:.1f},{py:.1f}")
         return "M" + " L".join(pts)
 
-    y_lo, y_hi = -0.23, 0.42
+    # One range for every slider state, wide enough that no curve is cut.
+    y_all = np.concatenate(
+        [f[k] for f in frames for k in ("de_geo", "de_sph", "de_spd")]
+    )
+    y_lo, y_hi = float(y_all.min()) - 0.02, float(y_all.max()) + 0.02
     y_zero = round(y0 - ((0.0 - y_lo) / (y_hi - y_lo)) * (y0 - y1), 1)
     data = []
     for f in frames:
@@ -98,7 +101,7 @@ def curvature_energy_explorer(frames):
                 sph=_poly(u, f["de_sph"], y_lo, y_hi),
                 spd=_poly(u, f["de_spd"], y_lo, y_hi),
                 sx=sh_x,
-                sy=min(max(sh_y, y1), y0),
+                sy=sh_y,
                 b=f"{f['beta']:.1f}",
                 st=f["status"],
                 rs=f"{f['shell_u']:.2f}h",
