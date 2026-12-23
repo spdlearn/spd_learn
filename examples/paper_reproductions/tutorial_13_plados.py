@@ -135,15 +135,15 @@ dt = torch.float64
 
 
 def polar_stiefel(mat):
-    """Nearest Stiefel projection Y (Y^T Y)^{-1/2} via matrix_sqrt_inv.
+    """Nearest Stiefel projection Y (Y^T Y)^{-1/2} from a thin SVD.
 
-    Written out for clarity; same as ``spd.orthogonal_polar_factor(mat)``.
+    ``spd.orthogonal_polar_factor(mat)`` gives the same result for a
+    well-conditioned Y. A rank-deficient Y has no unique projection: refused.
     """
-    if torch.linalg.matrix_rank(mat, rtol=1e-6) < mat.shape[-1]:
+    u, s, vh = torch.linalg.svd(mat, full_matrices=False)
+    if s[-1] <= max(mat.shape) * torch.finfo(mat.dtype).eps * s[0]:
         raise ValueError("mat must have full column rank")
-    mat = mat / torch.linalg.matrix_norm(mat, ord=2)  # the scale has no effect
-    _, inv_rt = spd.matrix_sqrt_inv.apply(mat.mT @ mat)
-    return mat @ inv_rt
+    return u @ vh
 
 
 def metropolis_graph(adj):
