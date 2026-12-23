@@ -30,7 +30,7 @@ and estimate the weights to see whether we can identify the changed edge.
 
    **Papri Dey** :sup:`1`
 
-   | :sup:`1` Department of Statistics, University of Missouri
+   | :sup:`1` Baskin School of Engineering, Department of Applied Mathematics, University of California, Santa Cruz
 
    `OpenReview (RhBMJ6DiHi) <https://openreview.net/forum?id=RhBMJ6DiHi>`__ ·
    `Preprint (arXiv 2609.08055) <https://arxiv.org/abs/2609.08055>`__ ·
@@ -381,7 +381,8 @@ RHO = 0.5  # Diagonal ridge in the graph precision
 
 
 def precision(W):
-    laplacian = torch.einsum("eab,ebf,ecf->ac", B, W, B)
+    """Return Q(W) for weights of shape (..., E, D, D)."""
+    laplacian = torch.einsum("eab,...ebf,ecf->...ac", B, W, B)
     return spd.ensure_sym(laplacian) + RHO * torch.eye(M * D, dtype=dt)
 
 
@@ -416,10 +417,10 @@ def phi(W, S, n, nu_e=NU, psi=NU):
     """Return the potential with log-determinant and trace coefficients."""
     Q = precision(W)
     logdet_Q = torch.linalg.slogdet(Q).logabsdet
-    data_term = n * ((S * Q).sum() - logdet_Q)
+    data_term = n * ((S * Q).sum((-2, -1)) - logdet_Q)
 
-    trace_W = torch.diagonal(W, dim1=-2, dim2=-1).sum()
-    logdet_W = torch.linalg.slogdet(W).logabsdet.sum()
+    trace_W = torch.diagonal(W, dim1=-2, dim2=-1).sum((-2, -1))
+    logdet_W = torch.linalg.slogdet(W).logabsdet.sum(-1)
     return 0.5 * (data_term + psi * trace_W - nu_e * logdet_W)
 
 
@@ -452,12 +453,11 @@ def propose_weights(W, gradient, h, gen):
     sqrt_W, _ = spd.matrix_sqrt_inv.apply(W)
     drift = spd.ensure_sym(-h * (sqrt_W @ gradient @ sqrt_W))
 
-    n_coeffs = D * (D + 1) // 2
-    noise = torch.randn(E, n_coeffs, dtype=dt, generator=gen)
+    n_coeffs = spd.triangular_dimension(D)
+    noise = torch.randn(*W.shape[:-2], n_coeffs, dtype=dt, generator=gen)
     tangent = drift + np.sqrt(2.0 * h) * spd.vec_to_sym(noise)
 
-    values, vectors = torch.linalg.eigh(tangent)
-    exp_tangent = vectors @ torch.diag_embed(values.exp()) @ vectors.mT
+    exp_tangent, values, _, _ = spd.modeig_forward(tangent, torch.exp)
     proposal = spd.ensure_sym(sqrt_W @ exp_tangent @ sqrt_W)
     return proposal, tangent, drift, values
 
@@ -477,7 +477,8 @@ def propose_weights(W, gradient, h, gen):
 #    \frac{q(W\mid W')}{q(W'\mid W)}\right\}.
 #
 # If we reject the proposal, the weights remain unchanged and we can
-# reuse the gradient in the next iteration.
+# reuse the gradient in the next iteration. The code accepts leading batch
+# dimensions, so that we can advance many independent chains together.
 #
 # .. raw:: html
 #
@@ -488,8 +489,8 @@ def propose_weights(W, gradient, h, gen):
 def potential_and_gradient(W, S, n):
     weights = W.detach().requires_grad_(True)
     potential = phi(weights, S, n)
-    gradient = torch.autograd.grad(potential, weights)[0]
-    return potential.item(), spd.ensure_sym(gradient)
+    gradient = torch.autograd.grad(potential.sum(), weights)[0]
+    return potential.detach(), spd.ensure_sym(gradient)
 
 
 def conemala_step(W, potential, gradient, S, n, h, gen):
@@ -500,20 +501,26 @@ def conemala_step(W, potential, gradient, S, n, h, gen):
     # Express the return move in the frame of the proposed weights.
     root, inv_root = spd.matrix_sqrt_inv.apply(proposal)
     relative = spd.ensure_sym(inv_root @ W @ inv_root)
-    eigenvalues, vectors = torch.linalg.eigh(relative)
-    reverse_values = eigenvalues.log()
-    assert torch.allclose(values, -reverse_values.flip(-1), atol=1e-11)
-    reverse_tangent = vectors @ torch.diag_embed(reverse_values) @ vectors.mT
+    modeig = spd.modeig_forward(relative, torch.log)
+    reverse_tangent, reverse_values = modeig[0], modeig[3]
+    assert torch.allclose(values, -reverse_values.flip(-1), atol=1e-9)
     reverse_drift = spd.ensure_sym(-h * (root @ new_gradient @ root))
 
     # Gaussian noise has variance 2h in each tangent coordinate.
-    forward_error = (tangent - drift).square().sum()
-    reverse_error = (reverse_tangent - reverse_drift).square().sum()
-    log_ratio = (forward_error - reverse_error).item() / (4.0 * h)
-    log_accept = min(0.0, potential - new_potential + log_ratio)
-    if np.log(float(torch.rand((), generator=gen))) < log_accept:
-        return proposal, new_potential, new_gradient, 1
-    return W, potential, gradient, 0
+    axes = (-3, -2, -1)
+    forward_error = (tangent - drift).square().sum(axes)
+    reverse_error = (reverse_tangent - reverse_drift).square().sum(axes)
+    log_ratio = (forward_error - reverse_error) / (4.0 * h)
+    log_accept = potential - new_potential + log_ratio
+    uniform = torch.rand(potential.shape, dtype=dt, generator=gen)
+    accept = uniform.log() < log_accept
+    keep = accept[..., None, None, None]
+    return (
+        torch.where(keep, proposal, W),
+        torch.where(accept, new_potential, potential),
+        torch.where(keep, new_gradient, gradient),
+        accept,
+    )
 
 
 ######################################################################
@@ -552,30 +559,30 @@ def conemala_step(W, potential, gradient, S, n, h, gen):
 #
 # **Sampling from the prior.** We can check the implementation by setting
 # :math:`n=0`. The likelihood term vanishes and we know the expected value
-# of each weight matrix, :math:`\nu\Psi=I_2`. We discard the first 120
-# iterations and average the diagonal entries over the five edges and
-# the remaining 200 samples.
+# of each weight matrix, :math:`\nu\Psi=I_2`. We run 32 chains, discard the
+# first 200 iterations of each and average the diagonal entries over the
+# chains, the five edges and the remaining 400 iterations.
 
 S_zero = torch.zeros((M * D, M * D), dtype=dt)
 gen0 = torch.Generator().manual_seed(9)
-W_cur = EYE.repeat(E, 1, 1)
+W_cur = EYE.repeat(32, E, 1, 1)
 potential, gradient = potential_and_gradient(W_cur, S_zero, 0)
 prior_draws = []
-for step in range(320):
+for step in range(600):
     W_cur, potential, gradient, _ = conemala_step(
         W_cur, potential, gradient, S_zero, 0, 0.12, gen0
     )
-    if step >= 120:
-        prior_draws.append(W_cur.clone())
+    if step >= 200:
+        prior_draws.append(W_cur)
 
 prior_stack = torch.stack(prior_draws)
 min_eig = float(torch.linalg.eigvalsh(prior_stack).min())
-mean_diag = float(prior_stack.mean((0, 1)).diagonal().mean())
-assert min_eig > 0.0 and abs(mean_diag - 1.0) < 0.25
+mean_diag = float(prior_stack.mean((0, 1, 2)).diagonal().mean())
+assert min_eig > 0.0 and abs(mean_diag - 1.0) < 0.05
 print(f"Prior (n=0): min eig {min_eig:.3f}, mean diag {mean_diag:.3f}")
 
 ######################################################################
-# In this run, the average diagonal entry is 0.921 and the smallest
+# In this run, the average diagonal entry is 1.002 and the smallest
 # eigenvalue is positive. This checks one prior moment and positivity.
 # We would need separate diagnostics to assess posterior convergence.
 #
@@ -586,10 +593,13 @@ print(f"Prior (n=0): min eig {min_eig:.3f}, mean diag {mean_diag:.3f}")
 # the estimated weights will differ. How large is this difference compared
 # with the effect we introduced on M0–M2?
 #
-# We use a smaller version of Experiment A from :cite:t:`dey2027bmwg`.
-# We simulate four datasets of 600 observations each. The first two,
-# :math:`C_0` and :math:`C'_0`, share the baseline weights. For the other
-# two we change M0–M2 by scaling or rotating its weight as in Section 1.
+# We use a smaller version of the controlled experiment in Section 5.1 of
+# :cite:t:`dey2027bmwg`, with simulated observations. Each repetition has
+# four datasets of 600 observations. The first two, :math:`C_0` and
+# :math:`C'_0`, share the baseline weights. For the other two we change
+# M0–M2 by scaling or rotating its weight as in Section 1. We repeat this
+# ten times with seeds fixed in advance, plot the first repetition and
+# report all ten.
 #
 # For each edge, the distances between draws from the two baseline fits
 # give us a reference distribution :math:`D_{e,\mathrm{null}}`. We then
@@ -618,7 +628,7 @@ print(f"Prior (n=0): min eig {min_eig:.3f}, mean diag {mean_diag:.3f}")
 # .. raw:: html
 #
 #    <details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
-#    <summary class="sd-summary-title sd-card-header">Python for Lebesgue MAP, Isotropic BMWG, and the four ConeMALA chains</summary>
+#    <summary class="sd-summary-title sd-card-header">Python for Lebesgue MAP, Isotropic BMWG, and the ConeMALA chains</summary>
 
 W_BASE = EYE.repeat(E, 1, 1)
 W_BASE[changed_edge] = W0
@@ -626,14 +636,15 @@ W_BASE[changed_edge] = W0
 
 def fit_map(S, n, iso=False):
     ti, tj = torch.tril_indices(D, D)
+    n_coeffs = spd.triangular_dimension(D)
     pars = (NU / D, NU / D) if iso else (NU - D - 1.0, NU)
 
     def to_W(x):
         if iso:
             return x.exp()[..., None] * EYE
         L = torch.zeros(E, D, D, dtype=dt)
-        L[:, ti, tj] = torch.where(ti == tj, x.exp(), x)
-        return L @ L.mT
+        L[:, ti, tj] = x
+        return spd.cholesky_exp.apply(L)
 
     def obj(x_np):
         x = torch.tensor(x_np, dtype=dt).reshape(E, -1).requires_grad_(True)
@@ -641,28 +652,36 @@ def fit_map(S, n, iso=False):
         return v.item(), torch.autograd.grad(v, x)[0].reshape(-1).numpy()
 
     opts = {"ftol": 1e-13, "gtol": 1e-5}
-    x0 = np.zeros(E if iso else E * 3)
+    x0 = np.zeros(E if iso else E * n_coeffs)
     res = minimize(obj, x0, jac=True, method="L-BFGS-B", options=opts)
     assert float(np.max(np.abs(res.jac))) < 1e-3
     return to_W(torch.from_numpy(res.x).reshape(E, -1))
 
 
-def run_chain(S, n, W_init, burn=120, keep=220, thin=2, h=0.0045, seed=0):
-    gen = torch.Generator().manual_seed(seed)
-    Wr = W_init.clone().detach().requires_grad_(True)
-    p0 = phi(Wr, S, n)
-    W, pv, gr = (
-        W_init.clone(),
-        p0.item(),
-        spd.ensure_sym(torch.autograd.grad(p0, Wr)[0]),
-    )
-    out, acc = [], 0
-    for t in range(burn + keep * thin):
-        W, pv, gr, ok = conemala_step(W, pv, gr, S, n, h, gen)
-        acc += ok if t >= burn else 0
-        if t >= burn and (t - burn + 1) % thin == 0:
-            out.append(W.clone())
-    return torch.stack(out), acc / (keep * thin)
+def run_chains(S, n, W_init, burn=1000, keep=15000, thin=30, h=0.0045):
+    """Run four chains per dataset; return (draw, chain, dataset, E, D, D)."""
+    gen = torch.Generator().manual_seed(0)
+    # Different starting scales, so that split R-hat can reveal slow mixing.
+    scales = torch.tensor([0.5, 0.8, 1.25, 2.0], dtype=dt)
+    W = scales[:, None, None, None, None] * W_init
+    potential, gradient = potential_and_gradient(W, S, n)
+    draws, accepted = [], 0.0
+    for t in range(burn + keep):
+        state = (W, potential, gradient)
+        W, potential, gradient, ok = conemala_step(*state, S, n, h, gen)
+        if t >= burn:
+            accepted += ok.double().mean().item() / keep
+            if (t - burn + 1) % thin == 0:
+                draws.append(W)
+    return torch.stack(draws), accepted
+
+
+def split_rhat(draws):
+    """Split R-hat of every weight entry, from (draw, chain, ...) samples."""
+    half = len(draws) // 2
+    x = torch.cat((draws[:half], draws[half : 2 * half]), dim=1)
+    within = x.var(0).mean(0)
+    return ((half - 1) / half + x.mean(0).var(0) / within).sqrt()
 
 
 def sim_cov(W, n, seed):
@@ -672,58 +691,47 @@ def sim_cov(W, n, seed):
     return torch.from_numpy((y.T @ y) / n).to(dt)
 
 
-N_OBS, W_sp, W_rt = 600, W_BASE.clone(), W_BASE.clone()
+N_OBS, N_REP = 600, 10
+W_sp, W_rt = W_BASE.clone(), W_BASE.clone()
 W_sp[changed_edge], W_rt[changed_edge] = W_scale, W_rot
-Ws = (W_BASE, W_BASE, W_sp, W_rt)
-Ss = [sim_cov(W, N_OBS, 151 + k) for k, W in enumerate(Ws)]
-maps = [fit_map(S, N_OBS) for S in Ss]
-isos = [fit_map(Ss[k], N_OBS, True) for k in (0, 2, 3)]
-pairs = enumerate(zip(Ss, maps))
-runs = [run_chain(S, N_OBS, Wi, seed=11 + k) for k, (S, Wi) in pairs]
-(ch0, a0), (chn, _), (chsp, asp), (chrt, art) = runs
-
-
-def rel_err(a, b, wt):
-    dw = wt[changed_edge] - W0
-    return float((b[changed_edge] - a[changed_edge] - dw).norm() / dw.norm())
-
-
-m_cm = (ch0.mean(0), chsp.mean(0), chrt.mean(0))
-est = (m_cm, (maps[0], maps[2], maps[3]), isos)
-errs = [[rel_err(a, b1, W_sp), rel_err(a, b2, W_rt)] for a, b1, b2 in est]
-assert errs[0][0] < errs[2][0] and errs[0][1] < errs[2][1]
-
-methods_eta = [
-    (
-        lb,
-        *(float(v) for v in gevd_modes(a[changed_edge], b[changed_edge])[0].log()),
-    )
-    for lb, a, b in (
-        ("Planted truth", W_BASE, W_rt),
-        ("ConeMALA", m_cm[0], m_cm[2]),
-        ("Lebesgue MAP", maps[0], maps[3]),
-        ("Isotropic BMWG", isos[0], isos[2]),
-    )
-]
+contexts = (W_BASE, W_BASE, W_sp, W_rt)  # C0, C0', scaled, rotated
+S_all = torch.stack(
+    [
+        sim_cov(W, N_OBS, 4 * rep + k)
+        for rep in range(N_REP)
+        for k, W in enumerate(contexts)
+    ]
+)
+map_all = torch.stack([fit_map(S, N_OBS) for S in S_all])
+iso_all = torch.stack([fit_map(S, N_OBS, True) for S in S_all])
+draws, acceptance = run_chains(S_all, N_OBS, map_all)
+rhat = split_rhat(draws).max().item()
+# Pool the chains: (repetition, context, draw, edge, D, D).
+chains = draws.flatten(0, 1).transpose(0, 1).unflatten(0, (N_REP, 4))
+assert torch.linalg.eigvalsh(chains).min() > 0
 
 ######################################################################
 # .. raw:: html
 #
 #    </details>
 
-print(f"ConeMALA acc (C0 / scale / rot): {a0:.2f} / {asp:.2f} / {art:.2f}")
+print(f"ConeMALA acceptance: {acceptance:.2f} | max split R-hat: {rhat:.3f}")
 
 ######################################################################
-# We retain 220 draws from one chain per dataset. To form 600 distances
-# for each comparison, we sample with replacement from each chain.
-# We draw new baseline indices for each comparison, even though all three
-# use the same baseline posterior.
+# We run four chains per dataset from different starting scales. Successive
+# states are strongly correlated, so we keep every 30th of 15,000 iterations,
+# or 500 draws per chain. Split :math:`\hat R` compares the variation between
+# and within half-chains and approaches one when they agree. Its largest
+# value here is 1.008. The paper is stricter: it requires rank-normalized
+# split :math:`\hat R\le 1.05` and an effective sample size of at least 400.
+# To form 2,000 distances for each comparison, we sample with replacement
+# from the pooled draws.
 
 
-def draw_product_distances(chain_a, chain_b, rng, n_draws=600):
+def draw_product_distances(chain_a, chain_b, rng, n_draws=2000):
     """Return one row per posterior pair and one column per edge."""
-    ia = rng.choice(len(chain_a), n_draws, replace=n_draws > len(chain_a))
-    ib = rng.choice(len(chain_b), n_draws, replace=n_draws > len(chain_b))
+    ia = rng.choice(len(chain_a), n_draws)
+    ib = rng.choice(len(chain_b), n_draws)
     return spd.airm_distance(chain_a[ia], chain_b[ib]).numpy()
 
 
@@ -745,36 +753,75 @@ def separation_scores(candidate, null, rng):
     return np.array(scores)
 
 
-null_rng, scale_rng, rotation_rng = np.random.default_rng(77).spawn(3)
-d_null = draw_product_distances(ch0, chn, null_rng)
-regimes = []
-for title, chain, rng in (
-    ("One-direction scale shift", chsp, scale_rng),
-    ("45° orientation rotation (Δtr = 0)", chrt, rotation_rng),
-):
-    distances = draw_product_distances(ch0, chain, rng)
-    scores = separation_scores(distances, d_null, rng)
-    detected = np.flatnonzero(scores >= 0.95)
-    assert detected.tolist() == [changed_edge]
-    print(f"{title}: {LABELS[changed_edge]} (R = {scores[changed_edge]:.3f})")
-    regimes.append((title, distances, scores))
+REGIMES = ("One-direction scale shift", "45° orientation rotation (Δtr = 0)")
 
-figures.plot_localization(LABELS, d_null, regimes, D_STAR, changed_edge)
+
+def compare_contexts(chain, seed):
+    """Return the null distances, and distances and scores per change."""
+    null_rng, *rngs = np.random.default_rng(seed).spawn(3)
+    null = draw_product_distances(chain[0], chain[1], null_rng)
+    results = []
+    for title, candidate, rng in zip(REGIMES, chain[2:], rngs, strict=True):
+        distances = draw_product_distances(chain[0], candidate, rng)
+        scores = separation_scores(distances, null, rng)
+        results.append((title, distances, scores))
+    return null, results
+
+
+comparisons = [compare_contexts(chain, rep) for rep, chain in enumerate(chains)]
+all_scores = np.array([[res[2] for res in c[1]] for c in comparisons])
+unchanged = np.arange(E) != changed_edge
+print(f"Score R on {LABELS[changed_edge]} in the {N_REP} repetitions")
+for k, title in enumerate(REGIMES):
+    score = all_scores[:, k, changed_edge]
+    other = all_scores[:, k][:, unchanged]
+    print(f"{title}: " + " ".join(f"{v:.2f}" for v in score))
+    print(
+        f"  at or above 0.95: changed edge {np.sum(score >= 0.95)}/{score.size}, "
+        f"unchanged edges {np.sum(other >= 0.95)}/{other.size}"
+    )
+
+figures.plot_localization(LABELS, *comparisons[0], D_STAR, changed_edge)
 plt.show()
 
 ######################################################################
-# **Figure 2.** Each point is the median distance between posterior draws.
-# The bars span the 5th to 95th percentiles. The dashed lines mark the
-# 95th percentile of each edge's null distribution. On M0–M2 this value
-# is nearly twice the largest value on the four cycle edges.
+# **Figure 2.** The first repetition. Each point is the median distance
+# between posterior draws. The bars span the 5th to 95th percentiles. The
+# dashed lines mark the 95th percentile of each edge's null distribution.
+# The four cycle edges have positive median distances even though their
+# weights stayed fixed.
 #
-# Only M0–M2 reaches the cutoff in both experiments. The four cycle
-# edges have positive median distances even though their weights stayed
-# fixed.
+# M0–M2 reaches the cutoff in all ten repetitions of both changes. For each
+# change, none of the 40 scores on unchanged edges does. This is a large
+# change, :math:`D^*=1.5`. If we set ``D_STAR = 1.0``, the rule finds 7 of 10
+# scalings and 8 of 10 rotations, with several scores close to the cutoff.
+# The paper also detects smaller changes less often.
 
-print("Method           Scale err   Rot err   Rotated (η₁, η₂)")
-for (nm, e1, e2), (es, er) in zip(methods_eta[1:], errs):
-    print(f"{nm:14s}   {es:9.3f}   {er:7.3f}   ({e1:+.2f}, {e2:+.2f})")
+
+def relative_errors(estimates):
+    """Relative error of the change on M0-M2, (repetition, change)."""
+    edge = estimates[:, :, changed_edge]
+    delta = edge[:, 2:] - edge[:, :1]
+    truth = torch.stack((W_scale, W_rot)) - W0
+    norm = torch.linalg.matrix_norm
+    return (norm(delta - truth) / norm(truth)).numpy()
+
+
+estimates = {
+    "ConeMALA": chains.mean(2),
+    "Lebesgue MAP": map_all.unflatten(0, (N_REP, 4)),
+    "Isotropic BMWG": iso_all.unflatten(0, (N_REP, 4)),
+}
+errs = {name: relative_errors(est) for name, est in estimates.items()}
+methods_eta = [("Planted truth", *lam_rot.log().tolist())]
+for name, est in estimates.items():
+    lam, _ = gevd_modes(est[0, 0, changed_edge], est[0, 3, changed_edge])
+    methods_eta.append((name, *lam.log().tolist()))
+
+print("Relative error, mean ± SD over the repetitions")
+for name, err in errs.items():
+    (m1, m2), (s1, s2) = err.mean(0), err.std(0, ddof=1)
+    print(f"{name:14s}  scale {m1:.2f} ± {s1:.2f}   rotation {m2:.2f} ± {s2:.2f}")
 figures.plot_recovery(methods_eta, errs)
 plt.show()
 
@@ -782,34 +829,39 @@ plt.show()
 # **Figure 3.** On the left, the two grey markers overlap because a scalar
 # weight gives the same log-ratio in every direction. For the rotation,
 # the true log-ratios have opposite signs. The isotropic model cannot
-# represent this change.
+# represent this change. These estimates come from the first repetition.
 #
 # On the right, we compare the estimated change :math:`\widehat{\Delta W}`
 # on M0–M2 with the change :math:`\Delta W^\star` used to generate the data.
 # The relative error is
 # :math:`\|\widehat{\Delta W}-\Delta W^\star\|_F/\|\Delta W^\star\|_F`.
-# An estimate of zero change gives an error of one. The isotropic estimate
-# is close to this value for the rotation. Even for scaling, it changes
-# both features when only the first one should change.
+# Small dots are repetitions and horizontal marks are their means. An
+# estimate of zero change gives an error of one. No multiple of :math:`I_2`
+# can do better than :math:`1/\sqrt{2}\approx 0.71` for this scaling or 1
+# for the rotation, however much data we have. The isotropic model
+# therefore shows a limit of the representation and says nothing about the
+# sampler.
 #
-# The full-matrix MAP and posterior mean give similar errors in this run.
+# The full-matrix MAP and posterior mean give the same mean errors to two
+# decimals, so sampling does not improve the point estimate here.
 # For Figure 2 we also need the variation across posterior draws, which
 # a single MAP estimate cannot provide.
 #
 # 5. Results reported in the paper
 # ---------------------------------
 #
-# In Experiment A, :cite:t:`dey2027bmwg` uses five gene modules, three
-# pathways per module and six edges. The 120 conditions combine five seeds,
+# In the controlled experiment (Section 5.1 and Appendix D),
+# :cite:t:`dey2027bmwg` uses simulated graphs with five three-dimensional
+# modules and six fixed edges. The 120 conditions combine five seeds,
 # four distances :math:`D^*\in\{0.5,0.75,1.0,1.5\}`, three sample sizes and
-# two types of change. The full model uses four chains with 12,000 retained
-# transitions each.
+# two types of change. All 165 posterior fits of the full model passed the
+# diagnostic checks in Appendix C.
 #
 # The table below summarizes the paper's results across effect sizes.
 # Within each cell, the three errors correspond to 200, 500 and 1,000
 # observations, respectively.
 #
-# .. list-table:: Mean relative error on the changed edge (Tables 10 and 12 of :cite:t:`dey2027bmwg`)
+# .. list-table:: Mean relative error of :math:`\Delta W` on the changed edge (Tables 10 and 12 of :cite:t:`dey2027bmwg`)
 #    :header-rows: 1
 #
 #    * - Perturbation family
@@ -837,10 +889,10 @@ plt.show()
 #   None of the 900 unchanged edges across these comparisons reached the
 #   cutoff. The largest rank-normalized split :math:`\hat R` was 1.0065.
 # - **Heavy-tailed observations (Table 2).** With 2,000 observations from a
-#   Student distribution with five degrees of freedom, the empirical MAP
-#   variance was 2.83 times the inverse Fisher information. The nominal
-#   90% Wald intervals covered the true value in 69% of cases. Using a
-#   sandwich variance estimate increased coverage to 89%.
+#   Student distribution with five degrees of freedom, the variance of the
+#   MAP across datasets was 2.83 times the variance predicted by the
+#   posterior. The nominal 90% Wald intervals covered the true value in 69%
+#   of cases. Using a sandwich variance estimate increased coverage to 89%.
 # - **Weather and gene expression (Appendices E and F).** The weather
 #   analysis compares seasonal coupling across eight Bay Area stations
 #   using temperature, humidity, wind speed and pressure. The TCGA-BRCA

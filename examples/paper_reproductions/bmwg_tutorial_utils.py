@@ -37,8 +37,8 @@ def plot_contours(W0, W_scale, W_rot, lam, V0):
             ax.fill(ex, ey, color=col, alpha=0.12)
         ax.plot(ex, ey, color=col, ls=ls, lw=lw, label=lb)
     modes = (
-        (0, SPD_ORANGE, "η₁ = −1.06", (-1.46, 0.25), "right"),
-        (1, SPD_GREEN, "η₂ = +1.06", (0.96, 1.24), "left"),
+        (0, SPD_ORANGE, "η₁", (-1.46, 0.25), "right"),
+        (1, SPD_GREEN, "η₂", (0.96, 1.24), "left"),
     )
     for k, col, tag, pos, ha in modes:
         u0 = W0.numpy() @ V0[:, k]
@@ -48,10 +48,11 @@ def plot_contours(W0, W_scale, W_rot, lam, V0):
         ap = dict(arrowstyle="-|>", color=col, lw=2.0, mutation_scale=11)
         for s in (1.0, -1.0):
             ax.annotate("", xy=s * u1, xytext=s * u0, arrowprops=ap)
-        ax.text(*pos, tag, color=col, weight="bold", ha=ha, va="center")
+        eta = f"{tag} = {float(lam[k].log()):+.2f}"
+        ax.text(*pos, eta, color=col, weight="bold", ha=ha, va="center")
     ax.set(aspect="equal", xlim=(-3.4, 3.4), ylim=(-1.85, 2.55))
     ax.set(xlabel="Feature 1", ylabel="Feature 2")
-    ax.set_title("Coupling contours at fixed AIRM (D* = 1.5)")
+    ax.set_title(f"Coupling contours at fixed AIRM (D* = {lam.log().norm():g})")
     ax.legend(loc="upper left", frameon=False, fontsize=8.2)
     style_axes(ax, grid_axis="both")
 
@@ -138,9 +139,9 @@ def edge_shift_explorer(frames):
       r.querySelector("[data-c]").hidden = false;"""
     return _widget_card(
         uid,
-        "Rotate the coupling axis at fixed AIRM distance (D* = 1.5)",
+        f"Rotate the coupling axis at fixed AIRM distance (D* = {f0['d']})",
         "Move the slider from one-direction scaling (left) to a 45° rotation (right): "
-        "Δtr(W) vanishes to 0 while AIRM stays at 1.500 and GEVD splits η₁ and η₂.",
+        "Δtr(W) falls to 0, the AIRM distance stays fixed and η₁ and η₂ separate.",
         svg,
         controls,
         script,
@@ -235,14 +236,16 @@ def plot_recovery(methods_eta, errs):
     )
     gx = np.arange(2)
     for k, (lb, c) in enumerate(specs):
-        bars = ax2.bar(gx + (k - 1) * 0.25, errs[k], 0.23, color=c, label=lb)
-        ax2.bar_label(bars, fmt="%.2f", padding=2, fontsize=7.8)
+        pos = gx + (k - 1) * 0.25
+        jitter = np.linspace(-0.05, 0.05, len(errs[lb]))[:, None]
+        ax2.plot(pos + jitter, errs[lb], "o", color=c, ms=3.5, alpha=0.45)
+        ax2.plot(pos, errs[lb].mean(0), "_", color=c, ms=17, mew=2.4, label=lb)
     ax2.set(
         title="Changed-edge matrix recovery",
         xticks=[0, 1],
         xlabel="Perturbation regime",
     )
-    ax2.set(ylabel=r"Relative $\Delta W$ error", ylim=(0, 1.32))
+    ax2.set(ylabel=r"Relative $\Delta W$ error", ylim=(0, 1.5))
     ax2.set_xticklabels(["One-direction", "Orientation (Δtr = 0)"])
     ax2.legend(loc="upper left", frameon=False, fontsize=8)
     style_axes((ax1, ax2), grid_axis="none")
