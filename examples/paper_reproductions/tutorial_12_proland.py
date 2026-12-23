@@ -311,9 +311,11 @@ figures.proland_landing_explorer(explorer_frames)
 #    \le q_C^t\,\|\mathbf{C}_0\|_{\mathrm{op}}
 #      + \frac{\gamma^2 (1 - q_C^t)}{a_-^2 (1 - q_C)} ,
 #
-# an :math:`\mathcal{O}(\gamma^2)` upper bound on the violation. The condition on
-# :math:`\mathbf{A}_t` matters: Proposition C.4 builds a counterexample in which
-# full row rank alone is not enough.
+# so the initial violation decays geometrically down to an
+# :math:`\mathcal{O}(\gamma^2)` floor (from :math:`\mathbf{C}_0 = \mathbf{0}`, the
+# whole run stays below it). The condition on :math:`\mathbf{A}_t` matters:
+# Proposition C.4 builds a counterexample in which full row rank alone is not
+# enough.
 #
 # Since every matrix in :math:`\mathcal{S}_t` has rank at most :math:`2r`,
 # Algorithm 2 of :cite:t:`zhou2026proland` tracks momentum solely through factor
@@ -593,8 +595,8 @@ plt.show()
 # both updates without Landing finish above ``1``.
 #
 # The excursions come from :math:`\mathbf{D}_B`, which contains
-# :math:`\mathbf{A}^\dagger` and is therefore large when :math:`\mathbf{A}` has a
-# small singular value. That is the case at the start, where most runs peak.
+# :math:`\mathbf{A}^\dagger`, so a small singular value of :math:`\mathbf{A}` can
+# amplify it. :math:`\mathbf{A}` starts small, and most runs peak early.
 # Proposition 4.1 keeps the violation below some :math:`\epsilon < 1` during the
 # whole run, but only if :math:`\gamma` is small enough relative to the smallest
 # singular value of :math:`\mathbf{A}`. This experiment does not enforce that
@@ -665,8 +667,10 @@ plt.show()
 #
 # - **Rates for stationarity and feasibility (Theorem 4.2).** In exact
 #   arithmetic and for a large enough number of updates :math:`T`, an iterate
-#   drawn uniformly from the tail :math:`t \ge \tau_T = \mathcal{O}(\log T)` of
-#   the run, independently of its randomness, satisfies in expectation:
+#   drawn uniformly from the tail
+#   :math:`t \ge \lceil 2b \log T / |\log q_C| \rceil` of the run, independently of
+#   its randomness, satisfies in expectation (:math:`b = 1/2` with exact and
+#   :math:`3/4` with stochastic gradients):
 #
 #   - with exact gradients, constant :math:`\gamma = \theta T^{-1/2}`, and
 #     :math:`\beta` independent of :math:`T`:
