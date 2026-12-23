@@ -139,11 +139,11 @@ def polar_stiefel(mat):
 
     Written out for clarity; same as ``spd.orthogonal_polar_factor(mat)``.
     """
+    if torch.linalg.matrix_rank(mat, rtol=1e-6) < mat.shape[-1]:
+        raise ValueError("mat must have full column rank")
+    mat = mat / torch.linalg.matrix_norm(mat, ord=2)  # the scale has no effect
     _, inv_rt = spd.matrix_sqrt_inv.apply(mat.mT @ mat)
-    proj = mat @ inv_rt
-    eye = torch.eye(mat.shape[-1], dtype=mat.dtype)
-    assert torch.allclose(proj.mT @ proj, eye), "mat must have full column rank"
-    return proj
+    return mat @ inv_rt
 
 
 def metropolis_graph(adj):
