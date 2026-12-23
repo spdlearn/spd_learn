@@ -106,7 +106,9 @@ Two opposite geometric behaviors emerge immediately:
   :math:`\beta < \beta^\star = (m - 1)/3` (on :math:`\mathbb{S}^{63}`,
   :math:`\beta^\star = 62/3 \approx 20.67`), :math:`\xi_i` flips from a local
   minimum into a local *maximum*, pushing trajectories onto an off-center
-  shell! At :math:`\beta = \beta^\star` the Hessian vanishes: the center is
+  shell! The complete shell is a single-kernel result (Appendix I): if another
+  support reaches it, only the local maximum at :math:`\xi_i` is guaranteed.
+  At :math:`\beta = \beta^\star` the Hessian vanishes: the center is
   degenerate, so it does not count as a memory either, but it is not erased.
 - **Negative curvature on the SPD cone reinforces memories.** On
   :math:`(\mathcal{S}_{++}^d, \mathrm{AIRM})`, sectional and Ricci curvatures
@@ -255,8 +257,8 @@ figures.curvature_energy_explorer(slider_frames)
 #    :math:`E_{\mathrm{vc}}`, strongly concave corrected kernels), each subset
 #    :math:`A` gives at most one memory, and only if exactly the patterns in
 #    :math:`A` are active there. Mapping the :math:`N` vertices of a regular
-#    simplex with edge :math:`\sqrt{2}h` from
-#    :math:`T_{\mathbf{I}}\mathcal{S}_{++}^d` via
+#    simplex with edge :math:`\sqrt{2}h`, centered at the origin of
+#    :math:`T_{\mathbf{I}}\mathcal{S}_{++}^d`, via
 #    :func:`~spd_learn.functional.exp_map_airm` realizes **all**
 #    :math:`2^N - 1` nonempty subset memories simultaneously (:math:`N` stored
 #    originals plus :math:`2^N - N - 1` novel emergent modes!). This needs
