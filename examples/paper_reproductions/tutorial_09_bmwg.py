@@ -722,8 +722,8 @@ print(f"ConeMALA acceptance: {acceptance:.2f} | max split R-hat: {rhat:.3f}")
 # states are strongly correlated, so we keep every 30th of 15,000 iterations,
 # or 500 draws per chain. Split :math:`\hat R` compares the variation between
 # and within half-chains and approaches one when they agree. Its largest
-# value here is 1.008. The paper is stricter: it requires rank-normalized
-# split :math:`\hat R\le 1.05` and an effective sample size of at least 400.
+# value here is 1.008. The paper uses the rank-normalized version with a
+# limit of 1.05 and also requires an effective sample size of at least 400.
 # To form 2,000 distances for each comparison, we sample with replacement
 # from the pooled draws.
 
@@ -768,7 +768,7 @@ def compare_contexts(chain, seed):
     return null, results
 
 
-comparisons = [compare_contexts(chain, rep) for rep, chain in enumerate(chains)]
+comparisons = [compare_contexts(c, rep) for rep, c in enumerate(chains)]
 all_scores = np.array([[res[2] for res in c[1]] for c in comparisons])
 unchanged = np.arange(E) != changed_edge
 print(f"Score R on {LABELS[changed_edge]} in the {N_REP} repetitions")
@@ -776,9 +776,10 @@ for k, title in enumerate(REGIMES):
     score = all_scores[:, k, changed_edge]
     other = all_scores[:, k][:, unchanged]
     print(f"{title}: " + " ".join(f"{v:.2f}" for v in score))
+    hits, false_hits = np.sum(score >= 0.95), np.sum(other >= 0.95)
     print(
-        f"  at or above 0.95: changed edge {np.sum(score >= 0.95)}/{score.size}, "
-        f"unchanged edges {np.sum(other >= 0.95)}/{other.size}"
+        f"  at or above 0.95: changed edge {hits}/{score.size}, "
+        f"unchanged edges {false_hits}/{other.size}"
     )
 
 figures.plot_localization(LABELS, *comparisons[0], D_STAR, changed_edge)
@@ -794,8 +795,15 @@ plt.show()
 # M0–M2 reaches the cutoff in all ten repetitions of both changes. For each
 # change, none of the 40 scores on unchanged edges does. This is a large
 # change, :math:`D^*=1.5`. If we set ``D_STAR = 1.0``, the rule finds 7 of 10
-# scalings and 8 of 10 rotations, with several scores close to the cutoff.
-# The paper also detects smaller changes less often.
+# scalings and 8 of 10 rotations. The paper also detects smaller changes
+# less often.
+#
+# These counts depend on the seeds. At :math:`D^*=1.0` several scores are
+# close to the cutoff, and sampler seed 77 instead of 0 gives 6 scalings and
+# 7 rotations for the same data. We also repeated the experiment after
+# adding 40, 80 and 120 to the data seeds. At :math:`D^*=1.5` the rule then
+# found 8 to 10 of the ten changes of each type. At :math:`D^*=1.0` it found
+# 7 to 9 scalings and 3 to 9 rotations. No unchanged edge reached the cutoff.
 
 
 def relative_errors(estimates):
@@ -821,7 +829,10 @@ for name, est in estimates.items():
 print("Relative error, mean ± SD over the repetitions")
 for name, err in errs.items():
     (m1, m2), (s1, s2) = err.mean(0), err.std(0, ddof=1)
-    print(f"{name:14s}  scale {m1:.2f} ± {s1:.2f}   rotation {m2:.2f} ± {s2:.2f}")
+    row = f"scale {m1:.3f} ± {s1:.3f}   rotation {m2:.3f} ± {s2:.3f}"
+    print(f"{name:14s}  {row}")
+n1, n2 = np.sum(errs["ConeMALA"] < errs["Lebesgue MAP"], axis=0)
+print(f"ConeMALA below MAP: scale {n1}/{N_REP}, rotation {n2}/{N_REP}")
 figures.plot_recovery(methods_eta, errs)
 plt.show()
 
@@ -842,8 +853,16 @@ plt.show()
 # therefore shows a limit of the representation and says nothing about the
 # sampler.
 #
-# The full-matrix MAP and posterior mean give the same mean errors to two
-# decimals, so sampling does not improve the point estimate here.
+# The posterior mean and the full-matrix MAP give similar errors. For
+# scaling, the posterior mean has the lower error in all ten repetitions,
+# 0.106 against 0.113 on average. For the rotation, the MAP has the lower
+# error in seven of ten, 0.220 against 0.224 on average. These differences
+# are small. With the three other sets of data seeds, the posterior mean has
+# the lower error in 7 to 10 scalings and 4 to 6 rotations. Neither method is
+# uniformly better. The paper also finds that neither estimator uniformly
+# dominates (Appendix D.5). In its table below, the MAP errors are equal or
+# slightly lower.
+#
 # For Figure 2 we also need the variation across posterior draws, which
 # a single MAP estimate cannot provide.
 #

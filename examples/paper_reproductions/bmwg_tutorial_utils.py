@@ -155,7 +155,9 @@ def plot_localization(labels, d_null, regimes, d_star, ch):
     _, axes = plt.subplots(1, 2, figsize=(8.6, 3.5), sharey=True, layout="constrained")
     x = np.arange(len(labels), dtype=float)
     qn = np.quantile(d_null, 0.95, axis=0)
-    y_max = max(float(np.quantile(d, 0.95, axis=0).max()) for _, d, _ in regimes) * 1.23
+    tops = np.max([qn, *(np.quantile(d, 0.95, axis=0) for _, d, _ in regimes)], axis=0)
+    # The legend sits above the first two edges and needs more room there.
+    y_max = max(1.23 * tops.max(), 1.23 * d_star, 1.6 * tops[:2].max())
     kw = dict(fmt="o", capsize=3.5, lw=1.7)
     for ax, (title, dists, r_e) in zip(axes, regimes):
         m = np.median(dists, axis=0)
@@ -218,12 +220,13 @@ def plot_recovery(methods_eta, errs):
             ms=6.5,
             label=r"$\eta_2$ (strengthening)" if row == 0 else None,
         )
+    x_max = max(1.75, 1.1 * max(abs(eta) for _, *etas in methods_eta for eta in etas))
     ax1.set_yticks(rows, [m[0] for m in methods_eta])
     ax1.invert_yaxis()
     ax1.set(
         title="Rotated-edge GEVD modes (M0–M2)",
         xlabel=r"Directional log-ratio $\eta_k = \log \lambda_k$",
-        xlim=(-1.75, 1.75),
+        xlim=(-x_max, x_max),
     )
     ax1.legend(loc="lower left", frameon=False, fontsize=8)
 
@@ -245,7 +248,8 @@ def plot_recovery(methods_eta, errs):
         xticks=[0, 1],
         xlabel="Perturbation regime",
     )
-    ax2.set(ylabel=r"Relative $\Delta W$ error", ylim=(0, 1.5))
+    top = max(err.max() for err in errs.values())
+    ax2.set(ylabel=r"Relative $\Delta W$ error", ylim=(0, max(1.5, 1.08 * top)))
     ax2.set_xticklabels(["One-direction", "Orientation (Δtr = 0)"])
     ax2.legend(loc="upper left", frameon=False, fontsize=8)
     style_axes((ax1, ax2), grid_axis="none")
