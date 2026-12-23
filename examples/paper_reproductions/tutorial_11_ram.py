@@ -250,22 +250,27 @@ figures.curvature_energy_explorer(slider_frames)
 #    fixed points satisfy the Karcher/Fréchet balance equation
 #    :math:`\sum_{i \in A} \operatorname{Log}_{\mathbf{X}}(\boldsymbol{\Xi}_i) = \mathbf{0}`
 #    (Eq. 18, for :math:`E_{\mathrm{geo}}`; :math:`E_{\mathrm{vc}}` adds a
-#    volume force, Eq. 19). When the supports are strongly convex, each subset
+#    volume force, Eq. 19). Under the local convexity conditions of Section 4.1
+#    (strongly convex supports, uniformly convex :math:`q_i`, and, for
+#    :math:`E_{\mathrm{vc}}`, strongly concave corrected kernels), each subset
 #    :math:`A` gives at most one memory, and only if exactly the patterns in
-#    :math:`A` are active there. Mapping a regular :math:`N`-simplex from
+#    :math:`A` are active there. Mapping the :math:`N` vertices of a regular
+#    simplex with edge :math:`\sqrt{2}h` from
 #    :math:`T_{\mathbf{I}}\mathcal{S}_{++}^d` via
 #    :func:`~spd_learn.functional.exp_map_airm` realizes **all**
 #    :math:`2^N - 1` nonempty subset memories simultaneously (:math:`N` stored
-#    originals plus :math:`2^N - N - 1` novel emergent modes!), for
+#    originals plus :math:`2^N - N - 1` novel emergent modes!). This needs
 #    :math:`2 \le N \le m + 1` on an :math:`m`-dimensional manifold and
-#    :math:`h \le c_\tau / \sqrt{N}`. By contrast, take independent patterns from
-#    a continuous density on a fixed manifold, with :math:`h \to 0` at the
-#    all-pattern storage threshold :math:`N^2 q_h \to 2\lambda`
-#    (:math:`q_h` is the probability that two patterns are closer than
-#    :math:`h`). Given that every original is retained, the number of emergent
-#    modes at least :math:`\tau h` away from the originals converges to
-#    :math:`\operatorname{Poisson}\bigl((2^m - 1)\lambda\bigr)` for
-#    :math:`\tau \le 1/2` (Eq. 22)—it stays bounded in probability even as
+#    :math:`h \le c_\tau / \sqrt{N}`, where novel means at least
+#    :math:`\tau h` away from every original, :math:`0 < \tau < 1/\sqrt{2}`.
+#    By contrast, take independent patterns from a continuous density on a fixed
+#    *compact* manifold (so not directly the SPD cone), with :math:`h \to 0` at
+#    the all-pattern storage threshold
+#    :math:`N^2 q_h \to 2\lambda \in (0, \infty)` (:math:`q_h` is the
+#    probability that two patterns are closer than :math:`h`). Given that every
+#    original is retained, the number of novel modes converges in distribution
+#    to :math:`\operatorname{Poisson}\bigl((2^m - 1)\lambda\bigr)` for
+#    :math:`0 < \tau \le 1/2` (Eq. 22)—it stays bounded in probability even as
 #    :math:`N \to \infty`.
 # 3. **Intrinsic vs. ambient centers under asymmetric noise (after Appendix B.4).**
 #    When stored trials sit asymmetrically along a geodesic
@@ -314,7 +319,7 @@ q_one = spd.exp_map_airm(bank_s[0], 0.18 * H_EM * U1)
 err_1step = spd.airm_distance(
     mean_shift_spd(q_one, bank_s, H_EM, n_iter=1), bank_s[0]
 ).item()
-# The same recall holds after a change of units (volts to microvolts squared)
+# The same recall holds after a change of units (µV² to V²)
 err_units = spd.airm_distance(
     mean_shift_spd(1e-12 * q_one, 1e-12 * bank_s, H_EM, n_iter=1),
     1e-12 * bank_s[0],
@@ -593,9 +598,11 @@ plt.show()
 # SPD(3) cluster denoising** (Appendix B.3), and the **82,115-synset WordNet
 # 3.0 noun hierarchy** in 10D hyperbolic space (Table 1)—Balasubramanian and
 # Shi report the numbers below. The EEG rows give the fraction of queries whose
-# target is the only active memory. The WordNet row gives exact recovery in
-# banks of 16 memories drawn from 128 held-out leaves, at 80% retention, when
-# the query keeps 25%, 50%, or 75% of the ancestor relations.
+# target is the only active memory. The WordNet row gives recovery in banks of
+# 16 memories drawn from 128 held-out leaves, when the query keeps 25%, 50%, or
+# 75% of the ancestor relations. Its radius retains at least 80% of the
+# originals, and a success needs a retained target and an end point within
+# :math:`0.05h` of it.
 #
 # .. list-table:: Reported retrieval and denoising benchmarks (:cite:t:`balasubramanian2027ram`)
 #    :header-rows: 1
@@ -629,12 +636,14 @@ plt.show()
 #      - 25% / 50% / 75% evidence
 #      - 0.339 / 0.560 / 0.717
 #      - —
-#      - 0.419 / 0.617 / 0.757 (:math:`E_{\mathrm{vc}}`)
+#      - 0.419 / 0.617 / 0.757 (:math:`E_{\mathrm{vc}}`);
+#        0.316 / 0.524 / 0.686 (:math:`E_{\mathrm{geo}}`)
 #
 # On real EEG the paper's gain over Log-Euclidean at 2 s is thus 0.025. Its
 # radius-free affine-invariant nearest neighbor finds the right trial more often
 # (0.941) than the singleton basin does (0.683), and the authors make no BCI
-# decoding claim.
+# decoding claim. On WordNet only the volume-corrected energy beats the ambient
+# baseline; :math:`E_{\mathrm{geo}}` stays below it.
 #
 # Three theoretical insights complete the picture:
 #
@@ -645,12 +654,14 @@ plt.show()
 #   :math:`N_{\mathrm{typ}} \asymp q_h^{-1}` (doubling the dimension exponent for
 #   uniform patterns on spheres at fixed :math:`0 < h < \pi/2`). This holds for
 #   independent patterns as :math:`q_h \to 0` with comparable ball
-#   probabilities. For :math:`E_{\mathrm{vc}}` on the sphere, capacity is zero
+#   probabilities, when retention means that no two patterns are within
+#   :math:`h` (Eq. 11). For :math:`E_{\mathrm{vc}}` on the sphere, capacity is zero
 #   when :math:`\beta \le (m - 1)/3`.
 # - **Storage vs. KDE consistency are incompatible (Corollary Q.1).** For
 #   independent samples from a :math:`C^4` density on a fixed compact manifold
-#   (so not directly the SPD cone), exact
-#   all-pattern retention requires :math:`N^2 h^m \to 0`, whereas
+#   (so not directly the SPD cone), as :math:`N \to \infty` and
+#   :math:`h \to 0`, retaining all patterns with probability tending to one
+#   requires :math:`N^2 h^m \to 0`, whereas
 #   mean-integrated-square-error KDE consistency requires :math:`N h^m \to \infty`—so
 #   an associative memory and a consistent density estimator operate in disjoint
 #   bandwidth regimes.
