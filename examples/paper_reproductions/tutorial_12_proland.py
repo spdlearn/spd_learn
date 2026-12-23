@@ -262,8 +262,8 @@ figures.proland_landing_explorer(explorer_frames)
 # 2. Orthogonal decoupling (:math:`\mathbf{B}^\top\mathbf{D}_B = \mathbf{0}`) and the thin polar core
 # ------------------------------------------------------------------------------------------------------
 #
-# Why does ProLand recover feasibility so cleanly while moving along a
-# Muon-style spectral direction? At iteration :math:`t`, let
+# How does ProLand recover feasibility while moving along a Muon-style
+# spectral direction? At iteration :math:`t`, let
 # :math:`\mathbf{G}_t = \nabla f(\mathbf{B}_t\mathbf{A}_t)` and let
 # :math:`\Pi_t(\mathbf{Z}) = \mathbf{P}_{B_t}\mathbf{Z} + (\mathbf{I} - \mathbf{P}_{B_t})\mathbf{Z}\mathbf{P}_{A_t}`
 # be the orthogonal projector onto the first-order product space
@@ -491,9 +491,9 @@ plt.show()
 # Landing** (:math:`\rho = 0`), and **per-factor Muon**, which orthogonalizes the
 # two factor gradients separately. All three get the same budget: five learning
 # rates, chosen by the median final loss on five tuning problems, then ten new
-# problems with fixed seeds. The schedule is constant for 60 updates and decays
-# linearly to zero over the last 40; it belongs to this tutorial, not to the
-# paper.
+# problems with fixed seeds. The step size is constant for 60 updates, then falls
+# linearly over the last 40 and is zero at the final one. This schedule is our
+# choice; the paper's decoder benchmarks use a constant rate.
 #
 # .. raw:: html
 #
@@ -528,7 +528,7 @@ def adapt_bimap_lora(seed, method, lr):
         if t == N_STEP:
             return np.array(hist).T, w_eff.detach()
         (g_w,) = torch.autograd.grad(loss, w_eff)
-        gam = lr * min(1.0, (N_STEP - t) / 40.0)
+        gam = lr * min(1.0, (N_STEP - t - 1) / 40.0)
         g_a, g_b = b_f.mT @ g_w, g_w @ a_f.mT
         if method == "Per-factor Muon":
             ha, hb = 0.85 * ha + 0.15 * g_a, 0.85 * hb + 0.15 * g_b
@@ -550,22 +550,26 @@ def final_loss(seed, method, lr):
 
 
 LR_GRID = (0.0125, 0.025, 0.05, 0.1, 0.2)
-runs, lr_best = {}, {}
+runs, lr_best, summary = {}, {}, []
 for name in ("ProLand", "No Landing", "Per-factor Muon"):
     tune = [[final_loss(s, name, lr) for s in range(5)] for lr in LR_GRID]
     lr_best[name] = LR_GRID[int(np.argmin(np.median(tune, axis=1)))]
-    n_fail = int(np.isinf(tune).sum())
     out = [adapt_bimap_lora(s, name, lr_best[name]) for s in range(100, 110)]
     runs[name] = np.stack([hist for hist, _ in out])
-    w_fin = torch.stack([w for _, w in out])
-    s_min = torch.linalg.svdvals(w_fin).min().item()
-    w_gram = w_fin.mT @ w_fin - torch.eye(P_SUB, dtype=dt)
-    w_viol = torch.linalg.matrix_norm(w_gram, ord=2).median().item()
+    peak = runs[name][:, 1].max(axis=1)
     q_l, q_v = np.median(runs[name][:, :, -1], axis=0)
-    print(
-        f"{name:15s} lr={lr_best[name]} loss={q_l:.1e} viol={q_v:.1e}\n"
-        f"    W: min sing. value {s_min:.2f}, ||W'W - I|| {w_viol:.2f}, "
-        f"diverged in tuning: {n_fail}"
+    w_fin = torch.stack([w for _, w in out])
+    w_gram = w_fin.mT @ w_fin - torch.eye(P_SUB, dtype=dt)
+    w_viol = torch.linalg.matrix_norm(w_gram, ord=2).numpy()
+    s_min = torch.linalg.svdvals(w_fin).min().item()
+    summary.append(
+        f"{name}: lr {lr_best[name]}, final loss {q_l:.1e}, "
+        f"diverged in tuning: {np.isinf(tune).sum()}\n"
+        f"  ||B'B - I||: peak {np.median(peak):.2f} "
+        f"(above 1 in {(peak > 1).sum()} of 10 runs), "
+        f"final {q_v:.1e}\n"
+        f"  ||W'W - I||: final {np.median(w_viol):.2f} | "
+        f"smallest singular value of any W: {s_min:.2f}"
     )
 
 ######################################################################
@@ -573,31 +577,40 @@ for name in ("ProLand", "No Landing", "Per-factor Muon"):
 #
 #    </details>
 
+print("Medians over ten held-out problems", *summary, sep="\n")
 figures.plot_bimap_spd_adaptation(runs)
 plt.show()
 
 ######################################################################
 # **Figure 3.** Median and interquartile range over ten held-out problems, each
 # method at its own tuned learning rate. **A**, with an equal tuning budget the
-# three losses overlap: we see no fitting advantage for ProLand on this task.
-# **B**, the difference is in feasibility: ProLand ends near
-# :math:`\|\mathbf{B}^\top\mathbf{B} - \mathbf{I}\|_{\mathrm{op}} \approx 10^{-3}`,
-# while the medians of both updates without Landing finish above ``1``.
+# three losses overlap. The order of their medians is not stable: starting the
+# decay one update later swaps the two controls, so these ten problems do not
+# rank the methods. **B**, ProLand ends much closer to the Stiefel manifold, but
+# it does not stay close throughout. Its violation has a median peak of ``0.88``
+# and exceeds ``1`` in ``3`` of the ten runs (the thin blue line is the largest
+# value over runs), before it falls to a median of ``7.9e-04``. The medians of
+# both updates without Landing finish above ``1``.
 #
-# Landing does not remove the need to choose the step size. At the largest rate,
-# ``0.2``, ProLand diverged on ``4`` of the ``5`` tuning problems, and the other
-# two methods on none. Here :math:`\mathbf{A}` starts small, so
-# :math:`\mathbf{D}_B`, which contains :math:`\mathbf{A}^\dagger`, is large in the
-# first updates; once an eigenvalue of
+# The excursions come from :math:`\mathbf{D}_B`, which contains
+# :math:`\mathbf{A}^\dagger` and is therefore large when :math:`\mathbf{A}` has a
+# small singular value. That is the case at the start, where most runs peak.
+# Proposition 4.1 keeps the violation below some :math:`\epsilon < 1` during the
+# whole run, but only if :math:`\gamma` is small enough relative to the smallest
+# singular value of :math:`\mathbf{A}`. This experiment does not enforce that
+# condition, and the runs that exceed ``1`` cannot satisfy it, so neither the size
+# of the excursions nor the recovery is guaranteed here.
+#
+# The step size therefore still matters. At the largest rate, ``0.2``, ProLand
+# diverged on ``4`` of the ``5`` tuning problems, and the other two methods on
+# none: once an eigenvalue of
 # :math:`\mathbf{B}^\top\mathbf{B} - \mathbf{I}` exceeds :math:`2 / \rho`, the
-# Landing correction amplifies it instead of shrinking it. Proposition 4.1 avoids
-# this by bounding :math:`\gamma` relative to the smallest singular value of
-# :math:`\mathbf{A}`, a condition that this experiment does not enforce.
+# Landing correction amplifies it instead of shrinking it.
 #
 # Landing also constrains :math:`\mathbf{B}` only. The adapted filter
 # :math:`\mathbf{W}_0 + \mathbf{B}\mathbf{A}` is **not** on the Stiefel manifold
-# (its Gram error is about ``1.6`` for every method), and nothing in the update
-# prevents it from losing rank, which would make
+# (its final Gram error has a median of about ``1.81`` for every method), and
+# nothing in the update prevents it from losing rank, which would make
 # :math:`\mathbf{W}^\top\mathbf{C}\mathbf{W}` singular. The printed smallest
 # singular value checks that this did not happen here.
 #
@@ -650,20 +663,32 @@ plt.show()
 #
 # Three takeaways:
 #
-# - **Rates for stationarity and feasibility (Theorem 4.2).** Under Assumptions
-#   4.1–4.2 and the conditions of Proposition 4.1, at an iterate drawn
-#   uniformly from the tail of the run, the expected product-space nuclear-norm
-#   stationarity is :math:`\mathcal{O}(T^{-1/2})` and the expected violation
-#   :math:`\mathcal{O}(T^{-1})` with exact gradients (fixed :math:`\beta`,
-#   :math:`\gamma = \theta T^{-1/2}`). With stochastic gradients they are
-#   :math:`\mathcal{O}(T^{-1/4})` and :math:`\mathcal{O}(T^{-3/2})`
-#   (:math:`1 - \beta = c_\beta T^{-1/2}`,
-#   :math:`\gamma = c_\gamma T^{-3/4}`).
+# - **Rates for stationarity and feasibility (Theorem 4.2).** In exact
+#   arithmetic and for a large enough number of updates :math:`T`, an iterate
+#   drawn uniformly from the tail :math:`t \ge \tau_T = \mathcal{O}(\log T)` of
+#   the run, independently of its randomness, satisfies in expectation:
+#
+#   - with exact gradients, constant :math:`\gamma = \theta T^{-1/2}`, and
+#     :math:`\beta` independent of :math:`T`:
+#     :math:`\|\Pi_t\nabla f\|_* = \mathcal{O}(T^{-1/2})` and
+#     :math:`\|\mathbf{C}_t\|_{\mathrm{op}} = \mathcal{O}(T^{-1})`;
+#   - with stochastic gradients, constant :math:`\gamma = c_\gamma T^{-3/4}`,
+#     and :math:`1 - \beta = c_\beta T^{-1/2}`: :math:`\mathcal{O}(T^{-1/4})` and
+#     :math:`\mathcal{O}(T^{-3/2})`.
+#
+#   This requires a smooth objective that is bounded below, with unbiased
+#   gradients of bounded variance (Assumption 4.1), the bounds on
+#   :math:`\mathbf{A}_t` (Assumption 4.2), the conditions of Proposition 4.1, and
+#   an initial momentum at bounded distance from the projected gradient. None of
+#   :math:`\rho`, :math:`\epsilon`, and these bounds may depend on :math:`T`.
 # - **Moonlight.** On this Muon-pretrained checkpoint ProLand exceeds the AdamW
 #   adapter by ``+5.25`` points and per-factor Muon by ``+0.46``.
-# - **For** ``spd_learn``. ``proland_thin_step`` keeps the adapter basis
-#   :math:`\mathbf{B}` near orthonormal without per-step retractions (it still
-#   uses thin QR, pseudo-inverses, and a small SVD). It does not keep an adapted
+# - **For** ``spd_learn``. In the experiment above, ``proland_thin_step`` brought
+#   the adapter basis :math:`\mathbf{B}` back close to orthonormal by the end of
+#   the run, after excursions along the way. Only under the conditions of
+#   Proposition 4.1 does the paper bound the violation during the whole run. The
+#   step uses no retraction, but it still computes thin QR factorizations,
+#   pseudo-inverses, and a small SVD. It does not keep an adapted
 #   :class:`~spd_learn.modules.BiMap` filter orthonormal, or full rank.
 #
 # .. seealso::

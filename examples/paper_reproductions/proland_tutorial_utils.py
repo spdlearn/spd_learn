@@ -214,9 +214,12 @@ def plot_bimap_spd_adaptation(runs):
             ax.fill_between(
                 steps[keep], lo[keep], hi[keep], color=col, alpha=0.15, lw=0
             )
+    worst = runs["ProLand"][:, 1].max(axis=0)
+    axes[1].semilogy(steps[1:], worst[1:], color=SPD_BLUE, lw=0.8)
+    axes[1].text(48, 0.2, "ProLand, maximum", color=SPD_BLUE, fontsize=8.5)
     axes[0].set(title="Teacher-fitting loss", ylabel="Mean squared AIRM distance")
     axes[1].set(
-        title="Basis violation", ylabel="‖BᵀB − I‖ (operator norm)", ylim=(3e-4, 20)
+        title="Basis violation", ylabel="‖BᵀB − I‖ (operator norm)", ylim=(1e-4, 20)
     )
     axes[0].legend(loc="lower left", frameon=False, fontsize=8.5)
     for ax in axes:
