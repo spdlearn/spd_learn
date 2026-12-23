@@ -215,8 +215,8 @@ assert abs(rate_r - s2_ring) < 0.005
 print(
     f"Measured tail rate vs linearized ρ* = max(σ₂(W), 1/3):\n"
     f"  Complete: {rate_c:.4f} vs 0.3333 | "
-    f"ER: {rate_e:.4f} vs {s2_er:.4f} | "
-    f"Ring: {rate_r:.4f} vs {s2_ring:.4f}"
+    f"ER: {rate_e:.4f} vs {s2_er:.4f}\n"
+    f"  Ring: {rate_r:.4f} vs {s2_ring:.4f}"
 )
 figures.plot_penalty_contraction(
     np.arange(len(d_comp)), d_comp, d_er, d_ring, s2_er, s2_ring
@@ -358,7 +358,13 @@ def shared_start(gen):
     return q_0.unsqueeze(0).repeat(N_NODES, 1, 1)
 
 
-def run_stochastic_pca(seed, w_mat, use_retraction=False, n_steps=200, alpha0=0.22):
+def run_stochastic_pca(
+    seed,
+    w_mat,
+    use_retraction=False,
+    n_steps=200,
+    alpha0=0.22,
+):
     """Subspace error of the network average, and node distance d(X)."""
     gen = torch.Generator().manual_seed(seed)
     xt = shared_start(gen)
@@ -378,12 +384,13 @@ def run_stochastic_pca(seed, w_mat, use_retraction=False, n_steps=200, alpha0=0.
             step = torch.einsum("ij,jpr->ipr", w_mat, xt) - ak * g_mb
             xt_s = xt.mT @ step
             step = step - xt @ (0.5 * (xt_s + xt_s.mT))
-            xt = torch.stack([polar_stiefel(xt[i] + step[i]) for i in range(N_NODES)])
+            xt = torch.stack([polar_stiefel(x) for x in xt + step])
     return np.array([errs, dists])
 
 
 def run_seeds(w_mat, use_retraction=False):
-    return np.stack([run_stochastic_pca(s, w_mat, use_retraction) for s in SEEDS])
+    runs = [run_stochastic_pca(s, w_mat, use_retraction) for s in SEEDS]
+    return np.stack(runs)
 
 
 r_plados = run_seeds(W_ring)
@@ -496,7 +503,7 @@ node_counts = [1, 2, 4, 8, 16]
 
 
 def tail_error(seed, n_cur):
-    """Squared subspace error at constant step, averaged over the last 140 steps."""
+    """Squared subspace error at constant step (mean of last 140 steps)."""
     w_n = ring_or_avg(n_cur)
     gen_n = torch.Generator().manual_seed(1000 * seed + n_cur)
     xt = X_opt.unsqueeze(0).repeat(n_cur, 1, 1)
@@ -544,7 +551,7 @@ def run_heterogeneous(seed, alpha=0.02, n_steps=800):
             part = torch.cat([blocks[i][:n_keep], sh_i], dim=0)
             c_nodes.append((part.mT @ part) / 80.0)
         c_stack = torch.stack(c_nodes)
-        assert float(torch.linalg.matrix_norm(c_stack.mean(0) - C_glob)) < 1e-12
+        assert torch.linalg.matrix_norm(c_stack.mean(0) - C_glob) < 1e-12
 
         xt = x_start
         g_hist = []
@@ -570,10 +577,11 @@ n_ordered = int((np.diff(het_runs[:, :, -1], axis=1) > 0).all(axis=1).sum())
 #    </details>
 
 print(
-    f"1 -> 16 nodes error reduction: median {np.median(speedup_16):.1f}x, "
-    f"range {speedup_16.min():.1f}-{speedup_16.max():.1f}x over 10 seeds\n"
-    f"Median non-IID grad plateaus (ρ=0 / 0.6 / 1.0): "
-    f"{plateau[0]:.2e} / {plateau[1]:.2e} / {plateau[2]:.2e}\n"
+    f"1 -> 16 nodes error reduction over 10 seeds:\n"
+    f"  median {np.median(speedup_16):.1f}x, "
+    f"range {speedup_16.min():.1f}-{speedup_16.max():.1f}x\n"
+    f"Median non-IID grad plateaus (ρ=0 / 0.6 / 1.0):\n"
+    f"  {plateau[0]:.2e} / {plateau[1]:.2e} / {plateau[2]:.2e}\n"
     f"Plateaus increase with ρ in {n_ordered} of {len(SEEDS)} seeds"
 )
 figures.plot_speedup_and_heterogeneity(
