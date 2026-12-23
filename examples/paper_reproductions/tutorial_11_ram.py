@@ -166,8 +166,8 @@ u_shell = float(u_g[int(np.argmin(dsph_10))])
 assert u_shell > u_g[0] and np.argmin(dspd_10) == 0
 assert np.all(dspd_10 >= dg_10)
 print(
-    f"β = 10 (< β* = 20.67): S⁶³ E_vc min shifts to r = {u_shell:.2f}h | "
-    f"SPD(128) min stays at r = 0.00h"
+    f"β = 10 (< β* = 20.67): S⁶³ E_vc min shifts to r = {u_shell:.2f}h\n"
+    f"  SPD(128) min stays at r = 0.00h"
 )
 figures.plot_curvature_profiles(u_g, dg_10, dsph_10, dspd_10, u_shell)
 plt.show()
@@ -361,7 +361,8 @@ for mask in range(1, 8):
         tri_xy = xy
 orig_xy, pair_xy = np.array(orig_xy), np.array(pair_xy)
 
-# Trace 18 blind queries (9 angles, 2 radii) in the tangent plane to show attraction basins
+# Trace 18 blind queries (9 angles, 2 radii) in the tangent plane
+# to show attraction basins
 paths_xy = []
 for ang_q in np.linspace(0.15, 2.0 * np.pi - 0.25, 9):
     for rad_q in (0.20, 0.52):
@@ -402,8 +403,8 @@ assert max(err_ai) < 1e-12
 
 print(f"Singleton 1-step AIRM error: {err_1step:.2e} | 7 / 7 modes verified")
 print(
-    f"Asymmetric spread a = 1.1 center error: "
-    f"AIRM = {err_ai[-1]:.2e} vs. Ambient Euclidean = {err_eu[-1]:.3f}"
+    f"Asymmetric spread a = 1.1 center error:\n"
+    f"  AIRM = {err_ai[-1]:.2e} vs. Ambient Euclidean = {err_eu[-1]:.3f}"
 )
 figures.plot_emergence_and_denoising(
     orig_xy, pair_xy, tri_xy, paths_xy, H_EM, spreads, err_ai, err_eu
@@ -570,7 +571,7 @@ print(
 )
 for key, lab in (("ai", "AIRM"), ("le", "LE"), ("eu", "Frob")):
     vals = " / ".join(f"{v:.3f}" for v in rec_kap[key].mean(0))
-    print(f"κ = 1 / 5 / 25 / 100 recall at 2 s, {lab:<4}: {vals}")
+    print(f"κ = 1/5/25/100, recall at 2 s, {lab:<4}: {vals}")
 figures.plot_eeg_retrieval(durs, rec_dur, kappas, rec_kap)
 plt.show()
 
