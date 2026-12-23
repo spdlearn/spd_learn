@@ -76,7 +76,8 @@ multiplications, with zero per-step retractions.
 For a node stack :math:`\mathbf{X} = (\mathbf{X}_1, \dots, \mathbf{X}_n)`, let
 :math:`\widehat{\mathbf{X}} = \frac{1}{n}\sum_{i=1}^n \mathbf{X}_i` be the
 network average, :math:`\bar{\mathbf{X}} = P_{\operatorname{St}}(\widehat{\mathbf{X}}) = \widehat{\mathbf{X}}(\widehat{\mathbf{X}}^\top\widehat{\mathbf{X}})^{-1/2}`
-be its nearest polar Stiefel projection, and
+be its nearest polar Stiefel projection (for :math:`\widehat{\mathbf{X}}` of full
+column rank), and
 :math:`d(\mathbf{X}) = \|\mathbf{X} - \mathbf{1} \otimes \bar{\mathbf{X}}\|_F`
 measure total distance to the **consensus Stiefel manifold**
 :math:`\mathcal{C} = \{\mathbf{1} \otimes \mathbf{Q} : \mathbf{Q} \in \operatorname{St}(p, r)\}`.
@@ -139,7 +140,10 @@ def polar_stiefel(mat):
     Written out for clarity; same as ``spd.orthogonal_polar_factor(mat)``.
     """
     _, inv_rt = spd.matrix_sqrt_inv.apply(mat.mT @ mat)
-    return mat @ inv_rt
+    proj = mat @ inv_rt
+    eye = torch.eye(mat.shape[-1], dtype=mat.dtype)
+    assert torch.allclose(proj.mT @ proj, eye), "mat must have full column rank"
+    return proj
 
 
 def metropolis_graph(adj):
@@ -375,8 +379,6 @@ def run_stochastic_pca(seed, w_mat, use_retraction=False, n_steps=200, alpha0=0.
             xt_s = xt.mT @ step
             step = step - xt @ (0.5 * (xt_s + xt_s.mT))
             xt = torch.stack([polar_stiefel(xt[i] + step[i]) for i in range(N_NODES)])
-    if use_retraction:
-        assert torch.allclose(xt.mT @ xt, torch.eye(R_S, dtype=dt))
     return np.array([errs, dists])
 
 
@@ -424,9 +426,10 @@ plt.show()
 # retraction-free **PLADOS** tracks retraction-based **DRSGD** closely, without
 # :math:`n` polar retractions at every iteration. The exception is one seed that
 # is still converging slowly at step 200, where the PLADOS error is ``25%``
-# higher. We do not measure run time here. **B**, the PLADOS error of the *network average*
-# also nearly overlaps, in median, across Complete, Erdős–Rényi, Ring, and Star graphs. The
-# individual nodes do feel the topology: their final distance
+# higher. We do not measure run time here. **B**, the PLADOS error of the
+# *network average* also nearly overlaps, in median, across Complete,
+# Erdős–Rényi, Ring, and Star graphs. The individual nodes do feel the topology:
+# their final distance
 # :math:`d(\mathbf{X})` to consensus, printed above, is larger on sparser graphs.
 #
 # 3. Multi-node noise averaging and non-IID heterogeneity plateaus
@@ -449,12 +452,13 @@ plt.show()
 # The rate needs smooth local objectives, bounded gradients, unbiased noise of
 # bounded variance and bounded heterogeneity (Assumptions 2.1–2.3), a start with
 # :math:`d(\mathbf{X}_0) \le R/2`, the horizon-dependent constant stepsize of
-# Eq. (20), and a fixed network or a family with a uniform spectral gap. The
-# linear speedup in :math:`n` appears once the first term dominates.
+# Eq. (20), and a fixed network or a family with a uniform spectral gap and
+# uniformly bounded problem and oracle constants. The linear speedup in
+# :math:`n` appears once the first term dominates.
 #
 # Two small experiments illustrate the mechanisms behind the first two terms.
-# They use other error measures, stepsizes and (unbounded) Gaussian samples, so
-# they do not test the rate:
+# They use other error measures, stepsizes chosen by hand and (unbounded)
+# Gaussian samples, so they do not test the rate:
 #
 # 1. **Multi-node variance reduction.** Independent local mini-batches average
 #    stochastic noise down to at most :math:`\sigma^2 / (nb)`. Starting at the
@@ -463,7 +467,8 @@ plt.show()
 #    changes as we scale from :math:`n = 1` to :math:`n = 16` nodes. The theorem
 #    bounds the gradient norm, not this error.
 # 2. **Constant-step heterogeneity residual (Appendix D.4).** For exact local
-#    gradients (:math:`\sigma = 0`) and constant :math:`\alpha`, the *average
+#    gradients (:math:`\sigma = 0`), the same assumptions and start, and a constant
+#    :math:`\alpha` below the paper's cap :math:`\bar\alpha`, the *average
 #    squared* gradient norm is at most
 #    :math:`C_0 E_0 / (\alpha K) + C_2 n \alpha^2 \xi^2`; the second term does not
 #    vanish with :math:`K`. We partition a fixed global sample pool across
@@ -579,7 +584,8 @@ plt.show()
 ######################################################################
 # **Figure 3.** Medians over ten seeds; bands are interquartile ranges. **A**,
 # scaling from :math:`n = 1` to :math:`n = 16` nodes cuts the steady-state squared
-# Grassmann error by a median of ``15.7×`` (range ``15.0–18.1×``), close to the
+# Grassmann error ``15.7×`` (median of the ten per-seed ratios; range
+# ``15.0–18.1×``), close to the
 # :math:`1 / n` reference. **B**, under identical global covariance
 # :math:`\mathbf{C}_{\mathrm{glob}}` and constant stepsize (:math:`\sigma = 0`),
 # every split settles on a nonzero plateau, higher for more skewed partitions in
@@ -635,8 +641,9 @@ plt.show()
 # :math:`\gamma = 1/3`—no central server, no penalty hyperparameter sweep, and no
 # per-round SVD/QR factorizations. The stepsize still needs tuning. PLADOS
 # iterates are only *approximately* orthonormal, so they need
-# ``BiMap(..., parametrized=False)``: the default layer re-orthogonalizes its
-# weight. We have not tested this on EEG data.
+# ``BiMap(..., parametrized=False)`` with one orthonormal start shared by all
+# nodes: the default layer re-orthogonalizes its weight. We have not tested this
+# on EEG data.
 #
 # .. seealso::
 #
