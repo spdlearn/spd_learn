@@ -176,7 +176,7 @@ def plot_deturck_and_tgrelu(etas, lin_errs, deltas, gaps_tg, gaps_re):
     ax2.plot(deltas, gaps_tg, "o-", color=SPD_BLUE, lw=2.3, ms=6.2)
     ax2.plot(deltas, gaps_re, "s--", color=SPD_ORANGE, lw=2.1, ms=6.0)
     ax2.text(0.33, 0.5, "TGReLU", color=SPD_BLUE, ha="right")
-    ax2.text(0.2, 0.03, "ReEig", color=SPD_ORANGE, va="bottom")
+    ax2.text(0.2, 0.03, "ReEig (threshold 1)", color=SPD_ORANGE, va="bottom")
     i_hit = int(np.argmin(gaps_tg))
     ax2.annotate(
         "ladder hits a\nkept eigenvalue",

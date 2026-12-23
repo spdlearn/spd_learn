@@ -407,6 +407,7 @@ X_deg = sym(Q_rot @ M_sub @ Q_rot.mT)
 deltas = [0.05, 0.10, 0.20, 0.30, 0.40, 0.50, 0.625, 0.70, 0.80]
 gaps_tg, gaps_re = [], []
 ev_raw, _ = torch.linalg.eigh(X_deg)
+# ReEig with threshold 1 clamps where TGReLU does, at log-eigenvalue 0
 ev_re = torch.linalg.eigvalsh(spd.clamp_eigvals.apply(X_deg, 1.0))
 gap_re_val = float(torch.pdist(ev_re.unsqueeze(1)).min().item())
 for dl in deltas:
@@ -438,7 +439,7 @@ print(
     f"Heat-limit linearization slope: {slope_dt:.3f} (theory = 2.000)\n"
     f"Min output gap: TGReLU = {gaps_tg[2]:.4f} (Δ=0.2), "
     f"{gaps_tg[6]:.0e} (Δ=0.625)\n"
-    f"  ReEig = {gap_re_val:.1e}\n"
+    f"  ReEig (threshold 1) = {gap_re_val:.1e}\n"
     f"Gradient norm, distinct inputs: TGReLU {g_tg[0]:.2f} | ReEig {g_re[0]:.2f}\n"
     f"Gradient norm, repeated inputs: TGReLU {g_tg[1]} | ReEig {g_re[1]:.2f}"
 )
@@ -451,9 +452,11 @@ plt.show()
 # Laplacian heat term :math:`\eta\,\mathbf{L}\mathbf{H}` vanishes as
 # :math:`\mathcal{O}(\eta^2)` (slope ``1.98``). Right: Clamping sub-threshold
 # modes collapses three eigenvalues to a single repeated value (zero spectral
-# gap, orange), whereas ``TGReLU`` opens a gap of :math:`e^\Delta - 1` for small
-# :math:`\Delta`. The gap closes again at :math:`\Delta = 0.625`, where
-# :math:`2\Delta` equals the kept log-eigenvalue ``1.25``.
+# gap, orange; we clamp at ``1``, where ``TGReLU`` cuts, while the small default
+# threshold of ``ReEig`` would leave this matrix unchanged), whereas ``TGReLU``
+# opens a gap of :math:`e^\Delta - 1` for small :math:`\Delta`. The gap closes
+# again at :math:`\Delta = 0.625`, where :math:`2\Delta` equals the kept
+# log-eigenvalue ``1.25``.
 #
 # The printed gradients tell the other half: on distinct input eigenvalues both
 # rectifiers are finite, but on a repeated input eigenvalue ``TGReLU`` returns
@@ -541,12 +544,12 @@ def train_graph_model(seed, beta_val, eps=0.12, use_spd=True, epochs=70):
     a_gcn[src_n, dst_n] = 1.0
     d_inv = a_gcn.sum(1).pow(-0.5)
     p_gcn = d_inv[:, None] * a_gcn * d_inv[None, :]
-    te_accs, g_lat_last = [], None
+    te_accs, gates, n_indefinite, g_lat_last = [], [], 0, None
 
     # Pass k evaluates the parameters after k updates, for k = 0, ..., epochs
     for epoch in range(epochs + 1):
         opt.zero_grad()
-        gate_max, n_indefinite = 0.0, 0
+        gate_max = 0.0
         if use_spd:
             t_0 = sym(proj_in(X_node).reshape(N_N, D_S, D_S))
             g_cur = spd.matrix_exp.apply(t_0)
@@ -570,18 +573,20 @@ def train_graph_model(seed, beta_val, eps=0.12, use_spd=True, epochs=70):
         pred_te = logits[te_mask].argmax(dim=-1)
         acc = float((pred_te == y_lbl[te_mask]).float().mean().item())
         te_accs.append(100.0 * acc)
+        gates.append(gate_max)
         if epoch < epochs:
             loss = F.cross_entropy(logits[tr_mask], y_lbl[tr_mask])
             loss.backward()
             opt.step()
-    stats = dict(gate=gate_max, indefinite=100.0 * n_indefinite / (2 * N_N))
+    n_updates = 2 * N_N * (epochs + 1)  # two layers, every node, every pass
+    stats = dict(gate=gates, indefinite=100.0 * n_indefinite / n_updates)
     return np.array(te_accs), g_lat_last, stats
 
 
 SEEDS = range(10)
 runs_ricci = [train_graph_model(s, 12.0) for s in SEEDS]
 runs_none = [train_graph_model(s, 12.0, eps=0.0) for s in SEEDS]
-ISO_STEPS = (0.12, 0.012, 0.0012)
+ISO_STEPS = (0.12, 0.012, 0.0012, 0.00012)
 runs_iso = {e: [train_graph_model(s, 0.0, eps=e) for s in SEEDS] for e in ISO_STEPS}
 acc_ricci = np.array([run[0] for run in runs_ricci])
 acc_none = np.array([run[0] for run in runs_none])
@@ -619,6 +624,7 @@ def indefinite(runs):
     return f"{np.mean([run[2]['indefinite'] for run in runs]):.0f}%"
 
 
+gate_all = np.array([run[2]["gate"] for run in runs_ricci])
 print(
     f"Graph homophily = {hom_ratio:.3f}\n"
     f"Final test accuracy, mean ± SD over {len(SEEDS)} seeds:\n"
@@ -626,7 +632,7 @@ print(
     f"  Same network, no messages: {mean_sd(acc_none[:, -1])}\n"
     f"  Isotropic SPD (β=0): {mean_sd(acc_iso[:, -1])}\n"
     f"  GCN: {mean_sd(acc_gcn[:, -1])}\n"
-    f"Isotropic SPD by step size (updates that leave the SPD cone):"
+    f"Isotropic SPD by step size (updates that leave the SPD cone, whole run):"
 )
 for e, runs in runs_iso.items():
     accs = [run[0][-1] for run in runs]
@@ -636,8 +642,9 @@ print(
     f"Largest gap, Ricci vs no messages, in points:\n"
     f"  any epoch {np.abs(acc_ricci - acc_none).max():.1f} | "
     f"last epoch {np.abs(acc_ricci - acc_none)[:, -1].max():.1f}\n"
-    f"Largest gate weight in the trained networks: "
-    f"{max(run[2]['gate'] for run in runs_ricci):.0e}\n"
+    f"Largest gate weight: {gate_all.max():.2f} in training, "
+    f"{gate_all[:, 20:].max():.0e} after 20 updates, {gate_all[:, -1].max():.0e} "
+    f"in the trained networks\n"
     f"Homophily vs tension r (seed 0: {corr_ricci[0]:.2f}):\n"
     f"  Ricci {corr_ricci.mean():.2f} "
     f"[{corr_ricci.min():.2f}, {corr_ricci.max():.2f}]\n"
@@ -667,16 +674,19 @@ plt.show()
 # fraction for seed 0 (:math:`r = -0.23`).
 #
 # **The messages add almost nothing on this task.** The features alone separate
-# the classes, and in the trained networks the gate is shut: no edge weight
-# exceeds ``2e-29``. The edges do carry label information (classes avoid each
-# other), but this model does not use it, so the experiment shows that the gate
-# can *ignore* neighbors, not that it learns from them.
+# the classes. The gate lets some messages through early in training (weights up
+# to ``0.61``), but it is shut after 20 updates, and no edge weight exceeds
+# ``2e-29`` in the trained networks. The edges do carry label information
+# (classes avoid each other), but it does not improve the accuracy here, so the
+# experiment shows that the gate can *ignore* neighbors, not that it learns from
+# them.
 #
 # **The gap to isotropic diffusion depends on the step size.** At
-# :math:`\epsilon = 0.12`, ``97%`` of the isotropic updates leave the SPD cone
-# and must be repaired by ``TGReLU``, against ``0%`` for the gated flow. With
-# :math:`\epsilon = 0.012` isotropic diffusion reaches ``94.3 ± 5.0%``, and with
-# :math:`\epsilon = 0.0012`, where it hardly mixes neighbors, ``97.7 ± 3.2%``.
+# :math:`\epsilon = 0.12`, ``90%`` of the isotropic updates during the run leave
+# the SPD cone and must be repaired by ``TGReLU``, against ``0%`` for the gated
+# flow. With :math:`\epsilon = 0.012` isotropic diffusion reaches
+# ``94.3 ± 5.0%``. With :math:`\epsilon = 0.00012` no update leaves the cone, but
+# it hardly mixes neighbors, and it reaches ``98.0 ± 2.3%`` like the gated flow.
 #
 # The discrepancy is a weak heterophily diagnostic: across seeds :math:`r`
 # averages ``-0.34`` with or without messages, and reaches only ``-0.04`` in the
