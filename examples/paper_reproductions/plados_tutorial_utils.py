@@ -21,30 +21,31 @@ from gevd_tutorial_utils import (
 
 
 def plot_penalty_contraction(steps, d_comp, d_er, d_ring, s2_er, s2_ring):
-    """Plot Q-linear contraction of F(X) = W Phi_{1/3}(X) vs rho_*^t theory."""
+    """Plot contraction of F(X) = W Phi_{1/3}(X) vs the linearized rho_*^t."""
     _, ax = plt.subplots(figsize=(5.6, 3.8), layout="constrained")
     specs = (
-        ("Complete (σ₂ = 0 → ρ* = 1/3)", d_comp, 1.0 / 3.0, SPD_BLUE),
-        (f"ER(0.65) (σ₂ = {s2_er:.2f} → ρ* = {s2_er:.2f})", d_er, s2_er, SPD_GREEN),
+        ("Complete\nσ₂ = 0, ρ* = 1/3", d_comp, 1.0 / 3.0, SPD_BLUE),
+        (f"ER(0.65)\nσ₂ = ρ* = {s2_er:.2f}", d_er, s2_er, SPD_GREEN),
         (
-            f"8-node Ring (σ₂ = {s2_ring:.2f} → ρ* = {s2_ring:.2f})",
+            f"8-node Ring\nσ₂ = ρ* = {s2_ring:.2f}",
             d_ring,
             s2_ring,
             SPD_ORANGE,
         ),
     )
-    for k, (lb, arr, rate, col) in enumerate(specs):
-        ax.semilogy(steps, arr, "o-", color=col, lw=2.2, ms=4.8, label=lb)
+    for lb, arr, rate, col in specs:
+        ax.semilogy(steps, arr, "o-", color=col, lw=2.2, ms=4.8)
+        ax.text(steps[-1] + 0.6, arr[-1], lb, color=col, fontsize=8.2, va="center")
         ref = arr[0] * (rate ** np.asarray(steps, dtype=float))
-        ref_lb = "Exact ρ*ᵗ = max(σ₂(W), 1/3)ᵗ" if k == 0 else None
-        ax.semilogy(steps, ref, "--", color=col, lw=1.2, alpha=0.65, label=ref_lb)
+        ax.semilogy(steps, ref, "--", color=col, lw=1.2, alpha=0.65)
+    ax.text(0.2, 3e-10, "dashed: linearized ρ*ᵗ d(X⁰)", color=SPD_GREY, fontsize=8.2)
     ax.set(
-        title="Parameter-free γ = 1/3 contracts consensus + Stiefel error",
+        title="Penalty-only contraction at γ = 1/3",
         xlabel="Penalty-only iteration t",
         ylabel="Distance d(Xᵗ) to consensus Stiefel C",
         ylim=(5e-11, 3.5),
+        xlim=(-0.6, 23.5),
     )
-    ax.legend(loc="lower left", frameon=False, fontsize=7.5)
     style_axes(ax, grid_axis="both")
 
 
@@ -92,7 +93,7 @@ def plados_contraction_explorer(frames):
       <text x="40" y="16" font-size="9.8" fill="{SPD_BLUE}"
             font-weight="600">— Measured log₁₀ d(Xᵗ)</text>
       <text x="160" y="16" font-size="9.8" fill="{SPD_ORANGE}"
-            font-weight="600">-- Theory ρ*ᵗ</text>
+            font-weight="600">-- Linearized ρ*ᵗ</text>
       <text x="10" y="36" font-size="9.2" fill="#6B7280">10⁰</text>
       <text x="6" y="158" font-size="9.2" fill="#6B7280">10⁻⁹</text>
       <text x="{(px0 + px1) / 2:.0f}" y="182" font-size="10" text-anchor="middle"
@@ -109,7 +110,7 @@ def plados_contraction_explorer(frames):
            style="padding:8px 10px;border-radius:6px;background:#F9FAFB;
                   font-family:ui-monospace,monospace;font-size:11.5px;">
         <div>Graph σ₂(W): <strong data-s2>{f0["s2"]}</strong> · |1 − 2γ|: <strong data-nr>{f0["nrm"]}</strong></div>
-        <div>Theory ρ* = max(σ₂, |1−2γ|): <strong data-rs style="color:{SPD_ORANGE};">{f0["rs"]}</strong></div>
+        <div>Linearized ρ* = max(σ₂, |1−2γ|): <strong data-rs style="color:{SPD_ORANGE};">{f0["rs"]}</strong></div>
         <div>Measured tail contraction: <strong data-re style="color:{SPD_BLUE};">{f0["re"]}</strong></div>
         <div>Active bottleneck: <strong data-dm>{f0["dom"]}</strong></div>
       </div>"""
@@ -133,9 +134,9 @@ def plados_contraction_explorer(frames):
     return _widget_card(
         uid,
         "Interactive RSI Contraction Explorer: Topology σ₂(W) vs. Normal |1 − 2γ|",
-        "Sweep across network topologies and Landing coefficients γ: Lemma A.4 splits "
-        "normal errors orthogonally into consensus-normal (|1 − 2γ|) and disagreement "
-        "(σ₂(W)), fixing γ = 1/3 universally without problem-dependent tuning.",
+        "Sweep across network topologies and Landing coefficients γ: Lemma A.3 splits "
+        "normal errors orthogonally into consensus-normal and disagreement parts, "
+        "and Lemma A.4 bounds their linearized factors by |1 − 2γ| and σ₂(W).",
         svg,
         controls,
         script,
@@ -144,67 +145,80 @@ def plados_contraction_explorer(frames):
     )
 
 
+def _median_band(ax, x_grid, runs, **line_kw):
+    """Draw the median over seeds (axis 0) with its interquartile band."""
+    low, mid, high = np.percentile(runs, [25, 50, 75], axis=0)
+    ax.fill_between(x_grid, low, high, color=line_kw["color"], alpha=0.18, lw=0)
+    ax.plot(x_grid, mid, **line_kw)
+
+
 def plot_drsgd_and_topologies(it_grid, e_plados, e_drsgd, topo_curves):
-    """Plot PLADOS vs retraction-based DRSGD and topology invariance across 4 networks."""
+    """Plot PLADOS vs retraction-based DRSGD, and PLADOS across 4 networks."""
     _, (ax1, ax2) = plt.subplots(
         1, 2, figsize=(8.6, 3.6), sharey=True, layout="constrained"
     )
-    ax1.semilogy(
-        it_grid,
-        e_drsgd,
-        "--",
-        color=SPD_ORANGE,
-        lw=2.2,
-        label="DRSGD (per-node polar SVD)",
-    )
-    ax1.semilogy(
+    _median_band(
+        ax1,
         it_grid,
         e_plados,
-        "-",
         color=SPD_BLUE,
-        lw=2.2,
-        label="PLADOS γ = 1/3 (GEMM only)",
+        lw=3.2,
+        label="PLADOS γ = 1/3 (no retraction)",
+    )
+    _median_band(
+        ax1,
+        it_grid,
+        e_drsgd,
+        ls="--",
+        color=SPD_ORANGE,
+        lw=1.6,
+        label="DRSGD (per-node polar retraction)",
     )
     ax1.set(
-        title="PLADOS matches retraction-based DRSGD",
-        xlabel="Stochastic iteration k (8-node Ring)",
-        ylabel="Consensus Grassmann error",
+        title="PLADOS vs. DRSGD, 8-node Ring",
+        xlabel="Stochastic iteration k",
+        ylabel="Grassmann error of network average",
+        yscale="log",
     )
     ax1.legend(loc="upper right", frameon=False, fontsize=7.8)
 
     cols = (SPD_BLUE, SPD_GREEN, SPD_PURPLE, SPD_ORANGE)
     stys = ("-", "--", "-.", ":")
     for (name, vals), col, sty in zip(topo_curves, cols, stys):
-        ax2.semilogy(it_grid, vals, ls=sty, color=col, lw=2.1, label=name)
+        ax2.semilogy(
+            it_grid, np.median(vals, axis=0), ls=sty, color=col, lw=2.1, label=name
+        )
     ax2.set(
-        title="Topology invariance at γ = 1/3",
+        title="PLADOS across four topologies",
         xlabel="Stochastic iteration k",
     )
     ax2.legend(loc="upper right", frameon=False, fontsize=7.8)
-    style_axes((ax1, ax2), grid_axis="both")
+    style_axes((ax1, ax2), panel_letters=("A", "B"))
 
 
-def plot_speedup_and_heterogeneity(nodes, mse_nodes, it_het, het_curves):
-    """Plot 1/n multi-node variance speedup and non-IID heterogeneity plateaus."""
+def plot_speedup_and_heterogeneity(nodes, mse_nodes, it_het, het_runs):
+    """Plot tail error against node count and non-IID gradient plateaus."""
     _, (ax1, ax2) = plt.subplots(1, 2, figsize=(8.6, 3.6), layout="constrained")
-    ax1.loglog(
+    _median_band(
+        ax1,
         nodes,
         mse_nodes,
-        "o-",
+        marker="o",
         color=SPD_BLUE,
         lw=2.3,
         ms=6.5,
-        label="PLADOS steady-state E[d_Gr²]",
+        label="PLADOS, constant step",
     )
-    ref_1n = mse_nodes[0] * (nodes[0] / np.asarray(nodes, dtype=float))
-    ax1.loglog(
+    ref_1n = np.median(mse_nodes[:, 0]) / np.asarray(nodes, dtype=float)
+    ax1.plot(
         nodes,
         ref_1n,
         "--",
         color=SPD_GREY,
         lw=1.5,
-        label="Ideal 1 / n linear variance scaling",
+        label="1 / n reference",
     )
+    ax1.set(xscale="log", yscale="log")
     ax1.xaxis.set_minor_formatter(plt.NullFormatter())
     ax1.yaxis.set_minor_formatter(plt.NullFormatter())
     ax1.set_xticks(nodes)
@@ -212,23 +226,26 @@ def plot_speedup_and_heterogeneity(nodes, mse_nodes, it_het, het_curves):
     ax1.set_yticks([1e-3, 3e-3, 1e-2, 2e-2])
     ax1.set_yticklabels(["0.001", "0.003", "0.01", "0.02"])
     ax1.set(
-        title="Linear multi-node variance reduction",
+        title="Multi-node variance reduction",
         xlabel="Number of decentralized nodes n",
         ylabel="Tail squared Grassmann error",
     )
     ax1.legend(loc="upper right", frameon=False, fontsize=7.8)
 
     h_specs = (
-        ("IID partition (ρ_het = 0.0)", het_curves[0.0], SPD_BLUE, "-"),
-        ("Mixed skew (ρ_het = 0.6)", het_curves[0.6], SPD_PURPLE, "--"),
-        ("Full block skew (ρ_het = 1.0)", het_curves[1.0], SPD_ORANGE, "-."),
+        ("Random split, ρ = 0", SPD_BLUE, "-"),
+        ("Mixed skew, ρ = 0.6", SPD_PURPLE, "--"),
+        ("Full block skew, ρ = 1", SPD_ORANGE, "-."),
     )
-    for lb, vals, col, sty in h_specs:
-        ax2.semilogy(it_het, vals, ls=sty, color=col, lw=2.1, label=lb)
+    for idx, (lb, col, sty) in enumerate(h_specs):
+        runs = het_runs[:, idx]
+        _median_band(ax2, it_het, runs, ls=sty, color=col, lw=2.1)
+        y_lab = 1.12 * np.percentile(runs[:, -1], 75)
+        ax2.text(it_het[-1], y_lab, lb, color=col, fontsize=8, ha="right")
     ax2.set(
-        title="Constant-step non-IID plateaus O(nα²ξ²)",
-        xlabel="Full-gradient epoch k (8-node Ring)",
-        ylabel="Consensus Riemannian grad ‖grad f(X̄)‖_F",
+        title="Constant-step non-IID plateaus",
+        xlabel="Full-gradient iteration k (8-node Ring)",
+        ylabel="Gradient norm ‖grad f(X̄)‖",
+        yscale="log",
     )
-    ax2.legend(loc="upper right", frameon=False, fontsize=7.7)
-    style_axes((ax1, ax2), grid_axis="both")
+    style_axes((ax1, ax2), panel_letters=("A", "B"))

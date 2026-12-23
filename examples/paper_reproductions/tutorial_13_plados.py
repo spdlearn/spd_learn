@@ -21,19 +21,22 @@ only matrix iterates with direct neighbors over a sparse communication graph
 
 Decentralized optimization on :math:`\operatorname{St}(p, r)` faces an
 immediate geometric conflict: **the Stiefel manifold is nonconvex, so the
-neighbor average of orthonormal matrices leaves the manifold!** Retraction-based
-methods such as DRSGD :cite:p:`chen2021drsgd` project every node back via polar
-SVD or QR at every step, while classical penalty schemes require tuning
-problem-dependent penalty weights.
+neighbor average of orthonormal matrices generally leaves the manifold!**
+Retraction-based methods such as DRSGD :cite:p:`chen2021drsgd` map every node
+back with a retraction (e.g. polar or QR) at every step, while classical penalty
+schemes require tuning problem-dependent penalty weights. Landing methods
+:cite:p:`ablin2022landing` replace the retraction by a correction that pulls the
+iterates toward the manifold.
 
 Li and Hu introduce **PLADOS** (*Parameter-free Landing Algorithm for
 Decentralized Optimization on the Stiefel Manifold*) :cite:p:`li2027plados`,
-proving that a **universally fixed Landing coefficient**
-:math:`\gamma = \tfrac{1}{3}` (:cite:t:`ablin2022landing`), one round of
-doubly-stochastic gossip, and one projected local stochastic gradient step
-simultaneously contract consensus and Stiefel errors *and* achieve **linear
-multi-node speedup** under data heterogeneity—using pure :math:`\mathcal{O}(pr^2)`
-matrix multiplications and zero per-step retractions.
+combining a **universally fixed Landing coefficient**
+:math:`\gamma = \tfrac{1}{3}`, one round of doubly-stochastic gossip, and one
+projected local stochastic gradient step. They prove that the penalty-only part
+(gossip and Landing) locally contracts consensus and Stiefel errors, *and* that
+the full method achieves **linear multi-node speedup** under data heterogeneity.
+The Landing correction costs :math:`\mathcal{O}(pr^2)` in matrix
+multiplications, with zero per-step retractions.
 
 .. card::
    :class-card: sd-border-1 sd-shadow-sm sd-mb-4
@@ -52,7 +55,7 @@ matrix multiplications and zero per-step retractions.
    :class:`~spd_learn.modules.BiMap`
 
 .. meta::
-   :description: Work through Li and Hu's ICLR 2027 PLADOS paper in PyTorch with SPD Learn: parameter-free gamma=1/3 restricted secant contraction, retraction-free decentralized Stiefel learning, 1/n multi-node speedup, and non-IID heterogeneity plateaus.
+   :description: Work through Li and Hu's ICLR 2027 PLADOS paper in PyTorch with SPD Learn: parameter-free gamma=1/3 restricted secant contraction, retraction-free decentralized Stiefel learning, and small synthetic experiments on multi-node noise averaging and non-IID heterogeneity plateaus.
 
 .. dropdown:: Run the walkthrough on your computer
 
@@ -107,9 +110,11 @@ decoupled contractions:
 
 Setting :math:`\gamma = \tfrac{1}{3}` fixes :math:`|1 - 2\gamma| = \tfrac{1}{3}`
 universally—yielding a **Restricted Secant Inequality** (Lemma 3.1) and local
-Q-linear contraction :math:`d(F(\mathbf{X})) \le \rho\,d(\mathbf{X})` for any
-:math:`\rho > \rho_\star = \max\{\sigma_2(\mathbf{W}), \tfrac{1}{3}\}`
-(Theorem 3.2), while keeping a wide nonlinear invariant tube!
+Q-linear contraction (Theorem 3.2): for any :math:`\rho \in (\rho_\star, 1)` with
+:math:`\rho_\star = \max\{\sigma_2(\mathbf{W}), \tfrac{1}{3}\}`, there is a radius
+:math:`R > 0` such that :math:`d(F(\mathbf{X})) \le \rho\,d(\mathbf{X})` whenever
+:math:`d(\mathbf{X}) \le R`. The factor :math:`\rho_\star` itself belongs to the
+linearization; it is not a bound at finite distance.
 """
 
 # sphinx_gallery_thumbnail_number = 1
@@ -129,7 +134,10 @@ dt = torch.float64
 
 
 def polar_stiefel(mat):
-    """Nearest Stiefel projection Y (Y^T Y)^{-1/2} via matrix_sqrt_inv."""
+    """Nearest Stiefel projection Y (Y^T Y)^{-1/2} via matrix_sqrt_inv.
+
+    Written out for clarity; same as ``spd.orthogonal_polar_factor(mat)``.
+    """
     _, inv_rt = spd.matrix_sqrt_inv.apply(mat.mT @ mat)
     return mat @ inv_rt
 
@@ -160,10 +168,13 @@ adj_st[0, 1:] = adj_st[1:, 0] = 1.0
 W_star = metropolis_graph(adj_st)
 
 rng_g = np.random.default_rng(11)
-u_sym = rng_g.uniform(size=(N_NODES, N_NODES))
-u_sym = 0.5 * (u_sym + u_sym.T)
+u_sym = np.triu(rng_g.uniform(size=(N_NODES, N_NODES)), 1)
+u_sym = u_sym + u_sym.T  # one uniform draw per undirected edge
 adj_er = ((u_sym < 0.65) & (np.eye(N_NODES) == 0)).astype(float)
 W_er = metropolis_graph(adj_er)
+for w_chk in (W_ring, W_star, W_er):
+    assert torch.allclose(w_chk, w_chk.mT)
+    assert torch.allclose(w_chk.sum(1), torch.ones(N_NODES, dtype=dt))
 
 s2_er = float(torch.linalg.matrix_norm(W_er - W_comp, ord=2).item())
 s2_ring = float(torch.linalg.matrix_norm(W_ring - W_comp, ord=2).item())
@@ -198,7 +209,7 @@ rate_r = (d_ring[-1] / d_ring[-5]) ** 0.25
 assert abs(rate_c - 1.0 / 3.0) < 0.005 and abs(rate_e - s2_er) < 0.005
 assert abs(rate_r - s2_ring) < 0.005
 print(
-    f"Measured vs theory ρ* = max(σ₂(W), 1/3):\n"
+    f"Measured tail rate vs linearized ρ* = max(σ₂(W), 1/3):\n"
     f"  Complete: {rate_c:.4f} vs 0.3333 | "
     f"ER: {rate_e:.4f} vs {s2_er:.4f} | "
     f"Ring: {rate_r:.4f} vs {s2_ring:.4f}"
@@ -211,11 +222,13 @@ plt.show()
 ######################################################################
 # **Figure 1.** Under the parameter-free penalty-only operator
 # :math:`F(\mathbf{X}) = \mathbf{W}\Phi_{1/3}(\mathbf{X})`, total distance
-# :math:`d(\mathbf{X}^t)` to the consensus Stiefel manifold contracts strictly
-# Q-linearly at :math:`\rho_\star = \max\{\sigma_2(\mathbf{W}), 1/3\}`:
-# Complete networks (:math:`\sigma_2 = 0`) hit the Landing factor ``0.3333``,
-# while sparser Erdős–Rényi and Ring networks contract at their exact spectral
-# factor :math:`\sigma_2(\mathbf{W})`.
+# :math:`d(\mathbf{X}^t)` to the consensus Stiefel manifold (markers) contracts
+# at a tail rate that matches the linearized factor
+# :math:`\rho_\star = \max\{\sigma_2(\mathbf{W}), 1/3\}` (dashed:
+# :math:`\rho_\star^t d(\mathbf{X}^0)`). The Complete network
+# (:math:`\sigma_2 = 0`) is limited by the Landing factor ``0.3333``, the sparser
+# Erdős–Rényi and Ring networks by their spectral factor
+# :math:`\sigma_2(\mathbf{W})`.
 #
 # .. raw:: html
 #
@@ -228,7 +241,7 @@ slider_configs = [
     ("ER(0.65) · γ = 1/3 (PLADOS)", W_er, 1.0 / 3.0),
     ("8-node Ring · γ = 1/3 (PLADOS)", W_ring, 1.0 / 3.0),
     ("Star · γ = 1/3 (PLADOS)", W_star, 1.0 / 3.0),
-    ("8-node Ring · γ = 0.82 (over-damped)", W_ring, 0.82),
+    ("8-node Ring · γ = 0.82 (overshoots)", W_ring, 0.82),
 ]
 explorer_frames = []
 for lbl, wm, gm_v in slider_configs:
@@ -261,8 +274,8 @@ for lbl, wm, gm_v in slider_configs:
 figures.plados_contraction_explorer(explorer_frames)
 
 ######################################################################
-# 2. Algorithm 1 in seven lines: matching retraction-based DRSGD without SVDs
-# ---------------------------------------------------------------------------
+# 2. Algorithm 1 in seven lines, next to retraction-based DRSGD
+# -------------------------------------------------------------
 #
 # Write :math:`P_{\mathbf{X}}(\mathbf{U}) = \mathbf{U} - \mathbf{X}\operatorname{sym}(\mathbf{X}^\top\mathbf{U})`
 # with :math:`\operatorname{sym}(\mathbf{A}) = \tfrac{1}{2}(\mathbf{A} + \mathbf{A}^\top)`.
@@ -281,20 +294,31 @@ figures.plados_contraction_explorer(explorer_frames)
 #      - \alpha_k\mathbf{S}_{i,k} .
 #
 # Notice that **no polar decomposition, QR factorization, or eigendecomposition
-# ever runs inside the training loop**—only :math:`\mathcal{O}(pr^2)` matrix
-# products! Yet Lemma 3.3 proves that normal-fiber perturbations vanish to first
+# is needed by the update**—only matrix products! (The loops below do call
+# ``polar_stiefel``, but only to *measure* the error of
+# :math:`\bar{\mathbf{X}}_k`.) Yet Lemma 3.3 proves that, when the singular values
+# of :math:`\widehat{\mathbf{X}}` stay in a compact interval of
+# :math:`(0, \infty)`, small normal-fiber perturbations vanish to first
 # order through :math:`P_{\operatorname{St}}`:
 # :math:`P_{\operatorname{St}}(\widehat{\mathbf{X}} + \boldsymbol{\Delta}) - \bar{\mathbf{X}} = \mathcal{L}_{\widehat{\mathbf{X}}}[P_{\bar{\mathbf{X}}}\boldsymbol{\Delta}] + \mathcal{O}(\|P_{\bar{\mathbf{X}}}\boldsymbol{\Delta}\|_F\|\boldsymbol{\Delta}\|_F)`,
-# while Lemma 3.5 bounds the tangent perturbation of the network-averaged
-# Landing step to fourth order:
+# while Lemma 3.5 bounds the tangent part of the network-averaged Landing step
+# :math:`\widehat{\mathbf{F}}_k = \frac{1}{n}\sum_i \phi_{1/3}(\mathbf{X}_{i,k}) - \widehat{\mathbf{X}}_k`
+# inside the tube :math:`d(\mathbf{X}_k) \le R`:
 # :math:`\|P_{\bar{\mathbf{X}}_k}\widehat{\mathbf{F}}_k\|_F^2 \le \frac{C_a}{n^2}d(\mathbf{X}_k)^4`.
 #
-# Let us test PLADOS against retraction-based **DRSGD** :cite:p:`chen2021drsgd`
-# and across all four communication topologies (Complete, Erdős–Rényi, Ring,
+# Let us run PLADOS next to retraction-based **DRSGD** :cite:p:`chen2021drsgd`
+# (one gossip round, unit consensus step, polar retraction, as in Appendix D.1)
+# and across four communication topologies (Complete, Erdős–Rényi, Ring,
 # Star) on decentralized principal-subspace estimation
 # :math:`f_i(\mathbf{X}) = -\frac{1}{2}\operatorname{tr}(\mathbf{X}^\top\widehat{\mathbf{C}}_i\mathbf{X})`,
 # measuring subspace error with
 # :func:`~spd_learn.functional.grassmann_distance`.
+#
+# This is a small synthetic adaptation of the paper's Figure 2, not a
+# reproduction. The paper uses :math:`r = 5`, 1,000 fixed samples per node,
+# batches of 100 and 60,000 updates; we use :math:`r = 3`, fresh Gaussian batches
+# of 16 and 200 updates, and repeat every run over ten seeds (random start and
+# batches; the population covariance is fixed).
 
 
 def plados_step(x_nodes, grad_euc, w_mat, alpha):
@@ -321,17 +345,24 @@ eig_pop = torch.tensor(
 C_pop = (U_true * eig_pop) @ U_true.mT
 L_pop = torch.linalg.cholesky(C_pop)
 X_opt = U_true[:, :R_S]
-Q_init = spd.orthogonal_polar_factor(torch.randn(P_S, P_S, dtype=dt))
-X0_shared = Q_init[:, :R_S]
+SEEDS = range(10)
 
 
-def run_stochastic_pca(w_mat, use_retraction=False, n_steps=200, alpha0=0.22):
-    gen = torch.Generator().manual_seed(77)
-    xt = X0_shared.unsqueeze(0).repeat(N_NODES, 1, 1)
-    errs = []
-    for k in range(n_steps):
+def shared_start(gen):
+    """Random Stiefel starting point, the same on every node."""
+    q_0 = polar_stiefel(torch.randn((P_S, R_S), generator=gen, dtype=dt))
+    return q_0.unsqueeze(0).repeat(N_NODES, 1, 1)
+
+
+def run_stochastic_pca(seed, w_mat, use_retraction=False, n_steps=200, alpha0=0.22):
+    """Subspace error of the network average, and node distance d(X)."""
+    gen = torch.Generator().manual_seed(seed)
+    xt = shared_start(gen)
+    errs, dists = [], []
+    for k in range(n_steps + 1):
         xb = polar_stiefel(xt.mean(0))
         errs.append(float(spd.grassmann_distance(xb, X_opt).item()))
+        dists.append(float(torch.linalg.norm(xt - xb).item()))
         eps_mb = torch.randn((N_NODES, 16, P_S), generator=gen, dtype=dt)
         z_mb = eps_mb @ L_pop.mT
         g_mb = -((z_mb.mT @ z_mb) / 16.0) @ xt
@@ -339,53 +370,69 @@ def run_stochastic_pca(w_mat, use_retraction=False, n_steps=200, alpha0=0.22):
         if not use_retraction:
             xt = plados_step(xt, g_mb, w_mat, ak)
         else:
-            xt_g = xt.mT @ g_mb
-            s_mb = g_mb - xt @ (0.5 * (xt_g + xt_g.mT))
-            mix = torch.einsum("ij,jpr->ipr", w_mat, xt) - ak * s_mb
-            xt = torch.stack([polar_stiefel(mix[i]) for i in range(N_NODES)])
-    return np.array(errs)
+            # Project gossip and gradient on the tangent space, then retract
+            step = torch.einsum("ij,jpr->ipr", w_mat, xt) - ak * g_mb
+            xt_s = xt.mT @ step
+            step = step - xt @ (0.5 * (xt_s + xt_s.mT))
+            xt = torch.stack([polar_stiefel(xt[i] + step[i]) for i in range(N_NODES)])
+    if use_retraction:
+        assert torch.allclose(xt.mT @ xt, torch.eye(R_S, dtype=dt))
+    return np.array([errs, dists])
 
 
-e_plados = run_stochastic_pca(W_ring, use_retraction=False)
-e_drsgd = run_stochastic_pca(W_ring, use_retraction=True)
-topo_curves = [
-    ("Complete", run_stochastic_pca(W_comp)),
-    ("ER(0.65)", run_stochastic_pca(W_er)),
-    ("8-node Ring", e_plados),
-    ("Star", run_stochastic_pca(W_star)),
+def run_seeds(w_mat, use_retraction=False):
+    return np.stack([run_stochastic_pca(s, w_mat, use_retraction) for s in SEEDS])
+
+
+r_plados = run_seeds(W_ring)
+r_drsgd = run_seeds(W_ring, use_retraction=True)
+topo_runs = [
+    ("Complete", run_seeds(W_comp)),
+    ("ER(0.65)", run_seeds(W_er)),
+    ("8-node Ring", r_plados),
+    ("Star", run_seeds(W_star)),
 ]
-rel_gap = abs(e_plados[-1] - e_drsgd[-1]) / e_drsgd[-1]
-assert rel_gap < 0.05 and max(c[-1] for _, c in topo_curves) < 0.08
 
 ######################################################################
 # .. raw:: html
 #
 #    </details>
 
+print("Median over 10 seeds    subspace error    node distance d(X)")
+for name, res in [("DRSGD, 8-node Ring", r_drsgd)] + [
+    (f"PLADOS, {name}", res) for name, res in topo_runs
+]:
+    err_k, dist_k = np.median(res[:, :, -1], axis=0)
+    print(f"{name:20s}    {err_k:14.4f}    {dist_k:18.4f}")
+rel_gap = np.abs(r_plados[:, 0, -1] / r_drsgd[:, 0, -1] - 1.0)
 print(
-    f"Final Ring Grassmann err — PLADOS: {e_plados[-1]:.4f} vs "
-    f"DRSGD: {e_drsgd[-1]:.4f} (gap {100.0 * rel_gap:.2f}%)\n"
-    f"Topology spread (Complete..Star): "
-    f"{min(c[-1] for _, c in topo_curves):.4f} .. "
-    f"{max(c[-1] for _, c in topo_curves):.4f}"
+    f"PLADOS vs DRSGD relative gap per seed: median "
+    f"{100.0 * np.median(rel_gap):.2f}%, largest {100.0 * rel_gap.max():.0f}%"
 )
 figures.plot_drsgd_and_topologies(
-    np.arange(len(e_plados)), e_plados, e_drsgd, topo_curves
+    np.arange(r_plados.shape[-1]),
+    r_plados[:, 0],
+    r_drsgd[:, 0],
+    [(name, res[:, 0]) for name, res in topo_runs],
 )
 plt.show()
 
 ######################################################################
-# **Figure 2.** Left: On the 8-node Ring with identical mini-batch streams and
+# **Figure 2.** Median over ten seeds; bands in **A** are interquartile ranges.
+# **A**, on the 8-node Ring with identical starts, mini-batch streams and
 # diminishing stepsize :math:`\alpha_k = \alpha_0 / \sqrt{k + 1}`,
-# retraction-free **PLADOS** tracks retraction-based **DRSGD** almost
-# indistinguishably while avoiding :math:`n` polar SVDs at every iteration.
-# Right: Reproducing Figure 2c–d of :cite:t:`li2027plados`, trajectories across
-# Complete, Erdős–Rényi, Ring, and Star graphs collapse onto a single curve.
+# retraction-free **PLADOS** tracks retraction-based **DRSGD** closely, without
+# :math:`n` polar retractions at every iteration. The exception is one seed that
+# is still converging slowly at step 200, where the PLADOS error is ``25%``
+# higher. We do not measure run time here. **B**, the PLADOS error of the *network average*
+# also nearly overlaps, in median, across Complete, Erdős–Rényi, Ring, and Star graphs. The
+# individual nodes do feel the topology: their final distance
+# :math:`d(\mathbf{X})` to consensus, printed above, is larger on sparser graphs.
 #
-# 3. Linear multi-node speedup and non-IID heterogeneity plateaus
-# ---------------------------------------------------------------
+# 3. Multi-node noise averaging and non-IID heterogeneity plateaus
+# ----------------------------------------------------------------
 #
-# Theorem 3.6 and Corollary 3.8 of :cite:t:`li2027plados` establish the unified
+# Theorem 3.7 and Corollary 3.9 of :cite:t:`li2027plados` establish the unified
 # decentralized stochastic convergence rate across :math:`n` nodes with local
 # batch size :math:`b`, gradient variance :math:`\sigma^2`, and cross-node
 # gradient heterogeneity :math:`\xi^2`:
@@ -399,27 +446,36 @@ plt.show()
 #      + \frac{n^2}{K}
 #    \right) .
 #
-# Two directly testable predictions follow from that bound:
+# The rate needs smooth local objectives, bounded gradients, unbiased noise of
+# bounded variance and bounded heterogeneity (Assumptions 2.1–2.3), a start with
+# :math:`d(\mathbf{X}_0) \le R/2`, the horizon-dependent constant stepsize of
+# Eq. (20), and a fixed network or a family with a uniform spectral gap. The
+# linear speedup in :math:`n` appears once the first term dominates.
 #
-# 1. **Linear multi-node variance reduction.** Because independent local
-#    mini-batches average down stochastic noise to :math:`\sigma^2 / (nb)`,
-#    fixing a constant stepsize :math:`\alpha` shrinks the steady-state
-#    squared subspace error :math:`\mathbb{E}[d_{\mathrm{Gr}}^2]`
-#    proportionally to :math:`1 / n` as we scale from :math:`n = 1` to
-#    :math:`n = 16` nodes!
-# 2. **Constant-step heterogeneity residual** :math:`\mathcal{O}(n\alpha^2\xi^2)`
-#    **(Appendix D.4).** Partitioning a fixed global sample pool across
+# Two small experiments illustrate the mechanisms behind the first two terms.
+# They use other error measures, stepsizes and (unbounded) Gaussian samples, so
+# they do not test the rate:
+#
+# 1. **Multi-node variance reduction.** Independent local mini-batches average
+#    stochastic noise down to at most :math:`\sigma^2 / (nb)`. Starting at the
+#    optimum with a constant stepsize :math:`\alpha`, we measure how the
+#    steady-state squared subspace error :math:`\mathbb{E}[d_{\mathrm{Gr}}^2]`
+#    changes as we scale from :math:`n = 1` to :math:`n = 16` nodes. The theorem
+#    bounds the gradient norm, not this error.
+# 2. **Constant-step heterogeneity residual (Appendix D.4).** For exact local
+#    gradients (:math:`\sigma = 0`) and constant :math:`\alpha`, the *average
+#    squared* gradient norm is at most
+#    :math:`C_0 E_0 / (\alpha K) + C_2 n \alpha^2 \xi^2`; the second term does not
+#    vanish with :math:`K`. We partition a fixed global sample pool across
 #    :math:`n = 8` Ring nodes with retained block-skew fraction
-#    :math:`\rho_{\mathrm{het}} \in \{0.0, 0.6, 1.0\}` keeps the global
+#    :math:`\rho_{\mathrm{het}} \in \{0.0, 0.6, 1.0\}`, which keeps the global
 #    empirical objective :math:`\frac{1}{n}\sum_i \mathbf{C}_i = \mathbf{C}_{\mathrm{glob}}`
-#    *identical*, while exact local gradients (:math:`\sigma = 0`) at constant
-#    :math:`\alpha` settle onto nonzero plateaus ordered strictly by
-#    :math:`\rho_{\mathrm{het}}`.
+#    *identical*, and look at the gradient norm that remains.
 #
 # .. raw:: html
 #
 #    <details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
-#    <summary class="sd-summary-title sd-card-header">Python for testing 1/n multi-node variance scaling and non-IID plateaus</summary>
+#    <summary class="sd-summary-title sd-card-header">Python for the multi-node variance and non-IID plateau experiments</summary>
 
 
 def ring_or_avg(n_v):
@@ -432,10 +488,12 @@ def ring_or_avg(n_v):
 
 
 node_counts = [1, 2, 4, 8, 16]
-mse_by_n = []
-for n_cur in node_counts:
+
+
+def tail_error(seed, n_cur):
+    """Squared subspace error at constant step, averaged over the last 140 steps."""
     w_n = ring_or_avg(n_cur)
-    gen_n = torch.Generator().manual_seed(300 + n_cur)
+    gen_n = torch.Generator().manual_seed(1000 * seed + n_cur)
     xt = X_opt.unsqueeze(0).repeat(n_cur, 1, 1)
     tail_sq = []
     for k in range(220):
@@ -447,48 +505,59 @@ for n_cur in node_counts:
             xb = polar_stiefel(xt.mean(0))
             d_gr = float(spd.grassmann_distance(xb, X_opt).item())
             tail_sq.append(d_gr**2)
-    mse_by_n.append(float(np.mean(tail_sq)))
+    return float(np.mean(tail_sq))
 
-speedup_16 = mse_by_n[0] / mse_by_n[-1]
-assert 12.0 < speedup_16 < 21.0
 
-# Non-IID block-skew partitioning (Hsieh et al. / Appendix D.4) on 8-node Ring
-gen_h = torch.Generator().manual_seed(55)
-blocks = []
-for i in range(N_NODES):
-    ev_i = eig_pop.clone()
-    ev_i[i % P_S] *= 5.0
-    l_i = torch.linalg.cholesky((U_true * ev_i) @ U_true.mT)
-    blocks.append(torch.randn((80, P_S), generator=gen_h, dtype=dt) @ l_i.mT)
-pool_all = torch.cat(blocks, dim=0)
-C_glob = (pool_all.mT @ pool_all) / len(pool_all)
+mse_by_n = np.array([[tail_error(s, n) for n in node_counts] for s in SEEDS])
+speedup_16 = mse_by_n[:, 0] / mse_by_n[:, -1]
 
-het_curves = {}
-for rho_h in (0.0, 0.6, 1.0):
-    n_keep = int(80 * rho_h)
-    rem = torch.cat([b[n_keep:] for b in blocks], dim=0)
-    gen_p = torch.Generator().manual_seed(9)
-    rem = rem[torch.randperm(len(rem), generator=gen_p)]
-    n_sh = 80 - n_keep
-    c_nodes = []
+
+def run_heterogeneous(seed, alpha=0.02, n_steps=800):
+    """Global gradient norm for three non-IID splits of one sample pool."""
+    # Block-skew partitioning, after Appendix D.4, on the 8-node Ring
+    gen_h = torch.Generator().manual_seed(seed)
+    x_start = shared_start(gen_h)
+    blocks = []
     for i in range(N_NODES):
-        sh_i = rem[i * n_sh : (i + 1) * n_sh]
-        part = torch.cat([blocks[i][:n_keep], sh_i], dim=0)
-        c_nodes.append((part.mT @ part) / 80.0)
-    c_stack = torch.stack(c_nodes)
-    assert float(torch.linalg.matrix_norm(c_stack.mean(0) - C_glob)) < 1e-13
+        ev_i = eig_pop.clone()
+        ev_i[i % P_S] *= 5.0
+        l_i = torch.linalg.cholesky((U_true * ev_i) @ U_true.mT)
+        z_i = torch.randn((80, P_S), generator=gen_h, dtype=dt)
+        blocks.append(z_i @ l_i.mT)
+    pool_all = torch.cat(blocks, dim=0)
+    C_glob = (pool_all.mT @ pool_all) / len(pool_all)
 
-    xt = X0_shared.unsqueeze(0).repeat(N_NODES, 1, 1)
-    g_hist = []
-    for _ in range(520):
-        xb = polar_stiefel(xt.mean(0))
-        gf = -(C_glob @ xb)
-        rgf = gf - xb @ (0.5 * (xb.mT @ gf + gf.mT @ xb))
-        g_hist.append(float(torch.linalg.matrix_norm(rgf).item()))
-        xt = plados_step(xt, -(c_stack @ xt), W_ring, alpha=0.05)
-    het_curves[rho_h] = np.array(g_hist)
+    curves = []
+    for rho_h in (0.0, 0.6, 1.0):
+        n_keep = int(80 * rho_h)
+        rem = torch.cat([b[n_keep:] for b in blocks], dim=0)
+        rem = rem[torch.randperm(len(rem), generator=gen_h)]
+        n_sh = 80 - n_keep
+        c_nodes = []
+        for i in range(N_NODES):
+            sh_i = rem[i * n_sh : (i + 1) * n_sh]
+            part = torch.cat([blocks[i][:n_keep], sh_i], dim=0)
+            c_nodes.append((part.mT @ part) / 80.0)
+        c_stack = torch.stack(c_nodes)
+        assert float(torch.linalg.matrix_norm(c_stack.mean(0) - C_glob)) < 1e-12
 
-assert het_curves[0.0][-1] < het_curves[0.6][-1] < het_curves[1.0][-1]
+        xt = x_start
+        g_hist = []
+        for _ in range(n_steps):
+            xb = polar_stiefel(xt.mean(0))
+            gf = -(C_glob @ xb)
+            rgf = gf - xb @ (0.5 * (xb.mT @ gf + gf.mT @ xb))
+            g_hist.append(float(torch.linalg.matrix_norm(rgf).item()))
+            xt = plados_step(xt, -(c_stack @ xt), W_ring, alpha=alpha)
+        curves.append(g_hist)
+    return np.array(curves)
+
+
+het_runs = np.stack([run_heterogeneous(s) for s in SEEDS])
+# Settled plateaus: larger steps (e.g. 0.03) leave one seed oscillating
+assert np.ptp(het_runs[:, :, -100:], axis=-1).max() < 1e-5
+plateau = np.median(het_runs[:, :, -1], axis=0)
+n_ordered = int((np.diff(het_runs[:, :, -1], axis=1) > 0).all(axis=1).sum())
 
 ######################################################################
 # .. raw:: html
@@ -496,35 +565,39 @@ assert het_curves[0.0][-1] < het_curves[0.6][-1] < het_curves[1.0][-1]
 #    </details>
 
 print(
-    f"1 -> 16 nodes variance reduction: {speedup_16:.1f}x (ideal = 16.0x)\n"
-    f"Non-IID grad plateaus (ρ=0 / 0.6 / 1.0): "
-    f"{het_curves[0.0][-1]:.2e} / {het_curves[0.6][-1]:.2e} / "
-    f"{het_curves[1.0][-1]:.2e}"
+    f"1 -> 16 nodes error reduction: median {np.median(speedup_16):.1f}x, "
+    f"range {speedup_16.min():.1f}-{speedup_16.max():.1f}x over 10 seeds\n"
+    f"Median non-IID grad plateaus (ρ=0 / 0.6 / 1.0): "
+    f"{plateau[0]:.2e} / {plateau[1]:.2e} / {plateau[2]:.2e}\n"
+    f"Plateaus increase with ρ in {n_ordered} of {len(SEEDS)} seeds"
 )
 figures.plot_speedup_and_heterogeneity(
-    node_counts, mse_by_n, np.arange(520), het_curves
+    node_counts, mse_by_n, np.arange(het_runs.shape[-1]), het_runs
 )
 plt.show()
 
 ######################################################################
-# **Figure 3.** Left: Scaling from :math:`n = 1` to :math:`n = 16` nodes cuts
-# steady-state squared Grassmann error by ``~16×``, matching the ideal
-# :math:`1 / n` linear variance-reduction slope. Right: Under identical global
-# covariance :math:`\mathbf{C}_{\mathrm{glob}}` and constant stepsize
-# (:math:`\sigma = 0`), IID nodes (:math:`\rho_{\mathrm{het}} = 0`) continue
-# decaying while skewed local partitions (:math:`\rho_{\mathrm{het}} = 0.6, 1.0`)
-# plateau at the :math:`\mathcal{O}(n\alpha^2\xi^2)` neighborhood predicted by
-# Appendix D.4.
+# **Figure 3.** Medians over ten seeds; bands are interquartile ranges. **A**,
+# scaling from :math:`n = 1` to :math:`n = 16` nodes cuts the steady-state squared
+# Grassmann error by a median of ``15.7×`` (range ``15.0–18.1×``), close to the
+# :math:`1 / n` reference. **B**, under identical global covariance
+# :math:`\mathbf{C}_{\mathrm{glob}}` and constant stepsize (:math:`\sigma = 0`),
+# every split settles on a nonzero plateau, higher for more skewed partitions in
+# all ten seeds. The random split (:math:`\rho_{\mathrm{het}} = 0`) does not
+# decay to zero either: finite random shares still give the nodes different
+# covariances. This is consistent with the residual term of Appendix D.4, but
+# does not measure its :math:`\mathcal{O}(n\alpha^2\xi^2)` scaling.
 #
 # 4. What the authors measured on 60k MNIST PCA and Matrix Completion
 # -------------------------------------------------------------------
 #
-# Across multi-core MPI scalability and robustness benchmarks—**Synthetic PCA**
+# Across scalability (multi-core MPI) and robustness benchmarks—**Synthetic PCA**
 # (:math:`p = 100, r = 5, M = 60{,}000`), **60,000-image MNIST PCA**
 # (:math:`p = 784, r = 5` across :math:`n \in \{8, 16, 32\}` Ring MPI workers),
-# **label-skewed MNIST heterogeneity** (:math:`\rho \in [0, 1]`, 15,000 updates),
+# **label-skewed MNIST heterogeneity** (50,000 images, :math:`\rho \in [0, 1]`,
+# 15,000 updates),
 # and **Decentralized Low-Rank Matrix Completion** (:math:`p = 100, m = 12{,}000, r = 5`,
-# 20% observed entries)—Li and Hu report:
+# each entry observed with probability 0.2)—Li and Hu report:
 #
 # .. list-table:: Summary of decentralized Stiefel benchmarks (:cite:t:`li2027plados`)
 #    :header-rows: 1
@@ -537,29 +610,33 @@ plt.show()
 #    * - Synthetic PCA (p=10, r=5)
 #      - ER / Star / Complete (n=8)
 #      - γ = 1/3 (fixed)
-#      - None (GEMM only)
-#      - Faster wall-clock than DRSGD; overlapping curves across 5 graphs
+#      - None
+#      - Errors comparable to DRSGD in less wall-clock time on ER(0.6);
+#        nearly overlapping curves across 5 graphs
 #    * - MNIST PCA (p=784, M=60k)
 #      - MPI Ring (n = 8, 16, 32)
 #      - γ = 1/3 (fixed)
-#      - None (GEMM only)
+#      - None
 #      - Near-linear wall-clock speedup (:math:`d_s \le 0.01`)
 #    * - Matrix Completion (100×12k)
 #      - MPI Ring (n = 8, 16, 32)
 #      - γ = 1/3 (fixed)
-#      - None (GEMM only)
+#      - None (the gradient still solves small least-squares problems)
 #      - Near-linear speedup to :math:`\|\operatorname{grad} f(\bar{\mathbf{X}})\|_F \le 10^{-3}`
 #    * - Non-IID MNIST PCA (p=784)
 #      - 8-node Ring (ρ ∈ [0, 1])
 #      - γ = 1/3 (fixed)
-#      - None (GEMM only)
-#      - Exact :math:`\mathcal{O}(n\alpha^2\xi^2)` plateau ordering across 6 skew levels
+#      - None
+#      - Larger skew *generally* leaves larger nonzero plateaus (6 skew levels)
 #
 # For federated and multi-site neuroimaging pipelines in ``spd_learn``, PLADOS
-# offers a direct recipe: every hospital or edge device can update its local
-# orthonormal :class:`~spd_learn.modules.BiMap` spatial filter via
-# ``plados_step`` with fixed :math:`\gamma = 1/3`—no central server, no penalty
-# hyperparameter sweep, and no per-round SVD/QR factorizations.
+# suggests a recipe: every hospital or edge device updates its local
+# :class:`~spd_learn.modules.BiMap` spatial filter via ``plados_step`` with fixed
+# :math:`\gamma = 1/3`—no central server, no penalty hyperparameter sweep, and no
+# per-round SVD/QR factorizations. The stepsize still needs tuning. PLADOS
+# iterates are only *approximately* orthonormal, so they need
+# ``BiMap(..., parametrized=False)``: the default layer re-orthogonalizes its
+# weight. We have not tested this on EEG data.
 #
 # .. seealso::
 #
