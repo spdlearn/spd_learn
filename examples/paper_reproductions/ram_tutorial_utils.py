@@ -140,7 +140,7 @@ def curvature_energy_explorer(frames):
            style="padding:8px 10px;border-radius:6px;background:#F9FAFB;
                   font-family:ui-monospace,monospace;font-size:11.5px;">
         <div>S⁶³ center: <strong data-st style="color:{SPD_ORANGE};">{f0["st"]}</strong></div>
-        <div>S⁶³ Hess coeff (1 − 62/3β): <strong data-hs>{f0["hs"]}</strong></div>
+        <div>S⁶³ Hess coeff (1 − 62/3β)/(1 + ε): <strong data-hs>{f0["hs"]}</strong></div>
         <div>S⁶³ min radius: <strong data-rs>{f0["rs"]}</strong></div>
         <div>SPD(128) center: <strong style="color:{SPD_BLUE};">Stable (r = 0.00h)</strong></div>
       </div>"""
@@ -165,7 +165,8 @@ def curvature_energy_explorer(frames):
         uid,
         "Interactive Ricci Threshold Explorer: S⁶³ Erasure vs. SPD(128) Reinforcement",
         "Sweep β across β* = 62/3 ≈ 20.7: below β*, S⁶³ E_vc flips its memory center "
-        "unstable (orange dot moves off-center), while SPD(128) stays reinforced at r = 0.",
+        "unstable (orange dot moves off-center); at β* the center is degenerate. "
+        "SPD(128) stays stable at r = 0.",
         svg,
         controls,
         script,
@@ -255,12 +256,11 @@ def plot_emergence_and_denoising(
         ylim=(-0.03, max(err_eu) * 1.24),
     )
     ax2.legend(loc="upper left", frameon=False, fontsize=8.0)
-    style_axes(ax1, grid_axis="both")
-    style_axes(ax2, grid_axis="y")
+    style_axes((ax1, ax2), grid_axis="y", panel_letters="AB")
 
 
 def plot_eeg_retrieval(durs, rec_dur, kappas, rec_kap):
-    """Plot paired EEG covariance singleton-basin recall across duration & channel κ."""
+    """Plot mean singleton-basin recall and its range over seeds (axis 0)."""
     _, (ax1, ax2) = plt.subplots(
         1, 2, figsize=(8.6, 3.5), sharey=True, layout="constrained"
     )
@@ -270,10 +270,12 @@ def plot_eeg_retrieval(durs, rec_dur, kappas, rec_kap):
         ("Native Frobenius", "eu", SPD_ORANGE, "^:"),
     )
     for lb, key, col, fmt in specs:
-        ax1.plot(durs, rec_dur[key], fmt, color=col, lw=2.2, ms=6.2, label=lb)
-        ax2.semilogx(kappas, rec_kap[key], fmt, color=col, lw=2.2, ms=6.2, label=lb)
+        for ax, xs, rec in ((ax1, durs, rec_dur[key]), (ax2, kappas, rec_kap[key])):
+            ax.fill_between(xs, rec.min(0), rec.max(0), color=col, alpha=0.13, lw=0)
+            ax.plot(xs, rec.mean(0), fmt, color=col, lw=2.2, ms=6.2, label=lb)
+    ax2.set_xscale("log")
     ax1.set(
-        title="Partial-window EEG query recall",
+        title="Partial-window recall (synthetic)",
         xlabel="Query duration (seconds of 4 s trial)",
         ylabel="Target singleton-basin recall",
         xticks=durs,
@@ -284,4 +286,4 @@ def plot_eeg_retrieval(durs, rec_dur, kappas, rec_kap):
         title="2 s query under channel mixing C ↦ ACAᵀ",
         xlabel="Channel transform condition number κ(A)",
     )
-    style_axes((ax1, ax2), grid_axis="y")
+    style_axes((ax1, ax2), grid_axis="y", panel_letters="AB")

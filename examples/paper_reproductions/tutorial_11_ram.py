@@ -4,8 +4,8 @@
 r"""
 .. _tutorial-ram:
 
-Riemannian Associative Memory: Curvature, Emergent Modes, and EEG Recall
-========================================================================
+Riemannian Associative Memory: Curvature, Emergent Modes, and Covariance Recall
+===============================================================================
 
 Suppose you store 48 spatial covariance matrices from 4-second EEG trials—or
 concept embeddings on a sphere or hyperbolic manifold—and later observe only a
@@ -28,7 +28,8 @@ prove that **curvature is a design variable for associative memory**
 isolated stored memory into a hollow off-center shell, negative curvature on
 the **AIRM SPD cone** *reinforces* it, flat-weight Riemannian mean shift gives
 **exact one-step recall** inside singleton basins, and overlapping supports
-create up to :math:`2^N - 1` emergent Fréchet-mean memories.
+hold up to :math:`2^N - 1` memories: the :math:`N` stored ones plus
+:math:`2^N - N - 1` emergent Fréchet means.
 
 .. card::
    :class-card: sd-border-1 sd-shadow-sm sd-mb-4
@@ -47,7 +48,7 @@ create up to :math:`2^N - 1` emergent Fréchet-mean memories.
    :func:`~spd_learn.functional.exp_map_airm`
 
 .. meta::
-   :description: Work through Balasubramanian and Shi's ICLR 2027 Intrinsic Associative Memory on Riemannian Manifolds paper in PyTorch with SPD Learn: Ricci stability thresholds, one-step mean-shift recall, 2^N-1 emergent SPD modes, and EEG covariance retrieval.
+   :description: Work through Balasubramanian and Shi's ICLR 2027 Intrinsic Associative Memory on Riemannian Manifolds paper in PyTorch with SPD Learn: Ricci stability thresholds, one-step mean-shift recall, 2^N-1 SPD subset modes, and retrieval of synthetic EEG-like covariances.
 
 .. dropdown:: Run the walkthrough on your computer
 
@@ -83,7 +84,8 @@ energies (:math:`\epsilon > 0`):
      \epsilon + \sum_{i=1}^N a_i(x)\bigl(1 - \beta q_i(x)\bigr)_+
    \right] .
 
-Near any isolated pattern :math:`\xi_i` (:math:`d(\xi_i, \xi_j) > h`), normal
+Near any isolated pattern :math:`\xi_i` (:math:`d(\xi_i, \xi_j) > h` for all
+:math:`j \ne i`, with :math:`h` below the injectivity radius), normal
 coordinates expand volume as
 :math:`\theta_{\xi_i}(\exp_{\xi_i} v) = 1 - \frac{1}{6}\operatorname{Ric}_{\xi_i}(v, v) + \mathcal{O}(\|v\|^3)`.
 The vanishing linear term leaves :math:`\xi_i` stationary for *both* energies,
@@ -101,17 +103,22 @@ Two opposite geometric behaviors emerge immediately:
 - **Positive curvature can erase memories.** On the unit sphere
   :math:`\mathbb{S}^m`, :math:`\operatorname{Ric} = (m - 1)g` and
   :math:`a_i(r) = (r / \sin r)^{m - 1} > 1` grows outward. Whenever
-  :math:`\beta \le \beta^\star = (m - 1)/3` (on :math:`\mathbb{S}^{63}`,
+  :math:`\beta < \beta^\star = (m - 1)/3` (on :math:`\mathbb{S}^{63}`,
   :math:`\beta^\star = 62/3 \approx 20.67`), :math:`\xi_i` flips from a local
   minimum into a local *maximum*, pushing trajectories onto an off-center
-  shell!
+  shell! At :math:`\beta = \beta^\star` the Hessian vanishes: the center is
+  degenerate, so it does not count as a memory either, but it is not erased.
 - **Negative curvature on the SPD cone reinforces memories.** On
   :math:`(\mathcal{S}_{++}^d, \mathrm{AIRM})`, sectional and Ricci curvatures
-  are nonpositive: along a tangent ray with eigenvalues
-  :math:`(\lambda_1, \dots, \lambda_d)`,
-  :math:`\theta_P(\operatorname{Exp}_P V) = \prod_{j < k} \frac{\sinh(|\lambda_j - \lambda_k|/2)}{|\lambda_j - \lambda_k|/2} \ge 1`,
-  so :math:`a_i(X) \le 1` decays away from :math:`P` and *deepens* the memory
-  well at every bandwidth :math:`\beta > 0`.
+  are nonpositive. Let :math:`(\lambda_1, \dots, \lambda_d)` be the eigenvalues
+  of the whitened tangent :math:`P^{-1/2} V P^{-1/2}`. Then
+  :math:`\theta_P(\operatorname{Exp}_P V) = \prod_{j < k} \frac{\sinh(|\lambda_j - \lambda_k|/2)}{|\lambda_j - \lambda_k|/2} \ge 1`
+  (a factor is :math:`1` when two eigenvalues coincide), so
+  :math:`a_i(X) \le 1` and the memory stays stable at every bandwidth
+  :math:`\beta > 0`. The well gets strictly steeper in every direction except
+  the scaling direction :math:`V \propto P`, which is flat. This product
+  formula is a standard one that we add here; the paper only uses the sign of
+  the Ricci curvature.
 """
 
 # sphinx_gallery_thumbnail_number = 1
@@ -153,7 +160,9 @@ def radial_shifts(beta_val, m_sph=63, d_spd=128):
 
 u_g, dg_10, dsph_10, dspd_10 = radial_shifts(10.0)
 u_shell = float(u_g[int(np.argmin(dsph_10))])
-assert u_shell > 0.55 and float(dspd_10[120] - dg_10[120]) > 0.03
+# Theorem 2 below β*: the S^63 minimum leaves the center, SPD(128) keeps it
+assert u_shell > u_g[0] and np.argmin(dspd_10) == 0
+assert np.all(dspd_10 >= dg_10)
 print(
     f"β = 10 (< β* = 20.67): S⁶³ E_vc min shifts to r = {u_shell:.2f}h | "
     f"SPD(128) min stays at r = 0.00h"
@@ -166,9 +175,12 @@ plt.show()
 # curvature on :math:`\mathbb{S}^{63}` (:math:`\operatorname{Ric} = +62`) turns
 # the stored memory center (:math:`r = 0`) into a local maximum of
 # :math:`E_{\mathrm{vc}}` (orange) with an off-center erasure shell at
-# :math:`r = 0.72h`. On 128-channel :math:`\mathrm{SPD}(128)`
-# (:math:`\operatorname{Ric} = -32`, blue), negative curvature visibly steepens
-# the basin above :math:`E_{\mathrm{geo}}` (dashed grey).
+# :math:`r = 0.72h`. On :math:`\mathrm{SPD}(128)` (blue), along a unit traceless
+# direction where :math:`\operatorname{Ric} = -32`, negative curvature visibly
+# steepens the basin above :math:`E_{\mathrm{geo}}` (dashed grey). We use
+# :math:`\epsilon = 0.01`, while the paper's own Figure 1 shows only the sphere
+# with :math:`\epsilon = 1`; :math:`\epsilon` rescales the energies but moves
+# neither the threshold nor the shell.
 #
 # .. raw:: html
 #
@@ -176,13 +188,18 @@ plt.show()
 #    <summary class="sd-summary-title sd-card-header">Python for the interactive Ricci-threshold slider</summary>
 
 slider_frames = []
-for b_val in np.linspace(6.0, 30.0, 17):
+B_STAR = 62.0 / 3.0
+for b_val in np.sort(np.append(np.linspace(6.0, 30.0, 17), B_STAR)):
     bf = float(b_val)
     ug, d_g, d_s, d_p = radial_shifts(bf)
     idx_m = int(np.argmin(d_s))
     su = 0.0 if idx_m == 0 else float(ug[idx_m])
-    hess_c = 1.0 - 62.0 / (3.0 * bf)
-    st = "Erased (shell)" if hess_c <= 0.0 else "Stable minimum"
+    hess_c = (1.0 - B_STAR / bf) / (1.0 + EPS)
+    if bf == B_STAR:
+        st = "Degenerate (Hess = 0)"
+    else:
+        st = "Erased (shell)" if bf < B_STAR else "Stable minimum"
+    assert (su > 0.0) == (bf < B_STAR)
     slider_frames.append(
         dict(
             u=np.round(ug[::3], 3).tolist(),
@@ -223,32 +240,49 @@ figures.curvature_energy_explorer(slider_frames)
 #    \quad
 #    T_t(\mathbf{X}) = \operatorname{Exp}_{\mathbf{X}}\bigl(t\,\mathbf{V}(\mathbf{X})\bigr) .
 #
-# Three memory guarantees follow directly from that 3-operation rule:
+# Three memory properties follow from that 3-operation rule:
 #
 # 1. **Exact one-step singleton recall (Theorem 1).** Whenever only one memory
 #    falls inside radius :math:`h` (:math:`A(\mathbf{X}) = \{i\}`), a full step
 #    :math:`t = 1` lands *exactly* on the target in a single iteration:
 #    :math:`T_1(\mathbf{X}) = \operatorname{Exp}_{\mathbf{X}}(\operatorname{Log}_{\mathbf{X}}\boldsymbol{\Xi}_i) = \boldsymbol{\Xi}_i`.
-# 2. **Emergent subset memories (Theorems 4–5).** When :math:`|A(\mathbf{X})| \ge 2`,
+# 2. **Emergent subset memories (Theorems 3–4).** When :math:`|A(\mathbf{X})| \ge 2`,
 #    fixed points satisfy the Karcher/Fréchet balance equation
-#    :math:`\sum_{i \in A} \operatorname{Log}_{\mathbf{X}}(\boldsymbol{\Xi}_i) = \mathbf{0}`.
-#    Mapping a regular :math:`N`-simplex from :math:`T_{\mathbf{I}}\mathcal{S}_{++}^d`
-#    via :func:`~spd_learn.functional.exp_map_airm` realizes **all**
+#    :math:`\sum_{i \in A} \operatorname{Log}_{\mathbf{X}}(\boldsymbol{\Xi}_i) = \mathbf{0}`
+#    (Eq. 18, for :math:`E_{\mathrm{geo}}`; :math:`E_{\mathrm{vc}}` adds a
+#    volume force, Eq. 19). When the supports are strongly convex, each subset
+#    :math:`A` gives at most one memory, and only if exactly the patterns in
+#    :math:`A` are active there. Mapping a regular :math:`N`-simplex from
+#    :math:`T_{\mathbf{I}}\mathcal{S}_{++}^d` via
+#    :func:`~spd_learn.functional.exp_map_airm` realizes **all**
 #    :math:`2^N - 1` nonempty subset memories simultaneously (:math:`N` stored
-#    originals plus :math:`2^N - N - 1` novel emergent modes!). By contrast,
-#    random banks at the all-pattern storage threshold :math:`N^2 q_h \to 2\lambda`
-#    produce only :math:`\operatorname{Poisson}\bigl((2^m - 1)\lambda\bigr)`
-#    emergent pair midpoints—bounded even as :math:`N \to \infty`.
-# 3. **Intrinsic vs. ambient denoising under asymmetric noise (Appendix B.4).**
-#    When stored noisy trials sit asymmetrically along a geodesic
+#    originals plus :math:`2^N - N - 1` novel emergent modes!), for
+#    :math:`2 \le N \le m + 1` on an :math:`m`-dimensional manifold and
+#    :math:`h \le c_\tau / \sqrt{N}`. By contrast, take independent patterns from
+#    a continuous density on a fixed manifold, with :math:`h \to 0` at the
+#    all-pattern storage threshold :math:`N^2 q_h \to 2\lambda`
+#    (:math:`q_h` is the probability that two patterns are closer than
+#    :math:`h`). Given that every original is retained, the number of emergent
+#    modes at least :math:`\tau h` away from the originals converges to
+#    :math:`\operatorname{Poisson}\bigl((2^m - 1)\lambda\bigr)` for
+#    :math:`\tau \le 1/2` (Eq. 22)—it stays bounded in probability even as
+#    :math:`N \to \infty`.
+# 3. **Intrinsic vs. ambient centers under asymmetric noise (after Appendix B.4).**
+#    When stored trials sit asymmetrically along a geodesic
 #    (:math:`16` trials at :math:`+a\mathbf{V}` and :math:`10` trials at
-#    :math:`-1.6a\mathbf{V}`, so :math:`16a - 16a = 0`), intrinsic mean shift
-#    recovers the exact Fréchet center while ambient Euclidean averaging drifts
-#    severely as :math:`a` grows.
+#    :math:`-1.6a\mathbf{V}`, so :math:`16a - 16a = 0`), the intrinsic mean is
+#    the center by construction, while the ambient Euclidean average moves away
+#    from it as :math:`a` grows. The paper runs this on :math:`\mathbb{S}^2` and
+#    :math:`\mathrm{SO}(3)` with tangent jitter; we adapt it to
+#    :math:`\mathrm{SPD}(3)` without jitter, so exact recovery is expected here.
+#
+# The helper below repeats Algorithm 1 with a fixed step. The paper proves local
+# convergence near a memory for small enough steps, not convergence from any
+# start, so we check the balance equation at each mode we report.
 
 
 def mean_shift_spd(X, bank, h_rad, step=1.0, n_iter=30):
-    """Run flat-weight AIRM Riemannian mean shift (Algorithm 1)."""
+    """Iterate flat-weight AIRM Riemannian mean shift (Algorithm 1)."""
     cur = X.clone()
     for _ in range(n_iter):
         d = spd.airm_distance(cur.unsqueeze(0).expand_as(bank), bank)
@@ -257,13 +291,15 @@ def mean_shift_spd(X, bank, h_rad, step=1.0, n_iter=30):
             break
         k_act = int(act.sum())
         v = spd.log_map_airm(cur.expand(k_act, -1, -1), bank[act]).mean(0)
-        if float(torch.linalg.matrix_norm(v)) < 1e-12:
+        prev, cur = cur, spd.exp_map_airm(cur, step * v)
+        # AIRM step length: unlike ||v||_F, it ignores the units of X
+        if float(spd.airm_distance(prev, cur)) < 1e-12:
             break
-        cur = spd.exp_map_airm(cur, step * v)
     return cur
 
 
-# Construct a 3-pattern simplex on SPD(2) realizing all 2^3 - 1 = 7 modes
+# Construct a 3-pattern simplex on SPD(2) realizing all 2^3 - 1 = 7 modes.
+# The proof of Theorem 4 uses radius sqrt(2/3) h = 0.82 h; 0.72 h also works.
 I2 = torch.eye(2, dtype=dt)
 U1 = torch.tensor([[1.0, 0.0], [0.0, -1.0]], dtype=dt) / np.sqrt(2.0)
 U2 = torch.tensor([[0.0, 1.0], [1.0, 0.0]], dtype=dt) / np.sqrt(2.0)
@@ -278,7 +314,12 @@ q_one = spd.exp_map_airm(bank_s[0], 0.18 * H_EM * U1)
 err_1step = spd.airm_distance(
     mean_shift_spd(q_one, bank_s, H_EM, n_iter=1), bank_s[0]
 ).item()
-assert err_1step < 1e-13
+# The same recall holds after a change of units (volts to microvolts squared)
+err_units = spd.airm_distance(
+    mean_shift_spd(1e-12 * q_one, 1e-12 * bank_s, H_EM, n_iter=1),
+    1e-12 * bank_s[0],
+).item()
+assert max(err_1step, err_units) < 1e-12
 
 ######################################################################
 # .. raw:: html
@@ -301,6 +342,9 @@ for mask in range(1, 8):
     d_mode = spd.airm_distance(mode.expand_as(bank_s), bank_s)
     act = torch.where(d_mode < H_EM)[0].tolist()
     assert act == idx
+    # Balance equation: one more full step must not move the mode
+    nxt = mean_shift_spd(mode, bank_s, H_EM, n_iter=1)
+    assert spd.airm_distance(mode, nxt).item() < 1e-10
     xy = chart_xy(mode)
     if len(idx) == 1:
         orig_xy.append(xy)
@@ -310,7 +354,7 @@ for mask in range(1, 8):
         tri_xy = xy
 orig_xy, pair_xy = np.array(orig_xy), np.array(pair_xy)
 
-# Trace 9 blind queries in the tangent plane to show attraction basins
+# Trace 18 blind queries (9 angles, 2 radii) in the tangent plane to show attraction basins
 paths_xy = []
 for ang_q in np.linspace(0.15, 2.0 * np.pi - 0.25, 9):
     for rad_q in (0.20, 0.52):
@@ -342,7 +386,7 @@ for a_sp in spreads:
     m_ai = mean_shift_spd(q_pt, b_asym, 2.6 * a_sp + 0.3, n_iter=30)
     err_ai.append(spd.airm_distance(C_true, m_ai).item())
     err_eu.append(spd.airm_distance(C_true, b_asym.mean(0)).item())
-assert max(err_ai) < 1e-12 and err_eu[-1] > 0.45
+assert max(err_ai) < 1e-12
 
 ######################################################################
 # .. raw:: html
@@ -360,19 +404,26 @@ figures.plot_emergence_and_denoising(
 plt.show()
 
 ######################################################################
-# **Figure 2.** Left: Placing :math:`N = 3` SPD matrices at radius
+# **Figure 2.** **A.** Placing :math:`N = 3` SPD matrices at radius
 # :math:`0.72h` around :math:`\mathbf{I}_2` keeps all 3 originals isolated
 # (blue stars) while their pairwise and triple support intersections create 3
 # pairwise geodesic-midpoint memories (orange circles) and 1 triple Karcher
-# memory (green square), totaling :math:`2^3 - 1 = 7` attractors. Right: Under
-# zero-mean asymmetric tangent offsets (:math:`16(+a\mathbf{V}) + 10(-1.6a\mathbf{V}) = \mathbf{0}`),
-# intrinsic AIRM mean shift recovers the exact Fréchet center
-# (:math:`< 10^{-15}`) while ambient Euclidean averaging drifts to ``0.570``.
+# memory (green square), totaling :math:`2^3 - 1 = 7` attractors, 4 of them new.
+# **B.** Under balanced asymmetric tangent offsets
+# (:math:`16(+a\mathbf{V}) + 10(-1.6a\mathbf{V}) = \mathbf{0}`), intrinsic AIRM
+# mean shift returns the Fréchet center up to round-off (below
+# :math:`10^{-12}`), while the ambient Euclidean average sits ``0.570`` away at
+# :math:`a = 1.1`. The center is *defined* as the intrinsic mean, so this panel
+# shows how far apart the two means are; it does not show that one of them
+# resists noise better. With jitter and held-out queries, the paper reports
+# median errors at :math:`a = 0.9` of 0.010 (:math:`E_{\mathrm{geo}}`) against
+# 0.229 (projected Euclidean) on :math:`\mathbb{S}^2`, and 0.0067 against 0.230
+# on :math:`\mathrm{SO}(3)`.
 #
-# 3. Paired EEG covariance-state storage and retrieval (Appendix E)
-# -----------------------------------------------------------------
+# 3. Synthetic covariance-state storage and retrieval (after Appendix F)
+# ----------------------------------------------------------------------
 #
-# In Appendix E, Balasubramanian and Shi test content-addressable storage on
+# In Appendix F, Balasubramanian and Shi test content-addressable storage on
 # **spatial EEG covariance states** (:cite:t:`barachant2012multiclass`): full
 # 4-second trial covariances (trace-shrunk with :math:`\rho = 0.05` and
 # normalized to unit determinant) form the stored memory bank, while 1 s, 2 s,
@@ -386,41 +437,45 @@ plt.show()
 # is **guaranteed** by Theorem 1 to recall :math:`\boldsymbol{\Xi}_{i^\star}`
 # in a single Riemannian mean-shift step!
 #
-# Let us run this exact protocol on :math:`N = 48` multichannel trials
-# (:math:`d = 8` sensors with a realistic 50:1 leadfield eigenvalue spectrum),
-# comparing **Intrinsic AIRM** against **Native Log-Euclidean** and **Native
-# Frobenius** support balls across both query duration (1 s, 2 s, 3 s) and
-# common unit-determinant channel reparameterizations
-# :math:`\mathbf{C} \mapsto \mathbf{A}\mathbf{C}\mathbf{A}^\top` with condition
-# number :math:`\kappa(\mathbf{A}) \in [1, 100]`.
+# Let us run this calibration on **synthetic Gaussian signals, not on EEG**:
+# :math:`N = 48` trials of :math:`d = 8` channels with 30 independent samples
+# per second. All trials share a background covariance with a 50:1 eigenvalue
+# spectrum, and each one adds a small random deviation. Our queries are the
+# first 1 s, 2 s, or 3 s of each trial, while the paper uses 96 stored trials
+# and four windows per duration for 32 fixed targets. We compare **Intrinsic
+# AIRM** against **Native Log-Euclidean** and **Native Frobenius** support
+# balls, each with its own calibrated radius, across query duration and common
+# channel reparameterizations
+# :math:`\mathbf{C} \mapsto \mathbf{A}\mathbf{C}\mathbf{A}^\top` with
+# :math:`|\det \mathbf{A}| = 1` and condition number
+# :math:`\kappa(\mathbf{A}) \in [1, 100]`. Everything is repeated over the ten
+# seeds 0–9, fixed in advance.
 #
 # .. raw:: html
 #
 #    <details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
-#    <summary class="sd-summary-title sd-card-header">Python for paired EEG partial-window and channel-mixing retrieval</summary>
+#    <summary class="sd-summary-title sd-card-header">Python for synthetic partial-window and channel-mixing retrieval</summary>
 
-rng = np.random.default_rng(31)
 N_TR, D_CH, T_FULL = 48, 8, 120
-Qb, _ = np.linalg.qr(rng.standard_normal((D_CH, D_CH)))
-L_bg = Qb @ np.diag(np.geomspace(10.0, 0.20, D_CH))
 
 
 def shrink_unit_det(sig):
-    sig = sig - sig.mean(axis=1, keepdims=True)
-    cov = (sig @ sig.T) / (sig.shape[1] - 1)
-    cov = 0.95 * cov + 0.05 * (np.trace(cov) / D_CH) * np.eye(D_CH)
-    return torch.tensor(cov / (np.linalg.det(cov) ** (1.0 / D_CH)), dtype=dt)
+    cov = spd.sample_covariance(torch.tensor(sig, dtype=dt))
+    cov = spd.shrinkage_covariance(cov, 0.05, D_CH)
+    return cov / torch.linalg.det(cov) ** (1.0 / D_CH)
 
 
-raw_trials, full_covs = [], []
-for _ in range(N_TR):
-    U_tr = rng.standard_normal((D_CH, D_CH)) * 0.096
-    ev, vc = np.linalg.eigh(0.5 * (U_tr + U_tr.T))
-    M_tr = L_bg @ (vc @ np.diag(np.exp(ev)) @ vc.T)
-    sig = M_tr @ rng.standard_normal((D_CH, T_FULL))
-    raw_trials.append(sig)
-    full_covs.append(shrink_unit_det(sig))
-bank_eeg = torch.stack(full_covs)
+def simulate_trials(rng, spectrum):
+    """Draw Gaussian trials around a background with a given λmax / λmin."""
+    Qb, _ = np.linalg.qr(rng.standard_normal((D_CH, D_CH)))
+    L_bg = Qb @ np.diag(np.sqrt(np.geomspace(spectrum, 1.0, D_CH)))
+    raw_trials = []
+    for _ in range(N_TR):
+        U_tr = rng.standard_normal((D_CH, D_CH)) * 0.096
+        ev, vc = np.linalg.eigh(0.5 * (U_tr + U_tr.T))
+        M_tr = L_bg @ (vc @ np.diag(np.exp(ev)) @ vc.T)
+        raw_trials.append(M_tr @ rng.standard_normal((D_CH, T_FULL)))
+    return raw_trials
 
 
 def singleton_recall(bank_t, queries_t, dist_fn, keep=0.95):
@@ -429,8 +484,11 @@ def singleton_recall(bank_t, queries_t, dist_fn, keep=0.95):
     for i in range(n_b):
         d_bb[i] = dist_fn(bank_t[i].expand_as(bank_t), bank_t)
         d_bb[i, i] = 1e9
-    q_nn = torch.quantile(d_bb.min(1).values, 1.0 - keep)
-    h_cal = float(q_nn.item()) * 0.999
+    # Largest radius that leaves at least ceil(keep * n_b) memories isolated
+    d_nn = d_bb.min(1).values
+    n_keep = int(np.ceil(keep * n_b))
+    h_cal = float(d_nn.sort().values[n_b - n_keep]) * (1.0 - 1e-9)
+    assert int((d_nn > h_cal).sum()) >= n_keep
     hits = 0
     for i in range(n_b):
         d_qb = dist_fn(queries_t[i].expand_as(bank_t), bank_t)
@@ -449,65 +507,95 @@ metrics = (
     ("eu", frob_dist),
 )
 durs = [1.0, 2.0, 3.0]
-rec_dur = {k: [] for k, _ in metrics}
-for sec in durs:
-    n_sub = int(T_FULL * (sec / 4.0))
-    qs = torch.stack([shrink_unit_det(s[:, :n_sub]) for s in raw_trials])
-    for key, fn in metrics:
-        rec_dur[key].append(singleton_recall(bank_eeg, qs, fn))
-
-n_half = T_FULL // 2
-qs_2s = torch.stack([shrink_unit_det(s[:, :n_half]) for s in raw_trials])
-Qo, _ = np.linalg.qr(rng.standard_normal((D_CH, D_CH)))
-Qo_t = torch.tensor(Qo, dtype=dt)
 kappas = [1.0, 5.0, 25.0, 100.0]
-rec_kap = {k: [] for k, _ in metrics}
-for kap in kappas:
-    half_log = 0.5 * np.log10(kap)
-    sv = torch.logspace(-half_log, half_log, D_CH, dtype=dt)
-    A_ch = torch.diag(sv) @ Qo_t
-    b_tr, q_tr = A_ch @ bank_eeg @ A_ch.mT, A_ch @ qs_2s @ A_ch.mT
-    for key, fn in metrics:
-        rec_kap[key].append(singleton_recall(b_tr, q_tr, fn))
 
-assert max(rec_kap["ai"]) - min(rec_kap["ai"]) == 0.0
-assert rec_dur["ai"][1] > rec_dur["eu"][1] + 0.40
+
+def recall_curves(seed, spectrum=50.0):
+    """Recall per metric against query duration, then against κ(A) at 2 s."""
+    rng = np.random.default_rng(seed)
+    raw_trials = simulate_trials(rng, spectrum)
+    bank_eeg = torch.stack([shrink_unit_det(s) for s in raw_trials])
+    rec_dur = {k: [] for k, _ in metrics}
+    for sec in durs:
+        n_sub = int(T_FULL * (sec / 4.0))
+        qs = torch.stack([shrink_unit_det(s[:, :n_sub]) for s in raw_trials])
+        for key, fn in metrics:
+            rec_dur[key].append(singleton_recall(bank_eeg, qs, fn))
+
+    n_half = T_FULL // 2
+    qs_2s = torch.stack([shrink_unit_det(s[:, :n_half]) for s in raw_trials])
+    Qo, _ = np.linalg.qr(rng.standard_normal((D_CH, D_CH)))
+    Qo_t = torch.tensor(Qo, dtype=dt)
+    rec_kap = {k: [] for k, _ in metrics}
+    for kap in kappas:
+        half_log = 0.5 * np.log10(kap)
+        sv = torch.logspace(-half_log, half_log, D_CH, dtype=dt)
+        A_ch = torch.diag(sv) @ Qo_t
+        b_tr, q_tr = A_ch @ bank_eeg @ A_ch.mT, A_ch @ qs_2s @ A_ch.mT
+        for key, fn in metrics:
+            rec_kap[key].append(singleton_recall(b_tr, q_tr, fn))
+    # Affine invariance of AIRM is an identity, so recall cannot change
+    assert max(rec_kap["ai"]) == min(rec_kap["ai"])
+    return rec_dur, rec_kap
+
+
+SEEDS = range(10)
+runs = [recall_curves(seed) for seed in SEEDS]
+rec_dur = {k: np.array([r[0][k] for r in runs]) for k, _ in metrics}
+rec_kap = {k: np.array([r[1][k] for r in runs]) for k, _ in metrics}
+# Same seeds with a much more anisotropic background (2500:1)
+aniso = [recall_curves(seed, spectrum=2500.0)[0] for seed in SEEDS]
+rec_aniso = {k: np.array([r[k] for r in aniso]) for k, _ in metrics}
 
 ######################################################################
 # .. raw:: html
 #
 #    </details>
 
-r_ai, r_le, r_eu = rec_dur["ai"][1], rec_dur["le"][1], rec_dur["eu"][1]
-print(f"2 s recall (AIRM / LE / Frob): {r_ai:.3f} / {r_le:.3f} / {r_eu:.3f}")
+for name, rec in (("50:1", rec_dur), ("2500:1", rec_aniso)):
+    for key, lab in (("ai", "AIRM"), ("le", "LE"), ("eu", "Frob")):
+        vals = " / ".join(f"{v:.3f}" for v in rec[key].mean(0))
+        print(f"{name:>6} spectrum, 1 / 2 / 3 s recall, {lab:<4}: {vals}")
+gap = rec_dur["ai"][:, 1] - rec_dur["le"][:, 1]
 print(
-    f"κ = 1 -> 100 recall: "
-    f"AIRM {rec_kap['ai'][0]:.3f} -> {rec_kap['ai'][-1]:.3f} | "
-    f"LE {rec_kap['le'][0]:.3f} -> {rec_kap['le'][-1]:.3f} | "
-    f"Frob {rec_kap['eu'][0]:.3f} -> {rec_kap['eu'][-1]:.3f}"
+    f"AIRM - LE at 2 s: mean {gap.mean():+.3f}, "
+    f"range {gap.min():+.3f} to {gap.max():+.3f} over {len(gap)} seeds"
 )
+for key, lab in (("ai", "AIRM"), ("le", "LE"), ("eu", "Frob")):
+    vals = " / ".join(f"{v:.3f}" for v in rec_kap[key].mean(0))
+    print(f"κ = 1 / 5 / 25 / 100 recall at 2 s, {lab:<4}: {vals}")
 figures.plot_eeg_retrieval(durs, rec_dur, kappas, rec_kap)
 plt.show()
 
 ######################################################################
-# **Figure 3.** Left: Longer observation windows shrink finite-sample Wishart
-# scatter inside each trial's singleton basin, lifting one-step AIRM recall
-# cleanly while Frobenius distance remains blinded by the dominant leadfield
-# eigenmodes. Right: Applying a common sensor mixing
-# :math:`\mathbf{C} \mapsto \mathbf{A}\mathbf{C}\mathbf{A}^\top` leaves
-# **Intrinsic AIRM** recall strictly invariant from :math:`\kappa = 1` to
-# :math:`\kappa = 100`, whereas native Log-Euclidean and Frobenius memories
-# degrade as conditioning worsens.
+# **Figure 3.** Synthetic signals; lines are means over seeds 0–9 and bands
+# span the lowest and highest seed. **A.** Longer observation windows reduce
+# the sampling scatter around each stored trial. At 2 s, **Intrinsic AIRM** and
+# **Native Log-Euclidean** both reach a mean recall of 0.988, so this toy
+# problem shows *no advantage* of AIRM over Log-Euclidean; Frobenius reaches
+# 0.729. **B.** A common sensor mixing
+# :math:`\mathbf{C} \mapsto \mathbf{A}\mathbf{C}\mathbf{A}^\top` leaves AIRM
+# recall unchanged, because the distance itself is affine invariant.
+# Log-Euclidean moves only from 0.988 at :math:`\kappa = 1` to 0.969 at
+# :math:`\kappa = 100`, while Frobenius falls from 0.729 to 0.098.
+#
+# The size of the Frobenius gap depends on how anisotropic we make the
+# background. With a 2500:1 spectrum instead of 50:1, mean recall at 2 s is
+# 0.971 (AIRM), 0.915 (Log-Euclidean), and 0.296 (Frobenius). Read these numbers
+# as properties of the simulation, not as estimates for real EEG.
 #
 # 4. What the authors measured on BCI Competition IV-2a and WordNet
 # -----------------------------------------------------------------
 #
 # Across their full-scale benchmarks—**BCI Competition IV-2a** (:math:`9`
 # subjects, :math:`22` EEG channels on unit-determinant :math:`\mathrm{SPD}(22)`,
-# :math:`96`-trial memory banks at 95% retention, Appendix E), **scale-varied
+# :math:`96`-trial memory banks at 95% retention, Appendix F), **scale-varied
 # SPD(3) cluster denoising** (Appendix B.3), and the **82,115-synset WordNet
 # 3.0 noun hierarchy** in 10D hyperbolic space (Table 1)—Balasubramanian and
-# Shi report:
+# Shi report the numbers below. The EEG rows give the fraction of queries whose
+# target is the only active memory. The WordNet row gives exact recovery in
+# banks of 16 memories drawn from 128 held-out leaves, at 80% retention, when
+# the query keeps 25%, 50%, or 75% of the ancestor relations.
 #
 # .. list-table:: Reported retrieval and denoising benchmarks (:cite:t:`balasubramanian2027ram`)
 #    :header-rows: 1
@@ -537,29 +625,38 @@ plt.show()
 #      - 2.170
 #      - —
 #      - 0.255 (:math:`E_{\mathrm{geo}}`, 8.5× lower)
-#    * - WordNet 82k Hyperbolic
+#    * - WordNet hyperbolic, 16-memory banks
 #      - 25% / 50% / 75% evidence
 #      - 0.339 / 0.560 / 0.717
 #      - —
 #      - 0.419 / 0.617 / 0.757 (:math:`E_{\mathrm{vc}}`)
 #
-# Three theoretical insights tie those benchmarks together:
+# On real EEG the paper's gain over Log-Euclidean at 2 s is thus 0.025. Its
+# radius-free affine-invariant nearest neighbor finds the right trial more often
+# (0.941) than the singleton basin does (0.683), and the authors make no BCI
+# decoding claim.
+#
+# Three theoretical insights complete the picture:
 #
 # - **Birthday-paradox vs. typical capacity (Section 3).** If :math:`q_h` is the
 #   probability that two random patterns collide within distance :math:`h`,
 #   retaining *every* stored pattern scales as :math:`N \asymp q_h^{-1/2}`,
 #   whereas retaining a *typical* pattern scales quadratically larger as
-#   :math:`N_{\mathrm{typ}} \asymp q_h^{-1}` (doubling the dimension exponent on
-#   spheres).
-# - **Storage vs. KDE consistency are incompatible (Corollary 10).** Exact
+#   :math:`N_{\mathrm{typ}} \asymp q_h^{-1}` (doubling the dimension exponent for
+#   uniform patterns on spheres at fixed :math:`0 < h < \pi/2`). This holds for
+#   independent patterns as :math:`q_h \to 0` with comparable ball
+#   probabilities. For :math:`E_{\mathrm{vc}}` on the sphere, capacity is zero
+#   when :math:`\beta \le (m - 1)/3`.
+# - **Storage vs. KDE consistency are incompatible (Corollary Q.1).** For
+#   independent samples from a :math:`C^4` density on a fixed compact manifold
+#   (so not directly the SPD cone), exact
 #   all-pattern retention requires :math:`N^2 h^m \to 0`, whereas
 #   mean-integrated-square-error KDE consistency requires :math:`N h^m \to \infty`—so
 #   an associative memory and a consistent density estimator operate in disjoint
 #   bandwidth regimes.
 # - **Looped geometric attention.** Algorithm 1 is a sparse radius-gated
-#   Riemannian attention step with query-adaptive step size, opening a direct
-#   path to learnable Hopfield / Transformer memory layers on SPD covariance
-#   manifolds.
+#   Riemannian attention step with query-adaptive step size. The authors leave
+#   learnable, transformer-like layers built from it as future work.
 #
 # .. seealso::
 #
