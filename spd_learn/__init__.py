@@ -38,6 +38,7 @@ from .models import (
 from .modules import (
     RHOP,
     SPDRMLR,
+    ActivatedPooling,
     BatchReNorm,
     BiMap,
     BiMapIncreaseDim,
@@ -111,6 +112,7 @@ __all__ = [
     "SPDTransNet",
     "GaussianSPD",
     "RHOP",
+    "ActivatedPooling",
     "SPDLinear",
     "SPDRMLR",
     "SPMultiheadAttention",

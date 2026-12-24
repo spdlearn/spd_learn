@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and Binet-Cauchy metrics), and the `BiMap.subspace_projector`,
   `BiMap.leverage_scores`, `SPDNet.leverage_scores` and `SPDNet.diversity`
   methods to analyze learned subspaces.
+- Add `stiefel_tangent_projection` and `stiefel_landing` to update matrices with
+  orthonormal columns without a retraction, and the `ActivatedPooling` layer,
+  which merges the heads of a multi-head `BiMap`. The PLADOS, ProLand and MatFAE
+  walkthroughs use them.
 
 ### Changed
 
