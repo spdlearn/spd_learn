@@ -2,10 +2,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Figures and interactive explorer for the SPD Ricci Flow graph learning tutorial."""
 
-import json
-
-from uuid import uuid4
-
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -14,7 +10,7 @@ from gevd_tutorial_utils import (
     SPD_GREY,
     SPD_ORANGE,
     SPD_PURPLE,
-    _widget_card,
+    _slider_card,
     style_axes,
 )
 
@@ -45,7 +41,6 @@ def plot_metric_evolution_vs_oversmoothing(
 
 def spd_ricci_beta_explorer(frames):
     """Interactive SVG slider sweeping AIRM heat-kernel anisotropy beta on 2D tangent clouds."""
-    uid = f"spdricci_{uuid4().hex[:10]}"
     x_min, x_max = -1.75, 1.75
     y_min, y_max = -1.45, 1.45
     px0, px1 = 26.0, 254.0
@@ -104,53 +99,36 @@ def spd_ricci_beta_explorer(frames):
             font-weight="600">■ Class B metrics (8)</text>
       <text x="{(px0 + px1) / 2:.0f}" y="184" font-size="10" text-anchor="middle"
             fill="#4B5563">2D tangent log-metric coordinates after 20 Ricci steps</text>"""
-    controls = f"""
-      <style>@media print {{ #{uid} [data-c] {{ display:none }} }}</style>
-      <div data-c hidden style="margin-bottom:8px;">
-        <label for="{uid}_s" style="font-weight:600;display:block;margin-bottom:4px;">
-          AIRM heat-kernel sharpness β = <span data-b>{f0["b"]}</span></label>
-        <input id="{uid}_s" type="range" min="0" max="{len(data) - 1}" value="{init}"
-               aria-valuetext="beta {f0["b"]}" style="width:100%;accent-color:{SPD_BLUE};">
-      </div>
-      <div aria-live="polite" aria-atomic="true"
-           style="padding:8px 10px;border-radius:6px;background:#F9FAFB;
-                  font-family:ui-monospace,monospace;font-size:11.5px;">
+    readout = f"""
         <div>Regime: <strong data-st style="color:{SPD_BLUE};">{f0["st"]}</strong></div>
         <div>Energy E_β(G⁰ → G²⁰): <strong data-e0>{f0["e0"]}</strong> → <strong data-e1>{f0["e1"]}</strong></div>
         <div>Between-class mean distance: <strong data-cr>{f0["cr"]}</strong></div>
-        <div>Within-class mean distance: <strong data-w0>{f0["w0"]}</strong> → <strong data-wi>{f0["wi"]}</strong></div>
-      </div>"""
-    script = f"""
-      const r = document.getElementById("{uid}");
-      const s = r.querySelector("input");
-      const F = {json.dumps(data, separators=(",", ":"))};
-      s.addEventListener("input", () => {{
-        const f = F[+s.value];
-        f.c0.forEach((pt, i) => {{
-          const el = r.querySelector(`[data-c0="${{i}}"]`);
+        <div>Within-class mean distance: <strong data-w0>{f0["w0"]}</strong> → <strong data-wi>{f0["wi"]}</strong></div>"""
+    update = """
+        f.c0.forEach((pt, i) => {
+          const el = r.querySelector(`[data-c0="${i}"]`);
           el.setAttribute("cx", pt[0]);
           el.setAttribute("cy", pt[1]);
-        }});
-        f.c1.forEach((pt, i) => {{
-          const el = r.querySelector(`[data-c1="${{i}}"]`);
+        });
+        f.c1.forEach((pt, i) => {
+          const el = r.querySelector(`[data-c1="${i}"]`);
           el.setAttribute("x", (pt[0] - 3.8).toFixed(1));
           el.setAttribute("y", (pt[1] - 3.8).toFixed(1));
-        }});
+        });
         ["b", "e0", "e1", "cr", "w0", "wi", "st"].forEach(k =>
-          r.querySelector(`[data-${{k}}]`).textContent = f[k]);
-        s.setAttribute("aria-valuetext", "beta " + f.b);
-      }});
-      r.querySelector("[data-c]").hidden = false;"""
-    return _widget_card(
-        uid,
+          r.querySelector(`[data-${k}]`).textContent = f[k]);
+        s.setAttribute("aria-valuetext", "beta " + f.b);"""
+    return _slider_card(
         "Interactive AIRM Curvature-Gating Explorer: Over-Smoothing vs. Frozen Metrics",
         "Sweep β from 0 (isotropic diffusion merges the classes) to 6.0 (the kernel "
         "suppresses almost all diffusion, so the metrics barely move in 20 steps).",
         svg,
-        controls,
-        script,
-        svg_w=272,
-        svg_h=192,
+        frames=data,
+        start=init,
+        label=f"AIRM heat-kernel sharpness β = <span data-b>{f0['b']}</span>",
+        value_text=f"beta {f0['b']}",
+        readout=readout,
+        update=update,
     )
 
 

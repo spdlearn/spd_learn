@@ -2,10 +2,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Figures and interactive explorer for the BMWG paper walkthrough."""
 
-import json
-
-from uuid import uuid4
-
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -16,7 +12,7 @@ from gevd_tutorial_utils import (
     SPD_ORANGE,
     SPD_PURPLE,
     _ellipse_svg_path,
-    _widget_card,
+    _slider_card,
     spd_ellipse,
     style_axes,
 )
@@ -59,7 +55,6 @@ def plot_contours(W0, W_scale, W_rot, lam, V0):
 
 def edge_shift_explorer(frames):
     """Keyboard-operated SVG slider sweeping scale shift to pure 45-deg rotation."""
-    uid = f"bmwg_{uuid4().hex[:10]}"
     cx, cy, sc = 135.0, 104.0, 32.0
     data = []
     for f in frames:
@@ -105,46 +100,31 @@ def edge_shift_explorer(frames):
             font-weight="600">— W⁽¹⁾</text>
       <text x="122" y="15" font-size="10.5" fill="{SPD_ORANGE}">— η₁ mode</text>
       <text x="192" y="15" font-size="10.5" fill="{SPD_GREEN}">— η₂ mode</text>"""
-    controls = f"""
-      <style>@media print {{ #{uid} [data-c] {{ display:none }} }}</style>
-      <div data-c hidden style="margin-bottom:8px;">
-        <label for="{uid}_s" style="font-weight:600;display:block;margin-bottom:4px;">
-          Mix from scale shift to pure rotation</label>
-        <input id="{uid}_s" type="range" min="0" max="{last}" value="{last}"
-               aria-valuetext="{f0["lbl"]}" style="width:100%;accent-color:{SPD_BLUE};">
-      </div>
-      <div aria-live="polite" aria-atomic="true"
-           style="padding:8px 10px;border-radius:6px;background:#F9FAFB;
-                  font-family:ui-monospace,monospace;font-size:11.5px;">
+    readout = f"""
         <div>Regime: <strong data-lbl>{f0["lbl"]}</strong></div>
         <div>AIRM distance: <strong data-d style="color:{SPD_BLUE};">{f0["d"]}</strong></div>
         <div>Scalar Δtr(W): <strong data-tr style="color:{SPD_PURPLE};">{f0["tr"]}</strong></div>
-        <div>GEVD (η₁, η₂): <strong data-eta>{f0["eta"]}</strong></div>
-      </div>"""
-    script = f"""
-      const r = document.getElementById("{uid}");
-      const s = r.querySelector("input");
-      const F = {json.dumps(data, separators=(",", ":"))};
-      s.addEventListener("input", () => {{
-        const f = F[+s.value];
+        <div>GEVD (η₁, η₂): <strong data-eta>{f0["eta"]}</strong></div>"""
+    update = """
         r.querySelector("[data-w1]").setAttribute("d", f.w1);
-        ["a0", "a1"].forEach((k, i) => {{
-          const el = r.querySelector(`[data-${{k}}]`);
+        ["a0", "a1"].forEach((k, i) => {
+          const el = r.querySelector(`[data-${k}]`);
           ["x1", "y1", "x2", "y2"].forEach((a, j) => el.setAttribute(a, f.ax[i][j]));
-        }});
+        });
         ["lbl", "d", "tr", "eta"].forEach(k =>
-          r.querySelector(`[data-${{k}}]`).textContent = f[k]);
-        s.setAttribute("aria-valuetext", f.lbl);
-      }});
-      r.querySelector("[data-c]").hidden = false;"""
-    return _widget_card(
-        uid,
+          r.querySelector(`[data-${k}]`).textContent = f[k]);
+        s.setAttribute("aria-valuetext", f.lbl);"""
+    return _slider_card(
         f"Rotate the coupling axis at fixed AIRM distance (D* = {f0['d']})",
         "Move the slider from one-direction scaling (left) to a 45° rotation (right): "
         "Δtr(W) falls to 0, the AIRM distance stays fixed and η₁ and η₂ separate.",
         svg,
-        controls,
-        script,
+        frames=data,
+        start=last,
+        label="Mix from scale shift to pure rotation",
+        value_text=f0["lbl"],
+        readout=readout,
+        update=update,
         svg_w=270,
         svg_h=196,
     )

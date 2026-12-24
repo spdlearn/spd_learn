@@ -49,9 +49,9 @@ We report every seed.
 
    `OpenReview (lRQA08VHtX) <https://openreview.net/forum?id=lRQA08VHtX>`__ ·
    `Preprint (arXiv 2609.30487) <https://arxiv.org/abs/2609.30487>`__ ·
-   :func:`~spd_learn.functional.matrix_log` ·
-   :func:`~spd_learn.functional.cholesky_log` ·
-   :func:`~spd_learn.functional.sym_to_upper`
+   :class:`~spd_learn.modules.BiMap` ·
+   :class:`~spd_learn.modules.ActivatedPooling` ·
+   :class:`~spd_learn.modules.LogEig`
 
    Equation, table and appendix numbers below follow arXiv version 1
    (24 September 2026).
@@ -117,37 +117,38 @@ import torch.nn as nn
 
 from gevd_tutorial_utils import enable_style
 from scipy.interpolate import BSpline
+from scipy.linalg import orth
 from sklearn.cluster import KMeans
 from sklearn.metrics import adjusted_rand_score
 
 import spd_learn.functional as spd
 
-from spd_learn.modules import ReEig
+from spd_learn.init import stiefel_
+from spd_learn.modules import ActivatedPooling, BiMap, LogEig, ReEig
 
 
 enable_style()
-dt = torch.float64
+torch.set_default_dtype(torch.float64)
 
 
 def qr_rows(W_rows):
     """Project (..., out_d, in_d) onto orthonormal rows via signed thin QR."""
     Q, R = torch.linalg.qr(W_rows.mT)
-    s = torch.diagonal(R, dim1=-2, dim2=-1).sign()
-    s = torch.where(s == 0, torch.ones_like(s), s)
-    return (Q * s.unsqueeze(-2)).mT
+    signs = torch.where(R.diagonal(dim1=-2, dim2=-1) < 0, -1.0, 1.0)
+    return (Q * signs.unsqueeze(-2)).mT
 
 
 def div_penalty(W_heads):
     """Compute Singh & Zhang's isotropic projector-sum diversity penalty."""
     H_h, m_out, m_in = W_heads.shape
-    P_sum = torch.einsum("hab,hac->bc", W_heads, W_heads)
-    target = (H_h * m_out / m_in) * torch.eye(m_in, dtype=W_heads.dtype)
+    P_sum = (W_heads.mT @ W_heads).sum(0)
+    target = (H_h * m_out / m_in) * torch.eye(m_in)
     return (P_sum - target).pow(2).sum()
 
 
 torch.manual_seed(4)
-W_dup = qr_rows(torch.randn(1, 2, 6, dtype=dt)).repeat(3, 1, 1)
-W_orth = torch.eye(6, dtype=dt).reshape(3, 2, 6)
+W_dup = qr_rows(torch.randn(1, 2, 6)).repeat(3, 1, 1)
+W_orth = torch.eye(6).reshape(3, 2, 6)
 print(
     f"Diversity loss (3 identical heads vs. 3 complementary 2x6 heads):\n"
     f"  {div_penalty(W_dup).item():.3f} -> {div_penalty(W_orth).item():.3f}"
@@ -205,47 +206,50 @@ print(
 #       d_g\bigl(\mathbf{I}, \mathbf{X}_3(t)\bigr)
 #       = \alpha\, d_g\bigl(\mathbf{I}, \mathbf{X}_2(t)\bigr) .
 #
+#    The :class:`~spd_learn.modules.ActivatedPooling` layer computes
+#    :math:`\mathbf{X}_3(t)` for both charts.
+#
 # Let us find one average that no single ``BiMap`` can produce, one scale gap
 # of ``ReEig``, and inspect the contraction contours on
 # :math:`\mathcal{S}_{++}^2`. The two heads of the first example are diagonal
 # and commute: leaving the set does not require non-commuting heads.
 
 # 1. Interlacing counterexample behind Proposition 4 (m = 4 -> m_1 = 2)
-X_kf = torch.diag(torch.tensor([10.0, 10.0, 1.0, 0.01], dtype=dt))
-W_kf = torch.tensor(
-    [[[0, 0, 1, 0], [0, 0, 0, 1]], [[0, 0, 0, 1], [0, 0, 1, 0]]], dtype=dt
-)
-log_kf = spd.matrix_log.apply(W_kf @ X_kf @ W_kf.mT).mean(0)
-X2_kf = spd.matrix_exp.apply(log_kf)
-mu1_kf = float(torch.linalg.eigvalsh(X2_kf).max())
-assert mu1_kf < 1.0  # below the interlacing bound lambda_3(X) = 1.0
+# bimap_transform(X, W) is W.mT @ X @ W: heads stored as rows enter as W.mT
+X_example = torch.diag(torch.tensor([10.0, 10.0, 1.0, 0.01]))
+W_example = torch.eye(4)[torch.tensor([[2, 3], [3, 2]])]
+X2_example = spd.mean_logeuclid(spd.bimap_transform(X_example, W_example.mT))
+largest_eigenvalue = torch.linalg.eigvalsh(X2_example).max().item()
+assert largest_eigenvalue < 1.0  # interlacing bound lambda_3(X) = 1.0
 
 # 2. ReEig scale-inhomogeneity vs. exact geodesic shrinkage contraction
 reeig = ReEig(threshold=0.5)
-scale_gap = float((reeig(4.0 * X2_kf) - 4.0 * reeig(X2_kf)).norm())
+scale_gap = float((reeig(4.0 * X2_example) - 4.0 * reeig(X2_example)).norm())
 assert scale_gap > 0.5
 
-W_demo = qr_rows(torch.randn(3, 2, 4, dtype=dt))
+W_demo = qr_rows(torch.randn(3, 2, 4))
 v_demo = [1.4, 0.55, 0.35, 0.25, 1.1, 0.45, -0.35, 0.95, 0.30, 0.80]
-X_in = spd.matrix_exp.apply(spd.vec_to_sym(torch.tensor(v_demo, dtype=dt)))
-X1_h = W_demo @ X_in @ W_demo.mT
+X_in = spd.matrix_exp.apply(spd.vec_to_sym(torch.tensor(v_demo)))
+head_outputs = spd.bimap_transform(X_in, W_demo.mT)
 ALPHA = 0.5
-X2_le = spd.matrix_exp.apply(spd.matrix_log.apply(X1_h).mean(0))
-X3_le = spd.matrix_exp.apply(ALPHA * spd.matrix_log.apply(X1_h).mean(0))
-X2_lc = spd.cholesky_exp.apply(spd.cholesky_log.apply(X1_h).mean(0))
-X3_lc = spd.cholesky_exp.apply(ALPHA * spd.cholesky_log.apply(X1_h).mean(0))
+mean_log = spd.matrix_log.apply(head_outputs).mean(0)
+X2_le = spd.matrix_exp.apply(mean_log)
+X3_le = spd.matrix_exp.apply(ALPHA * mean_log)
+mean_log_chol = spd.cholesky_log.apply(head_outputs).mean(0)
+X2_lc = spd.cholesky_exp.apply(mean_log_chol)
+X3_lc = spd.cholesky_exp.apply(ALPHA * mean_log_chol)
 
-I2 = torch.eye(2, dtype=dt)
+I2 = torch.eye(2)
 d_le3 = spd.log_euclidean_distance(I2, X3_le)
 r_le = (d_le3 / spd.log_euclidean_distance(I2, X2_le)).item()
 d_lc3 = spd.log_cholesky_distance(I2, X3_lc)
 r_lc = (d_lc3 / spd.log_cholesky_distance(I2, X2_lc)).item()
 assert abs(r_le - ALPHA) < 1e-13 and abs(r_lc - ALPHA) < 1e-13
-print(f"Interlacing bound λ₃=1.000 vs. pooled μ₁={mu1_kf:.3f}")
+print(f"Interlacing bound λ₃=1.000 vs. pooled μ₁={largest_eigenvalue:.3f}")
 print(f"ReEig scale gap: {scale_gap:.3f}")
 print(f"Shrinkage LE={r_le:.3f}, LC={r_lc:.3f}")
 
-figures.plot_activated_pooling(X1_h, X2_le, X3_le, X3_lc, ALPHA)
+figures.plot_activated_pooling(head_outputs, X2_le, X3_le, X3_lc, ALPHA)
 plt.show()
 
 ######################################################################
@@ -261,22 +265,18 @@ plt.show()
 #    <details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
 #    <summary class="sd-summary-title sd-card-header">Python for the Activated Pooling shrinkage slider</summary>
 
-m_le = spd.matrix_log.apply(X1_h).mean(0)
-m_lc = spd.cholesky_log.apply(X1_h).mean(0)
 pool_frames = []
-for a_val in np.linspace(0.10, 1.00, 19):
-    af = float(a_val)
-    xe = spd.matrix_exp.apply(af * m_le)
-    xc = spd.cholesky_exp.apply(af * m_lc)
-    ev = torch.linalg.eigvalsh(xe)
+for alpha in np.linspace(0.10, 1.00, 19).tolist():
+    pooled_le = ActivatedPooling(alpha)(head_outputs)
+    pooled_lc = ActivatedPooling(alpha, metric="LCM")(head_outputs)
     pool_frames.append(
         dict(
-            alpha=af,
-            x3_le=xe.numpy(),
-            x3_lc=xc.numpy(),
-            d_le=spd.log_euclidean_distance(I2, xe).item(),
-            d_lc=spd.log_cholesky_distance(I2, xc).item(),
-            kappa=float((ev.max() / ev.min()).item()),
+            alpha=alpha,
+            x3_le=pooled_le.numpy(),
+            x3_lc=pooled_lc.numpy(),
+            d_le=spd.log_euclidean_distance(I2, pooled_le).item(),
+            d_lc=spd.log_cholesky_distance(I2, pooled_lc).item(),
+            kappa=torch.linalg.cond(pooled_le).item(),
         )
     )
 
@@ -302,7 +302,8 @@ figures.activated_pooling_explorer(pool_frames)
 #    To pass symmetric matrices :math:`\mathbf{Y}^h(t) \in \operatorname{Sym}(m_2)`
 #    into a Euclidean functional layer without distorting gradients, MatFAE
 #    scales off-diagonal entries by :math:`\sqrt{2}`—implemented directly by
-#    :func:`~spd_learn.functional.sym_to_upper` with ``preserve_norm=True``—so
+#    :func:`~spd_learn.functional.sym_to_upper` with ``preserve_norm=True``, the
+#    last step of :class:`~spd_learn.modules.LogEig`—so
 #    :math:`\|\operatorname{vl}(\mathbf{Y})\|_2 = \|\mathbf{Y}\|_F` is an exact
 #    Hilbert-space isometry whose adjoint equals its inverse
 #    (:func:`~spd_learn.functional.vec_to_sym`).
@@ -369,14 +370,12 @@ figures.activated_pooling_explorer(pool_frames)
 #    <details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
 #    <summary class="sd-summary-title sd-card-header">Python for the compact MatFAE model and the temporal-order comparison</summary>
 
-Q_T, M, M1, M2, P_DEC, K_B = 36, 6, 2, 2, 4, 10
-t_np = np.linspace(0.0, 1.0, Q_T)
-in_kn = np.linspace(0.0, 1.0, K_B - 2)[1:-1]
-knots = np.r_[np.zeros(4), in_kn, np.ones(4)]
-B_np = BSpline.design_matrix(t_np, knots, 3).toarray()
-B_mat = torch.tensor(B_np, dtype=dt)
+# In the text: q, m, m_1, m_2, p_2 and K
+N_WINDOWS, M, POOLED_DIM, LOG_DIM, P_DEC, K_B = 36, 6, 2, 2, 4, 10
+t_np = np.linspace(0.0, 1.0, N_WINDOWS)
+knots = np.r_[np.zeros(3), np.linspace(0.0, 1.0, K_B - 2), np.ones(3)]
+B_mat = torch.tensor(BSpline.design_matrix(t_np, knots, 3).toarray())
 B_env = B_mat.norm(dim=1).numpy()
-D2 = torch.diff(torch.eye(K_B, dtype=dt), n=2, dim=0)
 
 
 class CompactMatFAE(nn.Module):
@@ -384,104 +383,101 @@ class CompactMatFAE(nn.Module):
 
     def __init__(self, n_heads=3, alpha=0.5, use_func=True):
         super().__init__()
-        self.H, self.alpha, self.use_func = n_heads, alpha, use_func
-        p_in, p_out = n_heads * 3, P_DEC * (P_DEC + 1) // 2
-        self.W1 = qr_rows(torch.randn(n_heads, M1, M, dtype=dt))
-        self.W4 = qr_rows(torch.randn(n_heads, M2, M1, dtype=dt))
-        self.M2_lift = qr_rows(torch.randn(P_DEC, M, dtype=dt)).mT
-        self.C_enc = nn.Parameter(torch.randn(K_B, 6, p_in, dtype=dt) * 0.12)
-        self.b_enc = nn.Parameter(torch.zeros(6, dtype=dt))
-        self.enc_mlp = nn.Linear(6, 3, dtype=dt)
-        self.dec_mlp = nn.Linear(3, 6, dtype=dt)
-        self.C_dec = nn.Parameter(torch.randn(K_B, p_out, 6, dtype=dt) * 0.12)
+        self.use_func = use_func
+        p_in = n_heads * spd.triangular_dimension(LOG_DIM)
+        p_out = spd.triangular_dimension(P_DEC)
+        # Plain weights with orthonormal columns: stiefel_step updates them
+        plain = dict(parametrized=False, init_method="stiefel")
+        self.first_heads = BiMap(M, POOLED_DIM, n_heads, **plain)
+        self.pooling = ActivatedPooling(alpha)
+        self.second_heads = BiMap(POOLED_DIM, LOG_DIM, n_heads, **plain)
+        self.logeig = LogEig()
+        self.M2_lift = nn.Parameter(stiefel_(torch.empty(M, P_DEC)))
+        self.C_enc = nn.Parameter(torch.randn(K_B, 6, p_in) * 0.12)
+        self.b_enc = nn.Parameter(torch.zeros(6))
+        self.enc_mlp = nn.Linear(6, 3)
+        self.dec_mlp = nn.Linear(3, 6)
+        self.C_dec = nn.Parameter(torch.randn(K_B, p_out, 6) * 0.12)
 
     def f_module(self, X):
-        X1 = torch.einsum("hab,nqbc,hdc->nqhad", self.W1, X, self.W1)
-        m_log = spd.matrix_log.apply(X1).mean(2)
-        X3 = spd.matrix_exp.apply(self.alpha * m_log)
-        X4 = torch.einsum("hab,nqbc,hdc->nqhad", self.W4, X3, self.W4)
-        return spd.sym_to_upper(spd.matrix_log.apply(X4)).flatten(-2)
+        X1 = self.first_heads(X.unsqueeze(-3))
+        X3 = self.pooling(X1)
+        X4 = self.second_heads(X3.unsqueeze(-3))
+        return self.logeig(X4).flatten(-2)
 
     def forward(self, X):
         y = self.f_module(X)
         W_t = torch.einsum("qk,koi->qoi", B_mat, self.C_enc)
         y_in = y if self.use_func else y.mean(1, keepdim=True).expand_as(y)
-        integ = torch.einsum("qoi,nqi->no", W_t, y_in) / Q_T
+        integ = torch.einsum("qoi,nqi->no", W_t, y_in) / N_WINDOWS
         z = self.enc_mlp(nn.functional.elu(integ + self.b_enc))
         hd = nn.functional.elu(self.dec_mlp(z))
         y_hat = torch.einsum("qk,kpo,no->nqp", B_mat, self.C_dec, hd)
-        U = self.M2_lift @ spd.vec_to_sym(y_hat) @ self.M2_lift.mT
-        return z, U, y, W_t
+        tangent = spd.vec_to_sym(y_hat)
+        log_reconstruction = self.M2_lift @ tangent @ self.M2_lift.mT
+        return z, log_reconstruction, y, W_t
 
 
 def stiefel_step(M_col, G_col, lr=0.08):
-    sym = M_col.mT @ G_col + G_col.mT @ M_col
-    upd = M_col - lr * (G_col - 0.5 * (M_col @ sym))
-    return qr_rows(upd.mT).mT
+    tangent = spd.stiefel_tangent_projection(M_col, G_col)
+    return qr_rows((M_col - lr * tangent).mT).mT
 
 
 def fit_matfae(X, n_heads=3, use_func=True, epochs=80, seed=7):
     torch.manual_seed(seed)
     mod = CompactMatFAE(n_heads=n_heads, use_func=use_func)
-    for S_p in (mod.W1, mod.W4, mod.M2_lift):
-        S_p.requires_grad_(True)
-    opt = torch.optim.Adam(mod.parameters(), lr=0.03)
-    target = spd.matrix_log.apply(X).detach()
+    stiefel = {mod.first_heads.weight, mod.second_heads.weight, mod.M2_lift}
+    euclidean = [p for p in mod.parameters() if p not in stiefel]
+    opt = torch.optim.Adam(euclidean, lr=0.03)
+    target = spd.matrix_log.apply(X)
     for _ in range(epochs):
-        opt.zero_grad()
-        _, U, _, _ = mod(X)
-        rec = (target - U).pow(2).mean()
-        r_pen = torch.einsum("rk,koi->roi", D2, mod.C_enc).pow(2).mean()
+        mod.zero_grad()
+        _, log_reconstruction, _, _ = mod(X)
+        rec = (target - log_reconstruction).pow(2).mean()
+        roughness = mod.C_enc.diff(n=2, dim=0).pow(2).mean()
         l2_c = mod.C_enc.pow(2).mean()
-        reg = 0.03 * div_penalty(mod.W1) + 3e-3 * r_pen + 2e-3 * l2_c
+        W1 = mod.first_heads.weight.mT
+        reg = 0.03 * div_penalty(W1) + 3e-3 * roughness + 2e-3 * l2_c
         (rec + reg).backward()
         opt.step()
         with torch.no_grad():
-            for W in (mod.W1, mod.W4):
-                W.copy_(stiefel_step(W.mT, W.grad.mT).mT)
-                W.grad.zero_()
-            mod.M2_lift.copy_(stiefel_step(mod.M2_lift, mod.M2_lift.grad))
-            mod.M2_lift.grad.zero_()
+            for W in stiefel:
+                W.copy_(stiefel_step(W, W.grad))
     with torch.no_grad():
-        z, U, y, W_t = mod(X)
-    for W in (mod.W1, mod.W4, mod.M2_lift.mT):  # still on Stiefel
-        eye = torch.eye(W.shape[-2], dtype=dt).expand(*W.shape[:-1], -1)
-        torch.testing.assert_close((W @ W.mT).detach(), eye)
-    assert torch.linalg.eigvalsh(spd.matrix_exp.apply(U)).min() > 0
+        z, log_reconstruction, y, W_t = mod(X)
+    for W in stiefel:  # still on Stiefel
+        assert torch.allclose(W.mT @ W, torch.eye(W.shape[-1]))
+    X_hat = spd.matrix_exp.apply(log_reconstruction)
+    assert torch.linalg.eigvalsh(X_hat).min() > 0
     return z.numpy(), y.numpy(), W_t.numpy()
 
 
 rng = np.random.default_rng(14)
-trajs_a, y_ord = [], []
-for cls in (0, 1):
-    for _ in range(24):
-        jit = rng.uniform(-0.06, 0.06)
-        ga = 0.5 * (1.0 - np.tanh(7.0 * (t_np - (0.5 + jit))))
-        ga = 1.0 - ga if cls == 1 else ga
-        gb = 1.0 - ga
-        Y = rng.standard_normal((Q_T, M, M)) * 0.12
-        Y = 0.5 * (Y + Y.swapaxes(-1, -2))
-        bg = 1.35 * np.sin(2.0 * np.pi * t_np + rng.uniform(0.0, 2.0 * np.pi))
-        Y[:, 2, 3] += bg
-        Y[:, 3, 2] += bg
-        Y[:, 0, 1] += 0.95 * ga
-        Y[:, 1, 0] += 0.95 * ga
-        Y[:, 4, 5] += 0.95 * gb
-        Y[:, 5, 4] += 0.95 * gb
-        trajs_a.append(spd.matrix_exp.apply(torch.tensor(Y, dtype=dt)))
-        y_ord.append(cls)
-X_ord, y_ord = torch.stack(trajs_a), np.array(y_ord)
+cohort = np.repeat([0, 1], 24)
+log_trajectories = []
+for cls in cohort:
+    switch = 0.5 + rng.uniform(-0.06, 0.06)
+    state_a = 0.5 * (1.0 - np.tanh(7.0 * (t_np - switch)))
+    state_a = 1.0 - state_a if cls == 1 else state_a
+    state_b = 1.0 - state_a
+    Y = 0.12 * rng.standard_normal((N_WINDOWS, M, M))
+    phase = rng.uniform(0.0, 2.0 * np.pi)
+    oscillation = 1.35 * np.sin(2.0 * np.pi * t_np + phase)
+    Y[:, [0, 1], [1, 0]] += 0.95 * state_a[:, None]
+    Y[:, [2, 3], [3, 2]] += oscillation[:, None]
+    Y[:, [4, 5], [5, 4]] += 0.95 * state_b[:, None]
+    log_trajectories.append(spd.ensure_sym(torch.tensor(Y)))
+X_ord = spd.matrix_exp.apply(torch.stack(log_trajectories))
 
 
-def cluster_ari(feat, labels):
+def cluster_ari(feat):
     pred = KMeans(2, n_init=10, random_state=0).fit_predict(feat)
-    return float(adjusted_rand_score(labels, pred))
+    return adjusted_rand_score(cohort, pred)
 
 
-log_vec = spd.sym_to_upper(spd.matrix_log.apply(X_ord)).numpy()
-fixed_head = torch.eye(M, dtype=dt)[:, :M1]
-log_head = spd.matrix_log.apply(spd.bimap_transform(X_ord, fixed_head))
-head_vec = spd.sym_to_upper(log_head).numpy()
+log_vec = LogEig()(X_ord).numpy()
+fixed_head = torch.eye(M, POOLED_DIM)
+head_vec = LogEig()(spd.bimap_transform(X_ord, fixed_head)).numpy()
 fixed_feat = np.einsum("q,nqp->np", 1.0 - 2.0 * t_np, head_vec)
 last_first = log_vec[:, -1] - log_vec[:, 0]
 
@@ -492,17 +488,17 @@ variants = [
     ("Compact MatFAE (H = 3)", dict(n_heads=3, use_func=True)),
 ]
 ari_rows = [
-    ("Frame-mean LogEig", [cluster_ari(log_vec.mean(1), y_ord)]),
-    ("Last minus first frame", [cluster_ari(last_first, y_ord)]),
-    ("Fixed head, weight 1 - 2t", [cluster_ari(fixed_feat, y_ord)]),
+    ("Frame-mean LogEig", [cluster_ari(log_vec.mean(1))]),
+    ("Last minus first frame", [cluster_ari(last_first)]),
+    ("Fixed head, weight 1 - 2t", [cluster_ari(fixed_feat)]),
 ]
 for name, kwargs in variants:
     fits = [fit_matfae(X_ord, seed=seed, **kwargs) for seed in SEEDS]
-    ari_rows.append((name, [cluster_ari(fit[0], y_ord) for fit in fits]))
+    ari_rows.append((name, [cluster_ari(fit[0]) for fit in fits]))
 
 log_ord = spd.matrix_log.apply(X_ord).numpy()
-c_ab = (log_ord[y_ord == 0, :, 0, 1] - log_ord[y_ord == 0, :, 4, 5]).mean(0)
-c_ba = (log_ord[y_ord == 1, :, 0, 1] - log_ord[y_ord == 1, :, 4, 5]).mean(0)
+contrast = log_ord[..., 0, 1] - log_ord[..., 4, 5]
+c_ab, c_ba = contrast[cohort == 0].mean(0), contrast[cohort == 1].mean(0)
 
 ######################################################################
 # .. raw:: html
@@ -519,9 +515,9 @@ plt.show()
 # controls without training, blue dots are single initializations. Averaging
 # over time removes the order, so ``Frame-mean LogEig`` and ``Time-averaged
 # input`` stay at chance. With :math:`H = 3` heads the compact model separates
-# the cohorts in 2 of 10 runs, and with one head in 1 of 10. The other runs stay
-# near chance (``ARI`` at most 0.07), so this experiment gives no evidence that
-# several heads help.
+# the cohorts in 2 of 10 runs, and with one head in 3 of 10. The other runs stay
+# closer to chance (``ARI`` at most 0.28), so this experiment gives no evidence
+# that several heads help.
 #
 # Both controls that keep the order separate the cohorts perfectly without
 # training. The planted states occupy separate channel pairs and commute apart
@@ -567,40 +563,30 @@ plt.show()
 def simulate_burst(center):
     """Return trajectories in which only Cohort 1 has a burst."""
     bump = np.exp(-0.5 * ((t_np - center) / 0.065) ** 2)
-    trajs_b, y_burst = [], []
-    for cls in (0, 1):
-        for _ in range(24):
-            Yb = rng.standard_normal((Q_T, M, M)) * 0.08
-            Yb = 0.5 * (Yb + Yb.swapaxes(-1, -2))
-            if cls == 1:
-                Yb[:, 0, 1] += 1.30 * bump
-                Yb[:, 1, 0] += 1.30 * bump
-                Yb[:, 2, 3] -= 1.15 * bump
-                Yb[:, 3, 2] -= 1.15 * bump
-            trajs_b.append(spd.matrix_exp.apply(torch.tensor(Yb, dtype=dt)))
-            y_burst.append(cls)
-    return torch.stack(trajs_b), np.array(y_burst)
+    burst = np.outer(cohort, bump)[..., None]
+    Y = 0.08 * rng.standard_normal((len(cohort), N_WINDOWS, M, M))
+    Y[..., [0, 1], [1, 0]] += 1.30 * burst
+    Y[..., [2, 3], [3, 2]] -= 1.15 * burst
+    return spd.matrix_exp.apply(spd.ensure_sym(torch.tensor(Y)))
 
 
 burst_rows = []
 for center in (0.50, 0.25, 0.75):
-    X_burst, y_burst = simulate_burst(center)
-    fm_burst = spd.sym_to_upper(spd.matrix_log.apply(X_burst).mean(1)).numpy()
-    ari_mean = cluster_ari(fm_burst, y_burst)
+    X_burst = simulate_burst(center)
+    ari_mean = cluster_ari(LogEig()(X_burst).mean(1).numpy())
     runs = []
     for seed in SEEDS:
         z_b, y_f, W_enc = fit_matfae(X_burst, epochs=85, seed=seed)
         raw_g = np.linalg.norm(W_enc, axis=(1, 2))
+        corr_g = raw_g / B_env
         cohort_div = np.linalg.norm(
-            y_f[y_burst == 1].mean(0) - y_f[y_burst == 0].mean(0), axis=1
+            y_f[cohort == 1].mean(0) - y_f[cohort == 0].mean(0), axis=1
         )
         # Weights outside the span of the features never reach the output
-        feats = y_f.reshape(-1, y_f.shape[-1])
-        _, sv, V_y = np.linalg.svd(feats, full_matrices=False)
-        used_g = np.linalg.norm(W_enc @ V_y[sv > 1e-9 * sv[0]].T, axis=(1, 2))
-        moved = np.argmax(used_g / B_env) != np.argmax(raw_g / B_env)
-        ari = cluster_ari(z_b, y_burst)
-        runs.append((ari, raw_g, raw_g / B_env, cohort_div, moved))
+        span = orth(y_f.reshape(-1, y_f.shape[-1]).T, rcond=1e-9)
+        used_g = np.linalg.norm(W_enc @ span, axis=(1, 2))
+        moved = np.argmax(used_g / B_env) != np.argmax(corr_g)
+        runs.append((cluster_ari(z_b), raw_g, corr_g, cohort_div, moved))
     burst_rows.append((center, ari_mean, runs))
 
 ######################################################################
@@ -610,15 +596,14 @@ for center in (0.50, 0.25, 0.75):
 
 print(f"Spline envelope end/min: {B_env[0]:.2f} / {B_env.min():.2f}")
 for center, ari_mean, runs in burst_rows:
-    peaks = [t_np[np.argmax(run[2])] for run in runs]
-    div_peaks = [t_np[np.argmax(run[3])] for run in runs]
-    min_ari = min(run[0] for run in runs)
-    n_moved = sum(run[4] for run in runs)
+    aris, _, corrected, divergence, moved = zip(*runs)
+    peaks = t_np[np.argmax(corrected, axis=1)]
+    div_peaks = t_np[np.argmax(divergence, axis=1)]
     print(
-        f"Burst at {center:.2f}: min ARI {min_ari:.2f}, "
+        f"Burst at {center:.2f}: min ARI {min(aris):.2f}, "
         f"frame-mean ARI {ari_mean:.2f}\n"
         f"  saliency peaks   {min(peaks):.3f}-{max(peaks):.3f}, "
-        f"moved by unused weights: {n_moved}/{len(runs)}\n"
+        f"moved by unused weights: {sum(moved)}/{len(runs)}\n"
         f"  divergence peaks {min(div_peaks):.3f}-{max(div_peaks):.3f}"
     )
 _, raw_g, corr_g, cohort_div, _ = burst_rows[0][2][0]

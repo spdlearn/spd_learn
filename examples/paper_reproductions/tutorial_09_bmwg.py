@@ -103,13 +103,14 @@ import numpy as np
 import torch
 
 from gevd_tutorial_utils import enable_style
+from scipy.linalg import eigh
 from scipy.optimize import minimize
 
 import spd_learn.functional as spd
 
 
 enable_style()
-dt = torch.float64
+torch.set_default_dtype(torch.float64)
 EDGES = ((0, 1), (1, 2), (2, 3), (3, 0), (0, 2))
 LABELS = tuple(f"M{i}-M{j}" for i, j in EDGES)
 
@@ -117,7 +118,7 @@ M = 4  # Nodes
 D = 2  # Features per node
 E = len(EDGES)
 changed_edge = EDGES.index((0, 2))
-EYE = torch.eye(D, dtype=dt)
+EYE = torch.eye(D)
 
 ######################################################################
 # 1.2 From scalar to matrix-weighted graphs
@@ -129,16 +130,16 @@ EYE = torch.eye(D, dtype=dt)
 # replaces each scalar with a scaled identity block. This lets us take
 # the difference between the two nodes one feature at a time.
 
-incidence = torch.zeros((E, M), dtype=dt)
+incidence = torch.zeros(E, M)
 for e, (i, j) in enumerate(EDGES):
     incidence[e, i] = 1.0
     incidence[e, j] = -1.0
 
-# Stack one (M * D, D) block per edge.
-B = torch.kron(incidence.unsqueeze(-1), EYE)
+# Stack one (M * D, D) block B_e per edge.
+block_incidence = torch.kron(incidence.unsqueeze(-1), EYE)
 print(f"Incidence vectors: {incidence.shape}")
-print(f"Block incidence matrices: {B.shape}")
-print(f"Edge {LABELS[changed_edge]}:\n{B[changed_edge]}")
+print(f"Block incidence matrices: {block_incidence.shape}")
+print(f"Edge {LABELS[changed_edge]}:\n{block_incidence[changed_edge]}")
 
 ######################################################################
 # 1.3 Two ways to change an edge
@@ -160,7 +161,7 @@ D_STAR = 1.5
 eta = D_STAR / np.sqrt(2.0)
 log_r = np.arccosh(np.sqrt(np.cosh(eta)))
 r = np.exp(log_r)
-W0 = torch.diag(torch.tensor([r, 1.0 / r], dtype=dt))
+W0 = torch.diag(torch.tensor([r, 1.0 / r]))
 
 # Scale the penalty on feature 1 alone.
 W_scale = W0.clone()
@@ -169,10 +170,7 @@ W_scale[0, 0] *= np.exp(D_STAR)
 # Rotate both principal directions while preserving their strengths.
 theta = np.deg2rad(45)
 cos_theta, sin_theta = np.cos(theta), np.sin(theta)
-rotation = torch.tensor(
-    [[cos_theta, -sin_theta], [sin_theta, cos_theta]],
-    dtype=dt,
-)
+rotation = torch.tensor([[cos_theta, -sin_theta], [sin_theta, cos_theta]])
 W_rot = rotation @ W0 @ rotation.mT
 
 for name, weight in (("Scaling", W_scale), ("Rotation", W_rot)):
@@ -214,7 +212,7 @@ for name, delta in directions.items():
 # gives :math:`W'=A^{-\top}WA^{-1}`. We apply this transformation to both
 # weights and compare their distances again.
 
-A = torch.tensor([[2.0, 0.3], [0.0, 0.5]], dtype=dt)
+A = torch.tensor([[2.0, 0.3], [0.0, 0.5]])
 A_inv = torch.linalg.inv(A)
 W0_transformed = A_inv.mT @ W0 @ A_inv
 W_rot_transformed = A_inv.mT @ W_rot @ A_inv
@@ -224,7 +222,7 @@ for name, baseline, rotated in (
     ("Changed units", W0_transformed, W_rot_transformed),
 ):
     airm = spd.airm_distance(baseline, rotated).item()
-    frobenius = torch.linalg.matrix_norm(rotated - baseline).item()
+    frobenius = spd.distance_euclid(baseline, rotated).item()
     print(f"{name:16s}  AIRM = {airm:.6f}  Frobenius = {frobenius:.3f}")
 
 ######################################################################
@@ -260,19 +258,12 @@ for name, baseline, rotated in (
 # and the other positive. They sum to zero because their sum is the change
 # in log-determinant, and rotation preserves the determinant.
 
-
-def gevd_modes(W_a, W_b):
-    """Solve W_b v = lam W_a v via Cholesky reduction."""
-    L = torch.linalg.cholesky(W_a)
-    Li = torch.linalg.inv(L)
-    lam, U = torch.linalg.eigh(spd.ensure_sym(Li @ W_b @ Li.mT))
-    return lam, Li.mT @ U
-
-
-lam_rot, V_rot = gevd_modes(W0, W_rot)
-assert abs(float(W_rot.trace() - W0.trace())) < 1e-12
-assert abs(float(lam_rot.log().norm()) - D_STAR) < 1e-13
-figures.plot_contours(W0, W_scale, W_rot, lam_rot, V_rot.numpy())
+# Solve W_rot v = lam W0 v with the Cholesky factor of W0.
+lam_rot, V_rot = eigh(W_rot, W0)
+eta_rot = np.log(lam_rot)
+assert abs((W_rot - W0).trace()) < 1e-12
+assert abs(np.linalg.norm(eta_rot) - D_STAR) < 1e-13
+figures.plot_contours(W0, W_scale, W_rot, torch.from_numpy(lam_rot), V_rot)
 plt.show()
 
 ######################################################################
@@ -292,31 +283,24 @@ plt.show()
 #    <details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
 #    <summary class="sd-summary-title sd-card-header">Python for the fixed-distance slider frames</summary>
 
-rt0, irt0 = spd.matrix_sqrt_inv.apply(W0)
-S_sc = irt0 @ spd.log_map_airm(W0, W_scale) @ irt0
-S_rt = irt0 @ spd.log_map_airm(W0, W_rot) @ irt0
+tangent_scale = spd.log_map_airm(W0, W_scale)
+tangent_rot = spd.log_map_airm(W0, W_rot)
+end_labels = {0.0: "One-direction scale", 1.0: "Pure 45° rotation"}
 slider_frames = []
-for u in np.linspace(0.0, 1.0, 11):
-    S_u = (1.0 - float(u)) * S_sc + float(u) * S_rt
-    S_u = D_STAR * S_u / torch.linalg.matrix_norm(S_u)
-    W_u = spd.exp_map_airm(W0, rt0 @ S_u @ rt0)
-    lam_u, V_u = gevd_modes(W0, W_u)
-    lbl = (
-        "One-direction scale"
-        if u == 0
-        else ("Pure 45° rotation" if u == 1 else f"{int(u * 100)}% rotation")
-    )
-    U_u = (W0 @ V_u).numpy() * lam_u.sqrt().numpy()
-    primal = [U_u[:, 0], U_u[:, 1]]
+for mix in np.linspace(0.0, 1.0, 11):
+    tangent = torch.lerp(tangent_scale, tangent_rot, mix)
+    W_mix = spd.exp_map_airm(W0, tangent, t=D_STAR / spd.norm(tangent, W0))
+    lam, V = eigh(W_mix, W0)
+    arrow_tips = W0.numpy() @ V * np.sqrt(lam)
     slider_frames.append(
         dict(
-            label=lbl,
+            label=end_labels.get(mix, f"{mix:.0%} rotation"),
             w0=W0.numpy(),
-            w1=W_u.numpy(),
-            primal=primal,
-            eta=lam_u.log().numpy(),
-            d_airm=spd.airm_distance(W0, W_u).item(),
-            d_trace=float((W_u.trace() - W0.trace()).item()),
+            w1=W_mix.numpy(),
+            primal=list(arrow_tips.T),
+            eta=np.log(lam),
+            d_airm=spd.airm_distance(W0, W_mix).item(),
+            d_trace=(W_mix - W0).trace().item(),
         )
     )
 
@@ -382,8 +366,8 @@ RHO = 0.5  # Diagonal ridge in the graph precision
 
 def precision(W):
     """Return Q(W) for weights of shape (..., E, D, D)."""
-    laplacian = torch.einsum("eab,...ebf,ecf->...ac", B, W, B)
-    return spd.ensure_sym(laplacian) + RHO * torch.eye(M * D, dtype=dt)
+    edge_terms = block_incidence @ W @ block_incidence.mT
+    return RHO * torch.eye(M * D) + edge_terms.sum(-3)
 
 
 ######################################################################
@@ -405,23 +389,23 @@ def precision(W):
 #    + \underbrace{\frac{\nu}{2}\sum_e
 #    [\operatorname{tr}(W_e)-\log\det W_e]}_{\text{prior}}.
 #
-# In ``phi``, ``nu_e`` multiplies the log-determinant and ``psi``
-# multiplies the trace. Both default to :math:`\nu` here. We pass them
-# separately because the MAP estimates in Section 4 use different
-# coefficients.
+# In ``negative_log_posterior``, ``logdet_coeff`` multiplies the
+# log-determinant and ``trace_coeff`` multiplies the trace. Both default
+# to :math:`\nu` here. We pass them separately because the MAP estimates in
+# Section 4 use different coefficients.
 
 NU = D + 2
 
 
-def phi(W, S, n, nu_e=NU, psi=NU):
-    """Return the potential with log-determinant and trace coefficients."""
+def negative_log_posterior(W, S, n, logdet_coeff=NU, trace_coeff=NU):
+    """Return the potential Φ(W), up to an additive constant."""
     Q = precision(W)
-    logdet_Q = torch.linalg.slogdet(Q).logabsdet
-    data_term = n * ((S * Q).sum((-2, -1)) - logdet_Q)
+    data_term = n * ((S * Q).sum((-2, -1)) - torch.logdet(Q))
 
     trace_W = torch.diagonal(W, dim1=-2, dim2=-1).sum((-2, -1))
-    logdet_W = torch.linalg.slogdet(W).logabsdet.sum(-1)
-    return 0.5 * (data_term + psi * trace_W - nu_e * logdet_W)
+    logdet_W = torch.logdet(W).sum(-1)
+    prior_term = trace_coeff * trace_W - logdet_coeff * logdet_W
+    return 0.5 * (data_term + prior_term)
 
 
 ######################################################################
@@ -449,17 +433,18 @@ def phi(W, S, n, nu_e=NU, psi=NU):
 # We use the eigenvalues of :math:`T_e` to check the reverse step.
 
 
-def propose_weights(W, gradient, h, gen):
-    sqrt_W, _ = spd.matrix_sqrt_inv.apply(W)
-    drift = spd.ensure_sym(-h * (sqrt_W @ gradient @ sqrt_W))
+def propose_weights(W, gradient, step_size, gen):
+    """Draw T_e and W'_e as in the formulas above, with h = step_size."""
+    sqrt_W = spd.matrix_sqrt.apply(W)
+    drift = spd.ensure_sym(-step_size * (sqrt_W @ gradient @ sqrt_W))
 
     n_coeffs = spd.triangular_dimension(D)
-    noise = torch.randn(*W.shape[:-2], n_coeffs, dtype=dt, generator=gen)
-    tangent = drift + np.sqrt(2.0 * h) * spd.vec_to_sym(noise)
+    noise = torch.randn(*W.shape[:-2], n_coeffs, generator=gen)
+    tangent = drift + np.sqrt(2.0 * step_size) * spd.vec_to_sym(noise)
 
-    exp_tangent, values, _, _ = spd.modeig_forward(tangent, torch.exp)
+    exp_tangent = spd.matrix_exp.apply(tangent)
     proposal = spd.ensure_sym(sqrt_W @ exp_tangent @ sqrt_W)
-    return proposal, tangent, drift, values
+    return proposal, tangent, drift
 
 
 ######################################################################
@@ -483,36 +468,37 @@ def propose_weights(W, gradient, h, gen):
 # .. raw:: html
 #
 #    <details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
-#    <summary class="sd-summary-title sd-card-header">Implementation of a ConeMALA step</summary>
+#    <summary class="sd-summary-title sd-card-header">Implementation of a ConeMALA step and the sampling loop</summary>
 
 
 def potential_and_gradient(W, S, n):
     weights = W.detach().requires_grad_(True)
-    potential = phi(weights, S, n)
+    potential = negative_log_posterior(weights, S, n)
     gradient = torch.autograd.grad(potential.sum(), weights)[0]
     return potential.detach(), spd.ensure_sym(gradient)
 
 
-def conemala_step(W, potential, gradient, S, n, h, gen):
+def conemala_step(W, potential, gradient, S, n, step_size, gen):
     """Propose all edge weights jointly and apply the acceptance test."""
-    proposal, tangent, drift, values = propose_weights(W, gradient, h, gen)
+    proposal, tangent, drift = propose_weights(W, gradient, step_size, gen)
     new_potential, new_gradient = potential_and_gradient(proposal, S, n)
 
     # Express the return move in the frame of the proposed weights.
     root, inv_root = spd.matrix_sqrt_inv.apply(proposal)
     relative = spd.ensure_sym(inv_root @ W @ inv_root)
-    modeig = spd.modeig_forward(relative, torch.log)
-    reverse_tangent, reverse_values = modeig[0], modeig[3]
-    assert torch.allclose(values, -reverse_values.flip(-1), atol=1e-9)
-    reverse_drift = spd.ensure_sym(-h * (root @ new_gradient @ root))
+    reverse_tangent = spd.matrix_log.apply(relative)
+    xi = torch.linalg.eigvalsh(tangent)
+    reverse_xi = torch.linalg.eigvalsh(reverse_tangent)
+    assert torch.allclose(xi, -reverse_xi.flip(-1), atol=1e-9)
+    reverse_drift = spd.ensure_sym(-step_size * (root @ new_gradient @ root))
 
-    # Gaussian noise has variance 2h in each tangent coordinate.
+    # Gaussian noise has variance 2 * step_size in each tangent coordinate.
     axes = (-3, -2, -1)
     forward_error = (tangent - drift).square().sum(axes)
     reverse_error = (reverse_tangent - reverse_drift).square().sum(axes)
-    log_ratio = (forward_error - reverse_error) / (4.0 * h)
+    log_ratio = (forward_error - reverse_error) / (4.0 * step_size)
     log_accept = potential - new_potential + log_ratio
-    uniform = torch.rand(potential.shape, dtype=dt, generator=gen)
+    uniform = torch.rand(potential.shape, generator=gen)
     accept = uniform.log() < log_accept
     keep = accept[..., None, None, None]
     return (
@@ -521,6 +507,22 @@ def conemala_step(W, potential, gradient, S, n, h, gen):
         torch.where(keep, new_gradient, gradient),
         accept,
     )
+
+
+def run_chains(W, S, n, step_size, burn, keep, thin=1, seed=0):
+    """Advance the chains; return the kept draws and the acceptance rate."""
+    gen = torch.Generator().manual_seed(seed)
+    potential, gradient = potential_and_gradient(W, S, n)
+    draws, acceptance = [], 0.0
+    for t in range(burn + keep):
+        W, potential, gradient, accept = conemala_step(
+            W, potential, gradient, S, n, step_size, gen
+        )
+        if t >= burn:
+            acceptance += accept.double().mean().item() / keep
+            if (t - burn + 1) % thin == 0:
+                draws.append(W)
+    return torch.stack(draws), acceptance
 
 
 ######################################################################
@@ -563,21 +565,13 @@ def conemala_step(W, potential, gradient, S, n, h, gen):
 # first 200 iterations of each and average the diagonal entries over the
 # chains, the five edges and the remaining 400 iterations.
 
-S_zero = torch.zeros((M * D, M * D), dtype=dt)
-gen0 = torch.Generator().manual_seed(9)
-W_cur = EYE.repeat(32, E, 1, 1)
-potential, gradient = potential_and_gradient(W_cur, S_zero, 0)
-prior_draws = []
-for step in range(600):
-    W_cur, potential, gradient, _ = conemala_step(
-        W_cur, potential, gradient, S_zero, 0, 0.12, gen0
-    )
-    if step >= 200:
-        prior_draws.append(W_cur)
-
-prior_stack = torch.stack(prior_draws)
-min_eig = float(torch.linalg.eigvalsh(prior_stack).min())
-mean_diag = float(prior_stack.mean((0, 1, 2)).diagonal().mean())
+S_zero = torch.zeros(M * D, M * D)
+W_start = EYE.repeat(32, E, 1, 1)
+prior_draws, _ = run_chains(
+    W_start, S_zero, n=0, step_size=0.12, burn=200, keep=400, seed=9
+)
+min_eig = float(torch.linalg.eigvalsh(prior_draws).min())
+mean_diag = float(prior_draws.mean((0, 1, 2)).diagonal().mean())
 assert min_eig > 0.0 and abs(mean_diag - 1.0) < 0.05
 print(f"Prior (n=0): min eig {min_eig:.3f}, mean diag {mean_diag:.3f}")
 
@@ -634,46 +628,28 @@ W_BASE = EYE.repeat(E, 1, 1)
 W_BASE[changed_edge] = W0
 
 
-def fit_map(S, n, iso=False):
-    ti, tj = torch.tril_indices(D, D)
-    n_coeffs = spd.triangular_dimension(D)
-    pars = (NU / D, NU / D) if iso else (NU - D - 1.0, NU)
+def fit_map(S, n, isotropic=False):
+    n_coeffs = 1 if isotropic else spd.triangular_dimension(D)
+    prior_coeffs = (NU / D, NU / D) if isotropic else (NU - D - 1.0, NU)
 
     def to_W(x):
-        if iso:
+        x = x.reshape(E, n_coeffs)
+        if isotropic:
             return x.exp()[..., None] * EYE
-        L = torch.zeros(E, D, D, dtype=dt)
-        L[:, ti, tj] = x
-        return spd.cholesky_exp.apply(L)
+        # cholesky_exp reads only the lower triangle.
+        log_chol = spd.vec_to_sym(x, preserve_norm=False, upper=False)
+        return spd.cholesky_exp.apply(log_chol)
 
-    def obj(x_np):
-        x = torch.tensor(x_np, dtype=dt).reshape(E, -1).requires_grad_(True)
-        v = phi(to_W(x), S, n, *pars)
-        return v.item(), torch.autograd.grad(v, x)[0].reshape(-1).numpy()
+    def objective(x_np):
+        x = torch.tensor(x_np, requires_grad=True)
+        potential = negative_log_posterior(to_W(x), S, n, *prior_coeffs)
+        return potential.item(), torch.autograd.grad(potential, x)[0].numpy()
 
     opts = {"ftol": 1e-13, "gtol": 1e-5}
-    x0 = np.zeros(E if iso else E * n_coeffs)
-    res = minimize(obj, x0, jac=True, method="L-BFGS-B", options=opts)
-    assert float(np.max(np.abs(res.jac))) < 1e-3
-    return to_W(torch.from_numpy(res.x).reshape(E, -1))
-
-
-def run_chains(S, n, W_init, burn=1000, keep=15000, thin=30, h=0.0045):
-    """Run four chains per dataset; return (draw, chain, dataset, E, D, D)."""
-    gen = torch.Generator().manual_seed(0)
-    # Different starting scales, so that split R-hat can reveal slow mixing.
-    scales = torch.tensor([0.5, 0.8, 1.25, 2.0], dtype=dt)
-    W = scales[:, None, None, None, None] * W_init
-    potential, gradient = potential_and_gradient(W, S, n)
-    draws, accepted = [], 0.0
-    for t in range(burn + keep):
-        state = (W, potential, gradient)
-        W, potential, gradient, ok = conemala_step(*state, S, n, h, gen)
-        if t >= burn:
-            accepted += ok.double().mean().item() / keep
-            if (t - burn + 1) % thin == 0:
-                draws.append(W)
-    return torch.stack(draws), accepted
+    x0 = np.zeros(E * n_coeffs)
+    res = minimize(objective, x0, jac=True, method="L-BFGS-B", options=opts)
+    assert np.abs(res.jac).max() < 1e-3
+    return to_W(torch.from_numpy(res.x))
 
 
 def split_rhat(draws):
@@ -684,27 +660,33 @@ def split_rhat(draws):
     return ((half - 1) / half + x.mean(0).var(0) / within).sqrt()
 
 
-def sim_cov(W, n, seed):
-    Lq = np.linalg.cholesky(precision(W).numpy())
-    z = np.random.default_rng(seed).standard_normal((M * D, n))
-    y = np.linalg.solve(Lq.T, z).T
-    return torch.from_numpy((y.T @ y) / n).to(dt)
+def simulate_covariance(W, n, seed):
+    """Return S for n observations x ~ N(0, Q(W)^-1)."""
+    noise = np.random.default_rng(seed).standard_normal((M * D, n))
+    L = torch.linalg.cholesky(precision(W))
+    x = torch.linalg.solve(L.mT, torch.from_numpy(noise))
+    return spd.real_covariance(x)  # Does not subtract the mean.
 
 
 N_OBS, N_REP = 600, 10
-W_sp, W_rt = W_BASE.clone(), W_BASE.clone()
-W_sp[changed_edge], W_rt[changed_edge] = W_scale, W_rot
-contexts = (W_BASE, W_BASE, W_sp, W_rt)  # C0, C0', scaled, rotated
+W_scaled_graph, W_rotated_graph = W_BASE.clone(), W_BASE.clone()
+W_scaled_graph[changed_edge] = W_scale
+W_rotated_graph[changed_edge] = W_rot
+# C0, C0' and the two modified graphs, once per repetition.
+contexts = (W_BASE, W_BASE, W_scaled_graph, W_rotated_graph) * N_REP
 S_all = torch.stack(
-    [
-        sim_cov(W, N_OBS, 4 * rep + k)
-        for rep in range(N_REP)
-        for k, W in enumerate(contexts)
-    ]
+    [simulate_covariance(W, N_OBS, seed) for seed, W in enumerate(contexts)]
 )
 map_all = torch.stack([fit_map(S, N_OBS) for S in S_all])
-iso_all = torch.stack([fit_map(S, N_OBS, True) for S in S_all])
-draws, acceptance = run_chains(S_all, N_OBS, map_all)
+iso_all = torch.stack([fit_map(S, N_OBS, isotropic=True) for S in S_all])
+
+# Different starting scales, so that split R-hat can reveal slow mixing.
+scales = torch.tensor([0.5, 0.8, 1.25, 2.0])
+W_start = scales[:, None, None, None, None] * map_all
+# Shape of the draws: (draw, chain, dataset, E, D, D).
+draws, acceptance = run_chains(
+    W_start, S_all, N_OBS, step_size=0.0045, burn=1000, keep=15000, thin=30
+)
 rhat = split_rhat(draws).max().item()
 # Pool the chains: (repetition, context, draw, edge, D, D).
 chains = draws.flatten(0, 1).transpose(0, 1).unflatten(0, (N_REP, 4))
@@ -821,10 +803,11 @@ estimates = {
     "Isotropic BMWG": iso_all.unflatten(0, (N_REP, 4)),
 }
 errs = {name: relative_errors(est) for name, est in estimates.items()}
-methods_eta = [("Planted truth", *lam_rot.log().tolist())]
+methods_eta = [("Planted truth", *eta_rot)]
 for name, est in estimates.items():
-    lam, _ = gevd_modes(est[0, 0, changed_edge], est[0, 3, changed_edge])
-    methods_eta.append((name, *lam.log().tolist()))
+    baseline, _, _, rotated = est[0, :, changed_edge]
+    lam, _ = eigh(rotated, baseline)
+    methods_eta.append((name, *np.log(lam)))
 
 print("Relative error, mean ± SD over the repetitions")
 for name, err in errs.items():

@@ -2,10 +2,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Figures and interactive explorer for the ProLand Stiefel optimization tutorial."""
 
-import json
-
-from uuid import uuid4
-
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -15,7 +11,7 @@ from gevd_tutorial_utils import (
     SPD_GREY,
     SPD_ORANGE,
     SPD_PURPLE,
-    _widget_card,
+    _slider_card,
     style_axes,
 )
 
@@ -64,7 +60,6 @@ def plot_infeasible_escape(b_pro, b_ret):
 
 def proland_landing_explorer(frames):
     """Interactive SVG slider over sampled Landing strengths rho and retraction."""
-    uid = f"proland_{uuid4().hex[:10]}"
     x_min, x_max = -1.32, 0.72
     y_min, y_max = -0.26, 1.44
     px0, px1 = 26.0, 254.0
@@ -126,28 +121,12 @@ def proland_landing_explorer(frames):
             font-weight="600">● Local (0,1)</text>
       <text x="{(px0 + px1) / 2:.0f}" y="184" font-size="10" text-anchor="middle"
             fill="#4B5563">Basis vector B = (B₁, B₂)ᵀ trajectory</text>"""
-    controls = f"""
-      <style>@media print {{ #{uid} [data-c] {{ display:none }} }}</style>
-      <div data-c hidden style="margin-bottom:8px;">
-        <label for="{uid}_s" style="font-weight:600;display:block;margin-bottom:4px;">
-          Feasibility rule: <span data-lbl>{f0["lbl"]}</span></label>
-        <input id="{uid}_s" type="range" min="0" max="{len(data) - 1}" value="{init}"
-               aria-valuetext="{f0["lbl"]}" style="width:100%;accent-color:{SPD_BLUE};">
-      </div>
-      <div aria-live="polite" aria-atomic="true"
-           style="padding:8px 10px;border-radius:6px;background:#F9FAFB;
-                  font-family:ui-monospace,monospace;font-size:11.5px;">
+    readout = f"""
         <div>Converged minimum: <strong data-bs style="color:{f0["col"]};">{f0["basin"]}</strong></div>
         <div>Final objective f(BA): <strong data-ls>{f0["loss"]}</strong></div>
         <div>Peak tube excursion max |BᵀB−1|: <strong data-vm>{f0["vmax"]}</strong></div>
-        <div>Final feasibility |BᵀB−1|: <strong data-ve>{f0["vend"]}</strong></div>
-      </div>"""
-    script = f"""
-      const r = document.getElementById("{uid}");
-      const s = r.querySelector("input");
-      const F = {json.dumps(data, separators=(",", ":"))};
-      s.addEventListener("input", () => {{
-        const f = F[+s.value];
+        <div>Final feasibility |BᵀB−1|: <strong data-ve>{f0["vend"]}</strong></div>"""
+    update = """
         r.querySelector("[data-tr]").setAttribute("d", f.path);
         const e = r.querySelector("[data-end]");
         e.setAttribute("cx", f.ex);
@@ -159,20 +138,19 @@ def proland_landing_explorer(frames):
         r.querySelector("[data-ls]").textContent = f.loss;
         r.querySelector("[data-vm]").textContent = f.vmax;
         r.querySelector("[data-ve]").textContent = f.vend;
-        s.setAttribute("aria-valuetext", f.lbl);
-      }});
-      r.querySelector("[data-c]").hidden = false;"""
-    return _widget_card(
-        uid,
+        s.setAttribute("aria-valuetext", f.lbl);"""
+    return _slider_card(
         "Final minimum for sampled values of ρ",
         "Same start and schedule, nine feasibility rules. ρ = 0.20, 0.30 and 0.34 reach "
         "the global minimum (−1, 0); ρ = 0.23, the other sampled values and retraction "
         "end at (0, 1).",
         svg,
-        controls,
-        script,
-        svg_w=272,
-        svg_h=192,
+        frames=data,
+        start=init,
+        label=f"Feasibility rule: <span data-lbl>{f0['lbl']}</span>",
+        value_text=f0["lbl"],
+        readout=readout,
+        update=update,
     )
 
 

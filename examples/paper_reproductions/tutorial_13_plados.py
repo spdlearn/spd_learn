@@ -50,8 +50,8 @@ multiplications, with zero per-step retractions.
 
    `OpenReview (HwXLxgDn5l) <https://openreview.net/forum?id=HwXLxgDn5l>`__ ·
    `Preprint (arXiv 2610.07750) <https://arxiv.org/abs/2610.07750>`__ ·
-   :func:`~spd_learn.functional.grassmann_distance` ·
-   :func:`~spd_learn.functional.orthogonal_polar_factor` ·
+   :func:`~spd_learn.functional.stiefel_landing` ·
+   :func:`~spd_learn.functional.stiefel_tangent_projection` ·
    :class:`~spd_learn.modules.BiMap`
 
 .. meta::
@@ -129,97 +129,89 @@ from gevd_tutorial_utils import enable_style
 
 import spd_learn.functional as spd
 
+from spd_learn.init import stiefel_
+
 
 enable_style()
-dt = torch.float64
+torch.set_default_dtype(torch.float64)
 
 
 def polar_stiefel(mat):
-    """Nearest Stiefel projection Y (Y^T Y)^{-1/2} from a thin SVD.
+    """Nearest Stiefel projection Y (Y^T Y)^{-1/2}.
 
-    ``spd.orthogonal_polar_factor(mat)`` gives the same result for a
-    well-conditioned Y. A rank-deficient Y has no unique projection: refused.
+    A rank-deficient Y has no unique projection: refused. Y^T Y squares the
+    singular values, so values below 1e-5 already count as zero.
     """
-    u, s, vh = torch.linalg.svd(mat, full_matrices=False)
-    if s[-1] <= max(mat.shape) * torch.finfo(mat.dtype).eps * s[0]:
+    if torch.linalg.matrix_rank(mat, atol=1e-5) < mat.shape[1]:
         raise ValueError("mat must have full column rank")
-    return u @ vh
+    return spd.orthogonal_polar_factor(mat)
 
 
 def metropolis_graph(adj):
-    """Build symmetric doubly-stochastic Metropolis weights from adjacency."""
-    deg = adj.sum(axis=1)
-    n_v = len(adj)
-    w_m = np.zeros((n_v, n_v))
-    for i in range(n_v):
-        for j in range(n_v):
-            if i != j and adj[i, j] > 0:
-                w_m[i, j] = 1.0 / (1.0 + max(deg[i], deg[j]))
-        w_m[i, i] = 1.0 - w_m[i].sum()
-    return torch.tensor(w_m, dtype=dt)
+    """Build symmetric doubly-stochastic Metropolis weights from adjacency.
+
+    Linked nodes i and j get 1 / (1 + max(d_i, d_j)), where d is the degree.
+    """
+    degree = adj.sum(axis=1)
+    weights = adj / (1.0 + np.maximum.outer(degree, degree))
+    return torch.tensor(weights + np.diag(1.0 - weights.sum(axis=1)))
+
+
+def ring_graph(n_nodes):
+    """Metropolis weights of a ring (plain averaging for one or two nodes)."""
+    links = np.roll(np.eye(n_nodes, dtype=bool), 1, axis=1)
+    return metropolis_graph(links | links.T)
 
 
 N_NODES, P_DIM, R_SUB = 8, 10, 4
-W_comp = torch.full((N_NODES, N_NODES), 1.0 / N_NODES, dtype=dt)
-adj_r = np.zeros((N_NODES, N_NODES))
-for idx in range(N_NODES):
-    adj_r[idx, (idx - 1) % N_NODES] = 1.0
-    adj_r[idx, (idx + 1) % N_NODES] = 1.0
-W_ring = metropolis_graph(adj_r)
+W_comp = torch.full((N_NODES, N_NODES), 1.0 / N_NODES)
+W_ring = ring_graph(N_NODES)
 
 adj_st = np.zeros((N_NODES, N_NODES))
 adj_st[0, 1:] = adj_st[1:, 0] = 1.0
 W_star = metropolis_graph(adj_st)
 
 rng_g = np.random.default_rng(11)
-u_sym = np.triu(rng_g.uniform(size=(N_NODES, N_NODES)), 1)
-u_sym = u_sym + u_sym.T  # one uniform draw per undirected edge
-adj_er = ((u_sym < 0.65) & (np.eye(N_NODES) == 0)).astype(float)
-W_er = metropolis_graph(adj_er)
-for w_chk in (W_ring, W_star, W_er):
-    assert torch.allclose(w_chk, w_chk.mT)
-    assert torch.allclose(w_chk.sum(1), torch.ones(N_NODES, dtype=dt))
+# one uniform draw per undirected edge
+links = np.triu(rng_g.uniform(size=(N_NODES, N_NODES)) < 0.65, 1)
+W_er = metropolis_graph(links | links.T)
+for gossip_matrix in (W_ring, W_star, W_er):
+    assert torch.allclose(gossip_matrix, gossip_matrix.mT)
+    assert torch.allclose(gossip_matrix.sum(1), torch.ones(N_NODES))
 
-s2_er = float(torch.linalg.matrix_norm(W_er - W_comp, ord=2).item())
-s2_ring = float(torch.linalg.matrix_norm(W_ring - W_comp, ord=2).item())
+sigma_2_er = torch.linalg.matrix_norm(W_er - W_comp, ord=2).item()
+sigma_2_ring = torch.linalg.matrix_norm(W_ring - W_comp, ord=2).item()
 
 
-def penalty_only_trace(w_mat, x_start, gamma=1.0 / 3.0, n_it=18):
-    """Iterate F_gamma(X) = W Phi_gamma(X) and track distance d(X^t) to C."""
-    xt = x_start.clone()
-    i_r = torch.eye(xt.shape[-1], dtype=dt)
-    dists = []
+def penalty_only_trace(gossip_matrix, x_nodes, gamma=1.0 / 3.0, n_it=18):
+    """Distances d(X^t) under F_gamma(X) = W Phi_gamma(X), and tail rate."""
+    distances = []
     for _ in range(n_it + 1):
-        x_bar = polar_stiefel(xt.mean(0))
-        dists.append(float(torch.linalg.norm(xt - x_bar.unsqueeze(0)).item()))
-        yt = xt - gamma * (xt @ (xt.mT @ xt - i_r))
-        xt = torch.einsum("ij,jpr->ipr", w_mat, yt)
-    return np.array(dists)
+        mean_basis = polar_stiefel(x_nodes.mean(0))
+        distances.append(torch.linalg.norm(x_nodes - mean_basis).item())
+        landed_nodes = spd.stiefel_landing(x_nodes, gamma)
+        x_nodes = torch.einsum("ij,jpr->ipr", gossip_matrix, landed_nodes)
+    tail_rate = (distances[-1] / distances[-5]) ** 0.25
+    return np.array(distances), tail_rate
 
 
 torch.manual_seed(4)
-Q_full = spd.orthogonal_polar_factor(torch.randn(P_DIM, P_DIM, dtype=dt))
-Q_base = Q_full[:, :R_SUB]
-X_pert = Q_base.unsqueeze(0).repeat(N_NODES, 1, 1)
-X_pert = X_pert + 0.08 * torch.randn(N_NODES, P_DIM, R_SUB, dtype=dt)
+Q_base = stiefel_(torch.empty(P_DIM, P_DIM))[:, :R_SUB]
+X_pert = Q_base + 0.08 * torch.randn(N_NODES, P_DIM, R_SUB)
 
-d_comp = penalty_only_trace(W_comp, X_pert)
-d_er = penalty_only_trace(W_er, X_pert)
-d_ring = penalty_only_trace(W_ring, X_pert)
-
-rate_c = (d_comp[-1] / d_comp[-5]) ** 0.25
-rate_e = (d_er[-1] / d_er[-5]) ** 0.25
-rate_r = (d_ring[-1] / d_ring[-5]) ** 0.25
-assert abs(rate_c - 1.0 / 3.0) < 0.005 and abs(rate_e - s2_er) < 0.005
-assert abs(rate_r - s2_ring) < 0.005
+d_comp, rate_comp = penalty_only_trace(W_comp, X_pert)
+d_er, rate_er = penalty_only_trace(W_er, X_pert)
+d_ring, rate_ring = penalty_only_trace(W_ring, X_pert)
+assert abs(rate_comp - 1 / 3) < 0.005 and abs(rate_er - sigma_2_er) < 0.005
+assert abs(rate_ring - sigma_2_ring) < 0.005
 print(
     f"Measured tail rate vs linearized ρ* = max(σ₂(W), 1/3):\n"
-    f"  Complete: {rate_c:.4f} vs 0.3333 | "
-    f"ER: {rate_e:.4f} vs {s2_er:.4f}\n"
-    f"  Ring: {rate_r:.4f} vs {s2_ring:.4f}"
+    f"  Complete: {rate_comp:.4f} vs 0.3333 | "
+    f"ER: {rate_er:.4f} vs {sigma_2_er:.4f}\n"
+    f"  Ring: {rate_ring:.4f} vs {sigma_2_ring:.4f}"
 )
 figures.plot_penalty_contraction(
-    np.arange(len(d_comp)), d_comp, d_er, d_ring, s2_er, s2_ring
+    np.arange(len(d_comp)), d_comp, d_er, d_ring, sigma_2_er, sigma_2_ring
 )
 plt.show()
 
@@ -248,25 +240,25 @@ slider_configs = [
     ("8-node Ring · γ = 0.82 (overshoots)", W_ring, 0.82),
 ]
 explorer_frames = []
-for lbl, wm, gm_v in slider_configs:
-    s2_v = float(torch.linalg.matrix_norm(wm - W_comp, ord=2).item())
-    nf_v = abs(1.0 - 2.0 * gm_v)
-    rs_v = max(s2_v, nf_v)
-    tr_d = penalty_only_trace(wm, X_pert, gamma=gm_v, n_it=18)
-    emp_r = float((tr_d[-1] / tr_d[-5]) ** 0.25)
-    th_d = tr_d[0] * (rs_v ** np.arange(len(tr_d), dtype=float))
-    is_norm = nf_v >= s2_v - 1e-6
-    dom = "Normal Landing |1 − 2γ|" if is_norm else "Graph gossip σ₂(W)"
+for label, gossip_matrix, gamma in slider_configs:
+    sigma_2 = torch.linalg.matrix_norm(gossip_matrix - W_comp, ord=2).item()
+    normal_factor = abs(1.0 - 2.0 * gamma)
+    rho_star = max(sigma_2, normal_factor)
+    measured, tail_rate = penalty_only_trace(gossip_matrix, X_pert, gamma)
+    linearized = measured[0] * rho_star ** np.arange(len(measured))
+    bottleneck = "Graph gossip σ₂(W)"
+    if normal_factor > sigma_2:
+        bottleneck = "Normal Landing |1 − 2γ|"
     explorer_frames.append(
         dict(
-            label=lbl,
-            sigma2=s2_v,
-            norm_factor=nf_v,
-            rho_star=rs_v,
-            emp_rate=emp_r,
-            bottleneck=dom,
-            log_emp=np.round(np.log10(np.maximum(tr_d, 1e-12)), 3).tolist(),
-            log_th=np.round(np.log10(np.maximum(th_d, 1e-12)), 3).tolist(),
+            label=label,
+            sigma2=sigma_2,
+            norm_factor=normal_factor,
+            rho_star=rho_star,
+            emp_rate=tail_rate,
+            bottleneck=bottleneck,
+            log_emp=np.log10(measured).round(3).tolist(),
+            log_th=np.log10(linearized).round(3).tolist(),
         )
     )
 
@@ -278,16 +270,18 @@ for lbl, wm, gm_v in slider_configs:
 figures.plados_contraction_explorer(explorer_frames)
 
 ######################################################################
-# 2. Algorithm 1 in seven lines, next to retraction-based DRSGD
-# -------------------------------------------------------------
+# 2. Algorithm 1 in six lines, next to retraction-based DRSGD
+# -----------------------------------------------------------
 #
 # Write :math:`P_{\mathbf{X}}(\mathbf{U}) = \mathbf{U} - \mathbf{X}\operatorname{sym}(\mathbf{X}^\top\mathbf{U})`
 # with :math:`\operatorname{sym}(\mathbf{A}) = \tfrac{1}{2}(\mathbf{A} + \mathbf{A}^\top)`.
 # At iteration :math:`k`, each node :math:`i` evaluates its local mini-batch
 # Euclidean gradient :math:`\widehat{\nabla}f_i(\mathbf{X}_{i,k})`, projects it
-# via :math:`\mathbf{S}_{i,k} = P_{\mathbf{X}_{i,k}}\widehat{\nabla}f_i(\mathbf{X}_{i,k})`,
-# applies :math:`\phi_{1/3}` locally, and exchanges :math:`\mathbf{Y}_{i,k}` in
-# a **single communication round** (Algorithm 1 of :cite:t:`li2027plados`):
+# via :math:`\mathbf{S}_{i,k} = P_{\mathbf{X}_{i,k}}\widehat{\nabla}f_i(\mathbf{X}_{i,k})`
+# (:func:`~spd_learn.functional.stiefel_tangent_projection`), applies
+# :math:`\phi_{1/3}` locally (:func:`~spd_learn.functional.stiefel_landing`), and
+# exchanges :math:`\mathbf{Y}_{i,k}` in a **single communication round**
+# (Algorithm 1 of :cite:t:`li2027plados`):
 #
 # .. math::
 #
@@ -325,13 +319,12 @@ figures.plados_contraction_explorer(explorer_frames)
 # batches; the population covariance is fixed).
 
 
-def plados_step(x_nodes, grad_euc, w_mat, alpha):
+def plados_step(x_nodes, gradient, gossip_matrix, alpha):
     """One decentralized retraction-free PLADOS update (gamma = 1/3)."""
-    xt_g = x_nodes.mT @ grad_euc
-    s_proj = grad_euc - x_nodes @ (0.5 * (xt_g + xt_g.mT))
-    i_r = torch.eye(x_nodes.shape[-1], dtype=x_nodes.dtype)
-    y_land = x_nodes - (1.0 / 3.0) * (x_nodes @ (x_nodes.mT @ x_nodes - i_r))
-    return torch.einsum("ij,jpr->ipr", w_mat, y_land) - alpha * s_proj
+    tangent_gradient = spd.stiefel_tangent_projection(x_nodes, gradient)
+    landed_nodes = spd.stiefel_landing(x_nodes, step_size=1.0 / 3.0)
+    averaged = torch.einsum("ij,j...->i...", gossip_matrix, landed_nodes)
+    return averaged - alpha * tangent_gradient
 
 
 ######################################################################
@@ -342,9 +335,9 @@ def plados_step(x_nodes, grad_euc, w_mat, alpha):
 
 torch.manual_seed(21)
 P_S, R_S = 10, 3
-U_true = spd.orthogonal_polar_factor(torch.randn(P_S, P_S, dtype=dt))
+U_true = stiefel_(torch.empty(P_S, P_S))
 eig_pop = torch.tensor(
-    [3.0, 2.2, 1.6, 0.45, 0.35, 0.28, 0.22, 0.18, 0.14, 0.10], dtype=dt
+    [3.0, 2.2, 1.6, 0.45, 0.35, 0.28, 0.22, 0.18, 0.14, 0.10],
 )
 C_pop = (U_true * eig_pop) @ U_true.mT
 L_pop = torch.linalg.cholesky(C_pop)
@@ -354,43 +347,37 @@ SEEDS = range(10)
 
 def shared_start(gen):
     """Random Stiefel starting point, the same on every node."""
-    q_0 = polar_stiefel(torch.randn((P_S, R_S), generator=gen, dtype=dt))
-    return q_0.unsqueeze(0).repeat(N_NODES, 1, 1)
+    return stiefel_(torch.empty(P_S, R_S), gen).repeat(N_NODES, 1, 1)
 
 
-def run_stochastic_pca(
-    seed,
-    w_mat,
-    use_retraction=False,
-    n_steps=200,
-    alpha0=0.22,
-):
+def run_stochastic_pca(seed, gossip_matrix, use_retraction, n_steps=200):
     """Subspace error of the network average, and node distance d(X)."""
     gen = torch.Generator().manual_seed(seed)
-    xt = shared_start(gen)
-    errs, dists = [], []
+    x_nodes = shared_start(gen)
+    errors, distances = [], []
     for k in range(n_steps + 1):
-        xb = polar_stiefel(xt.mean(0))
-        errs.append(float(spd.grassmann_distance(xb, X_opt).item()))
-        dists.append(float(torch.linalg.norm(xt - xb).item()))
-        eps_mb = torch.randn((N_NODES, 16, P_S), generator=gen, dtype=dt)
-        z_mb = eps_mb @ L_pop.mT
-        g_mb = -((z_mb.mT @ z_mb) / 16.0) @ xt
-        ak = alpha0 / np.sqrt(k + 1.0)
-        if not use_retraction:
-            xt = plados_step(xt, g_mb, w_mat, ak)
-        else:
+        mean_basis = polar_stiefel(x_nodes.mean(0))
+        errors.append(spd.grassmann_distance(mean_basis, X_opt).item())
+        distances.append(torch.linalg.norm(x_nodes - mean_basis).item())
+        samples = torch.randn(N_NODES, 16, P_S, generator=gen) @ L_pop.mT
+        gradient = -spd.real_covariance(samples.mT) @ x_nodes
+        step_size = 0.22 / np.sqrt(k + 1.0)
+        if use_retraction:
             # Project gossip and gradient on the tangent space, then retract
-            step = torch.einsum("ij,jpr->ipr", w_mat, xt) - ak * g_mb
-            xt_s = xt.mT @ step
-            step = step - xt @ (0.5 * (xt_s + xt_s.mT))
-            xt = torch.stack([polar_stiefel(x) for x in xt + step])
-    return np.array([errs, dists])
+            averaged = torch.einsum("ij,jpr->ipr", gossip_matrix, x_nodes)
+            step = spd.stiefel_tangent_projection(
+                x_nodes, averaged - step_size * gradient
+            )
+            x_nodes = spd.orthogonal_polar_factor(x_nodes + step)
+        else:
+            x_nodes = plados_step(x_nodes, gradient, gossip_matrix, step_size)
+    return np.array([errors, distances])
 
 
-def run_seeds(w_mat, use_retraction=False):
-    runs = [run_stochastic_pca(s, w_mat, use_retraction) for s in SEEDS]
-    return np.stack(runs)
+def run_seeds(gossip_matrix, use_retraction=False):
+    return np.stack(
+        [run_stochastic_pca(s, gossip_matrix, use_retraction) for s in SEEDS]
+    )
 
 
 r_plados = run_seeds(W_ring)
@@ -490,78 +477,59 @@ plt.show()
 #    <summary class="sd-summary-title sd-card-header">Python for the multi-node variance and non-IID plateau experiments</summary>
 
 
-def ring_or_avg(n_v):
-    if n_v <= 2:
-        return torch.full((n_v, n_v), 1.0 / n_v, dtype=dt)
-    adj_n = np.zeros((n_v, n_v))
-    for i in range(n_v):
-        adj_n[i, (i - 1) % n_v] = adj_n[i, (i + 1) % n_v] = 1.0
-    return metropolis_graph(adj_n)
+def tail_error(seed, n_nodes):
+    """Squared subspace error at constant step (mean of last 140 steps)."""
+    gen = torch.Generator().manual_seed(1000 * seed + n_nodes)
+    gossip_matrix = ring_graph(n_nodes)
+    x_nodes = X_opt.repeat(n_nodes, 1, 1)
+    squared_errors = []
+    for k in range(220):
+        samples = torch.randn(n_nodes, 8, P_S, generator=gen) @ L_pop.mT
+        gradient = -spd.real_covariance(samples.mT) @ x_nodes
+        x_nodes = plados_step(x_nodes, gradient, gossip_matrix, alpha=0.045)
+        if k >= 80:
+            mean_basis = polar_stiefel(x_nodes.mean(0))
+            error = spd.grassmann_distance(mean_basis, X_opt).item()
+            squared_errors.append(error**2)
+    return np.mean(squared_errors)
 
 
 node_counts = [1, 2, 4, 8, 16]
-
-
-def tail_error(seed, n_cur):
-    """Squared subspace error at constant step (mean of last 140 steps)."""
-    w_n = ring_or_avg(n_cur)
-    gen_n = torch.Generator().manual_seed(1000 * seed + n_cur)
-    xt = X_opt.unsqueeze(0).repeat(n_cur, 1, 1)
-    tail_sq = []
-    for k in range(220):
-        eps_b = torch.randn((n_cur, 8, P_S), generator=gen_n, dtype=dt)
-        z_b = eps_b @ L_pop.mT
-        g_b = -((z_b.mT @ z_b) / 8.0) @ xt
-        xt = plados_step(xt, g_b, w_n, alpha=0.045)
-        if k >= 80:
-            xb = polar_stiefel(xt.mean(0))
-            d_gr = float(spd.grassmann_distance(xb, X_opt).item())
-            tail_sq.append(d_gr**2)
-    return float(np.mean(tail_sq))
-
-
 mse_by_n = np.array([[tail_error(s, n) for n in node_counts] for s in SEEDS])
 speedup_16 = mse_by_n[:, 0] / mse_by_n[:, -1]
 
 
 def run_heterogeneous(seed, alpha=0.02, n_steps=800):
     """Global gradient norm for three non-IID splits of one sample pool."""
-    # Block-skew partitioning, after Appendix D.4, on the 8-node Ring
-    gen_h = torch.Generator().manual_seed(seed)
-    x_start = shared_start(gen_h)
-    blocks = []
-    for i in range(N_NODES):
-        ev_i = eig_pop.clone()
-        ev_i[i % P_S] *= 5.0
-        l_i = torch.linalg.cholesky((U_true * ev_i) @ U_true.mT)
-        z_i = torch.randn((80, P_S), generator=gen_h, dtype=dt)
-        blocks.append(z_i @ l_i.mT)
-    pool_all = torch.cat(blocks, dim=0)
-    C_glob = (pool_all.mT @ pool_all) / len(pool_all)
+    gen = torch.Generator().manual_seed(seed)
+    x_start = shared_start(gen)
+    # Block skew, after Appendix D.4: variance i is 5 times larger on node i
+    eig_nodes = eig_pop * (1.0 + 4.0 * torch.eye(N_NODES, P_S))
+    chol = torch.linalg.cholesky((U_true * eig_nodes[:, None]) @ U_true.mT)
+    blocks = torch.randn(N_NODES, 80, P_S, generator=gen) @ chol.mT
+    C_glob = spd.real_covariance(blocks.flatten(0, 1).mT)
 
     curves = []
-    for rho_h in (0.0, 0.6, 1.0):
-        n_keep = int(80 * rho_h)
-        rem = torch.cat([b[n_keep:] for b in blocks], dim=0)
-        rem = rem[torch.randperm(len(rem), generator=gen_h)]
-        n_sh = 80 - n_keep
-        c_nodes = []
-        for i in range(N_NODES):
-            sh_i = rem[i * n_sh : (i + 1) * n_sh]
-            part = torch.cat([blocks[i][:n_keep], sh_i], dim=0)
-            c_nodes.append((part.mT @ part) / 80.0)
-        c_stack = torch.stack(c_nodes)
-        assert torch.linalg.matrix_norm(c_stack.mean(0) - C_glob) < 1e-12
+    for rho_het in (0.0, 0.6, 1.0):
+        n_keep = int(80 * rho_het)
+        shared = blocks[:, n_keep:]
+        order = torch.randperm(N_NODES * (80 - n_keep), generator=gen)
+        shuffled = shared.flatten(0, 1)[order].view_as(shared)
+        samples = torch.cat([blocks[:, :n_keep], shuffled], dim=1)
+        C_nodes = spd.real_covariance(samples.mT)
+        assert torch.linalg.norm(C_nodes.mean(0) - C_glob) < 1e-12
 
-        xt = x_start
-        g_hist = []
+        x_nodes = x_start
+        grad_norms = []
         for _ in range(n_steps):
-            xb = polar_stiefel(xt.mean(0))
-            gf = -(C_glob @ xb)
-            rgf = gf - xb @ (0.5 * (xb.mT @ gf + gf.mT @ xb))
-            g_hist.append(float(torch.linalg.matrix_norm(rgf).item()))
-            xt = plados_step(xt, -(c_stack @ xt), W_ring, alpha=alpha)
-        curves.append(g_hist)
+            mean_basis = polar_stiefel(x_nodes.mean(0))
+            euclidean_gradient = -C_glob @ mean_basis
+            riemannian_gradient = spd.stiefel_tangent_projection(
+                mean_basis, euclidean_gradient
+            )
+            grad_norms.append(torch.linalg.norm(riemannian_gradient).item())
+            x_nodes = plados_step(x_nodes, -C_nodes @ x_nodes, W_ring, alpha)
+        curves.append(grad_norms)
     return np.array(curves)
 
 

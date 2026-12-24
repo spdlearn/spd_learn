@@ -2,10 +2,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Figures and interactive explorer for the PLADOS decentralized Stiefel tutorial."""
 
-import json
-
-from uuid import uuid4
-
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -15,7 +11,7 @@ from gevd_tutorial_utils import (
     SPD_GREY,
     SPD_ORANGE,
     SPD_PURPLE,
-    _widget_card,
+    _slider_card,
     style_axes,
 )
 
@@ -51,7 +47,6 @@ def plot_penalty_contraction(steps, d_comp, d_er, d_ring, s2_er, s2_ring):
 
 def plados_contraction_explorer(frames):
     """Interactive SVG slider sweeping (graph topology, Landing gamma) on log10 d(X^t)."""
-    uid = f"plados_{uuid4().hex[:10]}"
     px0, px1 = 38.0, 254.0
     py0, py1 = 160.0, 28.0
     y_lo, y_hi = -9.5, 0.5
@@ -98,28 +93,12 @@ def plados_contraction_explorer(frames):
       <text x="6" y="158" font-size="9.2" fill="#6B7280">10⁻⁹</text>
       <text x="{(px0 + px1) / 2:.0f}" y="182" font-size="10" text-anchor="middle"
             fill="#4B5563">Iteration t = 0 … {n_t}</text>"""
-    controls = f"""
-      <style>@media print {{ #{uid} [data-c] {{ display:none }} }}</style>
-      <div data-c hidden style="margin-bottom:8px;">
-        <label for="{uid}_s" style="font-weight:600;display:block;margin-bottom:4px;">
-          Setting: <span data-lbl>{f0["lbl"]}</span></label>
-        <input id="{uid}_s" type="range" min="0" max="{len(data) - 1}" value="{init}"
-               aria-valuetext="{f0["lbl"]}" style="width:100%;accent-color:{SPD_BLUE};">
-      </div>
-      <div aria-live="polite" aria-atomic="true"
-           style="padding:8px 10px;border-radius:6px;background:#F9FAFB;
-                  font-family:ui-monospace,monospace;font-size:11.5px;">
+    readout = f"""
         <div>Graph σ₂(W): <strong data-s2>{f0["s2"]}</strong> · |1 − 2γ|: <strong data-nr>{f0["nrm"]}</strong></div>
         <div>Linearized ρ* = max(σ₂, |1−2γ|): <strong data-rs style="color:{SPD_ORANGE};">{f0["rs"]}</strong></div>
         <div>Measured tail contraction: <strong data-re style="color:{SPD_BLUE};">{f0["re"]}</strong></div>
-        <div>Active bottleneck: <strong data-dm>{f0["dom"]}</strong></div>
-      </div>"""
-    script = f"""
-      const r = document.getElementById("{uid}");
-      const s = r.querySelector("input");
-      const F = {json.dumps(data, separators=(",", ":"))};
-      s.addEventListener("input", () => {{
-        const f = F[+s.value];
+        <div>Active bottleneck: <strong data-dm>{f0["dom"]}</strong></div>"""
+    update = """
         r.querySelector("[data-em]").setAttribute("d", f.emp);
         r.querySelector("[data-th]").setAttribute("d", f.th);
         r.querySelector("[data-lbl]").textContent = f.lbl;
@@ -128,18 +107,19 @@ def plados_contraction_explorer(frames):
         r.querySelector("[data-rs]").textContent = f.rs;
         r.querySelector("[data-re]").textContent = f.re;
         r.querySelector("[data-dm]").textContent = f.dom;
-        s.setAttribute("aria-valuetext", f.lbl);
-      }});
-      r.querySelector("[data-c]").hidden = false;"""
-    return _widget_card(
-        uid,
+        s.setAttribute("aria-valuetext", f.lbl);"""
+    return _slider_card(
         "Interactive RSI Contraction Explorer: Topology σ₂(W) vs. Normal |1 − 2γ|",
         "Sweep across network topologies and Landing coefficients γ: Lemma A.3 splits "
         "normal errors orthogonally into consensus-normal and disagreement parts, "
         "and Lemma A.4 bounds their linearized factors by |1 − 2γ| and σ₂(W).",
         svg,
-        controls,
-        script,
+        frames=data,
+        start=init,
+        label=f"Setting: <span data-lbl>{f0['lbl']}</span>",
+        value_text=f0["lbl"],
+        readout=readout,
+        update=update,
         svg_w=272,
         svg_h=190,
     )

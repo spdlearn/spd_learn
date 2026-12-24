@@ -52,7 +52,7 @@ objective progress from feasibility restoration:
 
    `OpenReview (0CDQfZWRNF) <https://openreview.net/forum?id=0CDQfZWRNF>`__ ·
    `Preprint (arXiv 2611.00236) <https://arxiv.org/abs/2611.00236>`__ ·
-   :func:`~spd_learn.init.stiefel_` ·
+   :func:`~spd_learn.functional.stiefel_landing` ·
    :func:`~spd_learn.functional.bimap_transform` ·
    :class:`~spd_learn.modules.BiMap`
 
@@ -126,7 +126,12 @@ from spd_learn.init import stiefel_
 
 
 enable_style()
-dt = torch.float64
+torch.set_default_dtype(torch.float64)
+
+
+def gram_error(mat):
+    """Gram error C = B^T B - I, zero on the Stiefel manifold."""
+    return mat.mT @ mat - torch.eye(mat.shape[-1])
 
 
 def compact_polar(mat, tol=1e-12):
@@ -143,59 +148,50 @@ def project_product(mat, b_fac, a_fac):
     return pb @ mat + (mat - pb @ mat) @ pa
 
 
+def dense_directions(b_t, a_t, gradient, momentum):
+    """Muon directions D_B, D_A and next momentum of the dense Algorithm 1."""
+    projected = project_product(gradient, b_t, a_t)
+    momentum = 0.9 * project_product(momentum, b_t, a_t) + 0.1 * projected
+    y_t = compact_polar(0.9 * momentum + 0.1 * projected)
+    d_a = torch.linalg.pinv(b_t) @ y_t
+    d_b = (y_t - b_t @ d_a) @ torch.linalg.pinv(a_t)
+    return d_b, d_a, momentum
+
+
 def run_rank1_benchmark(mode="proland", rho=0.30, steps=800):
     """Run Appendix H & L.5 rank-1 two-minimum benchmark."""
-    b_cur = torch.tensor([[0.5], [np.sqrt(3.0) / 2.0]], dtype=dt)
-    a_cur = 1.5 * b_cur.mT.clone()
-    h_ema = torch.zeros((2, 2), dtype=dt)
-    i_1 = torch.eye(1, dtype=dt)
-    b_hist, v_max = [b_cur.squeeze(1).numpy().copy()], 0.0
+    curvature = torch.tensor([[1.0, 4.0], [4.0, 1.0]])
+    target = torch.diag(torch.tensor([1.5, 1.0]))
+    b_t = torch.tensor([[0.5], [np.sqrt(3.0) / 2.0]])
+    a_t = 1.5 * b_t.mT
+    momentum = torch.zeros(2, 2)
+    b_path = [b_t]
     for t in range(steps):
-        gam = 0.2 * (0.97 ** max(0, t - 100))
-        w_m = b_cur @ a_cur
-        g_m = torch.stack(
-            [
-                torch.stack([w_m[0, 0] - 1.5, 4.0 * w_m[0, 1]]),
-                torch.stack([4.0 * w_m[1, 0], w_m[1, 1] - 1.0]),
-            ]
-        )
-        pg = project_product(g_m, b_cur, a_cur)
-        h_ema = 0.9 * project_product(h_ema, b_cur, a_cur) + 0.1 * pg
-        y_pol = compact_polar(0.9 * h_ema + 0.1 * pg)
-        bp, ap = torch.linalg.pinv(b_cur), torch.linalg.pinv(a_cur)
-        d_a = bp @ y_pol
-        d_b = (y_pol - b_cur @ d_a) @ ap
+        step_size = 0.2 * (0.97 ** max(0, t - 100))
+        gradient = curvature * (b_t @ a_t - target)
+        d_b, d_a, momentum = dense_directions(b_t, a_t, gradient, momentum)
+        b_moved, a_t = b_t - step_size * d_b, a_t - step_size * d_a
         if mode == "proland":
-            c_err = b_cur.mT @ b_cur - i_1
-            b_cur = b_cur - gam * d_b - rho * (b_cur @ c_err)
-            a_cur = a_cur - gam * d_a
+            b_t = spd.stiefel_landing(b_t, rho) - step_size * d_b
         else:
-            b_tmp, a_tmp = b_cur - gam * d_b, a_cur - gam * d_a
-            nrm = torch.linalg.norm(b_tmp)
-            b_cur = b_tmp / nrm
-            a_cur = a_tmp * nrm if mode == "scaled" else a_tmp
-        v_cur = abs(float((b_cur.mT @ b_cur - 1.0).item()))
-        v_max = max(v_max, v_cur)
-        b_hist.append(b_cur.squeeze(1).numpy().copy())
-    w_end = b_cur @ a_cur
-    f_end = 0.5 * float(
-        (w_end[0, 0] - 1.5) ** 2
-        + (w_end[1, 1] - 1.0) ** 2
-        + 4.0 * w_end[0, 1] ** 2
-        + 4.0 * w_end[1, 0] ** 2
-    )
-    v_end = abs(float((b_cur.mT @ b_cur - 1.0).item()))
-    return np.array(b_hist), f_end, v_max, v_end
+            b_t = spd.orthogonal_polar_factor(b_moved)
+        if mode == "scaled":  # keep the product BA
+            a_t = b_t.mT @ b_moved @ a_t
+        b_path.append(b_t)
+    loss = 0.5 * (curvature * (b_t @ a_t - target) ** 2).sum().item()
+    b_path = torch.stack(b_path)
+    violation = gram_error(b_path).abs().flatten().tolist()
+    return b_path.squeeze(2).numpy(), loss, max(violation), violation[-1]
 
 
-b_pro, f_pro, vm_pro, ve_pro = run_rank1_benchmark("proland", rho=0.30)
-b_ret, f_ret, _, ve_ret = run_rank1_benchmark("retract")
+b_pro, f_pro, peak_violation, final_violation = run_rank1_benchmark("proland")
+b_ret, f_ret, _, _ = run_rank1_benchmark("retract")
 _, f_scl, _, _ = run_rank1_benchmark("scaled")
-assert abs(f_pro - 0.500) < 1e-6 and ve_pro < 1e-12
+assert abs(f_pro - 0.500) < 1e-6 and final_violation < 1e-12
 assert abs(f_ret - 1.125) < 1e-6 and abs(f_scl - 1.125) < 1e-6
 print(
     f"ProLand (ρ=0.30): f = {f_pro:.3f} (global min)\n"
-    f"  peak |BᵀB-1| = {vm_pro:.3f}, final = {ve_pro:.1e}"
+    f"  peak |BᵀB-1| = {peak_violation:.3f}, final = {final_violation:.1e}"
 )
 print(
     f"Polar retraction: f = {f_ret:.3f} (local min)\n"
@@ -238,19 +234,20 @@ rho_specs = [
     ("proland", 0.70, "Landing, ρ = 0.70"),
     ("retract", 0.00, "Per-step polar retraction"),
 ]
-for md, rv, lb in rho_specs:
-    bh, fl, vm, ve = run_rank1_benchmark(md, rho=rv)
-    sub = np.vstack([bh[:180:3], bh[180::20], bh[-1:]])
-    bsn = "Global min diag(1.5, 0)" if fl < 0.7 else "Local min diag(0, 1)"
+for mode, rho, label in rho_specs:
+    b_path, loss, viol_max, viol_end = run_rank1_benchmark(mode, rho)
+    points = np.vstack([b_path[:180:3], b_path[180::20], b_path[-1:]])
+    is_global = loss < 0.7
+    basin = "Global min diag(1.5, 0)" if is_global else "Local min diag(0, 1)"
     explorer_frames.append(
         dict(
-            pts=np.round(sub, 4).tolist(),
-            end_xy=np.round(bh[-1], 4).tolist(),
-            label=lb,
-            loss=fl,
-            viol_max=vm,
-            viol_end=ve,
-            basin=bsn,
+            pts=np.round(points, 4).tolist(),
+            end_xy=np.round(b_path[-1], 4).tolist(),
+            label=label,
+            loss=loss,
+            viol_max=viol_max,
+            viol_end=viol_end,
+            basin=basin,
         )
     )
 
@@ -283,6 +280,9 @@ figures.proland_landing_explorer(explorer_frames)
 #    \mathbf{D}_{B,t} = (\mathbf{I}_m - \mathbf{P}_{B_t})\mathbf{Y}_t\mathbf{A}_t^\dagger, \qquad
 #    \mathbf{B}_{t+1} = \mathbf{B}_t - \gamma_t\mathbf{D}_{B,t}
 #                       - \rho\,\mathbf{B}_t(\mathbf{B}_t^\top\mathbf{B}_t - \mathbf{I}_r) .
+#
+# The first and last terms of :math:`\mathbf{B}_{t+1}` are one call of
+# :func:`~spd_learn.functional.stiefel_landing`.
 #
 # Because :math:`\mathbf{B}_t^\top(\mathbf{I}_m - \mathbf{P}_{B_t}) = \mathbf{0}`
 # holds **at arbitrary rank and even when** :math:`\mathbf{B}_t \notin \operatorname{St}(m, r)`,
@@ -345,26 +345,27 @@ figures.proland_landing_explorer(explorer_frames)
 #    :math:`\operatorname{polar}(\mathbf{J}_t) = (\mathbf{Q}_L\operatorname{polar}(\mathbf{K}_c))\mathbf{Q}_R^\top`.
 
 
-def proland_thin_step(b_t, a_t, g_a, g_b, l_h, r_h, gam, rho=0.05, beta=0.9):
+def proland_thin_step(b_t, a_t, g_a, g_b, momentum, step_size, rho, beta=0.9):
     """One Algorithm 2 ProLand update using a thin polar core."""
-    m_a = beta * ((b_t.mT @ l_h) @ r_h.mT) + (1.0 - beta) * g_a
-    m_b = beta * (l_h @ (r_h.mT @ a_t.mT)) + (1.0 - beta) * g_b
-    hm_a = beta * m_a + (1.0 - beta) * g_a
-    hm_b = beta * m_b + (1.0 - beta) * g_b
-    bp, ap = torch.linalg.pinv(b_t), torch.linalg.pinv(a_t)
-    l_new = torch.cat([bp.mT, m_b - b_t @ (bp @ m_b)], dim=1)
-    r_new = torch.cat([m_a.mT, ap], dim=1)
-    l_j = torch.cat([bp.mT, hm_b - b_t @ (bp @ hm_b)], dim=1)
-    r_j = torch.cat([hm_a.mT, ap], dim=1)
-    q_l, l_c = torch.linalg.qr(l_j, mode="reduced")
-    q_r, r_c = torch.linalg.qr(r_j, mode="reduced")
-    u_y = q_l @ compact_polar(l_c @ r_c.mT)
-    bp_u = bp @ u_y
-    d_a = bp_u @ q_r.mT
-    d_b = (u_y - b_t @ bp_u) @ (q_r.mT @ ap)
-    i_r = torch.eye(b_t.shape[1], dtype=b_t.dtype)
-    b_next = b_t - gam * d_b - rho * (b_t @ (b_t.mT @ b_t - i_r))
-    return b_next, a_t - gam * d_a, d_b, l_new, r_new
+    left, right = momentum  # M = L R^T
+    m_a = beta * (b_t.mT @ left @ right.mT) + (1.0 - beta) * g_a
+    m_b = beta * (left @ (right.mT @ a_t.mT)) + (1.0 - beta) * g_b
+    lookahead_a = beta * m_a + (1.0 - beta) * g_a
+    lookahead_b = beta * m_b + (1.0 - beta) * g_b
+    b_pinv, a_pinv = torch.linalg.pinv(b_t), torch.linalg.pinv(a_t)
+    momentum_left = torch.cat([b_pinv.mT, m_b - b_t @ (b_pinv @ m_b)], dim=1)
+    momentum_right = torch.cat([m_a.mT, a_pinv], dim=1)
+    lookahead_left = torch.cat(
+        [b_pinv.mT, lookahead_b - b_t @ (b_pinv @ lookahead_b)], dim=1
+    )
+    lookahead_right = torch.cat([lookahead_a.mT, a_pinv], dim=1)
+    q_l, l_c = torch.linalg.qr(lookahead_left)
+    q_r, r_c = torch.linalg.qr(lookahead_right)
+    polar_left = q_l @ compact_polar(l_c @ r_c.mT)
+    d_a = b_pinv @ polar_left @ q_r.mT
+    d_b = (polar_left - b_t @ (b_pinv @ polar_left)) @ (q_r.mT @ a_pinv)
+    b_next = spd.stiefel_landing(b_t, rho) - step_size * d_b
+    return b_next, a_t - step_size * d_a, (momentum_left, momentum_right)
 
 
 ######################################################################
@@ -375,79 +376,60 @@ def proland_thin_step(b_t, a_t, g_a, g_b, l_h, r_h, gam, rho=0.05, beta=0.9):
 
 torch.manual_seed(7)
 M_D, N_D, R_D = 24, 16, 3
-I_R = torch.eye(R_D, dtype=dt)
-B_init = stiefel_(torch.empty(M_D, R_D, dtype=dt))
-B_init = B_init + 0.10 * torch.randn(M_D, R_D, dtype=dt)
-A_init = 0.5 * torch.randn(R_D, N_D, dtype=dt)
-
-B_dense, A_dense = B_init.clone(), A_init.clone()
-B_thin, A_thin = B_init.clone(), A_init.clone()
-H_dense = torch.zeros((M_D, N_D), dtype=dt)
-L_h = torch.zeros((M_D, 1), dtype=dt)
-R_h = torch.zeros((N_D, 1), dtype=dt)
-RHO_T, GAM_T = 0.15, 0.04
+RHO, STEP_SIZE = 0.15, 0.04
+B_dense = stiefel_(torch.empty(M_D, R_D)) + 0.10 * torch.randn(M_D, R_D)
+A_dense = 0.5 * torch.randn(R_D, N_D)
+B_thin, A_thin = B_dense, A_dense
+momentum = torch.zeros(M_D, N_D)
+thin_momentum = (torch.zeros(M_D, 1), torch.zeros(N_D, 1))
 err_ortho, err_gram, err_core = 0.0, 0.0, 0.0
 
 for _ in range(25):
-    G_step = torch.randn(M_D, N_D, dtype=dt)
-    p_g = project_product(G_step, B_dense, A_dense)
-    H_dense = 0.9 * project_product(H_dense, B_dense, A_dense) + 0.1 * p_g
-    Y_d = compact_polar(0.9 * H_dense + 0.1 * p_g)
-    bp_d, ap_d = torch.linalg.pinv(B_dense), torch.linalg.pinv(A_dense)
-    da_d = bp_d @ Y_d
-    db_d = (Y_d - B_dense @ da_d) @ ap_d
-    orth_cur = float(torch.linalg.matrix_norm(B_dense.mT @ db_d))
-    err_ortho = max(err_ortho, orth_cur)
-    c_t = B_dense.mT @ B_dense - I_R
-    c_rec = (
-        (1.0 - 2.0 * RHO_T) * c_t
-        + (RHO_T**2 - 2.0 * RHO_T) * (c_t @ c_t)
-        + (RHO_T**2) * (c_t @ c_t @ c_t)
-        + (GAM_T**2) * (db_d.mT @ db_d)
+    G_step = torch.randn(M_D, N_D)
+    D_B, D_A, momentum = dense_directions(B_dense, A_dense, G_step, momentum)
+    err_ortho = max(err_ortho, torch.linalg.norm(B_dense.mT @ D_B))
+    C_t = gram_error(B_dense)
+    C_next = (
+        (1.0 - 2.0 * RHO) * C_t
+        + (RHO**2 - 2.0 * RHO) * (C_t @ C_t)
+        + RHO**2 * (C_t @ C_t @ C_t)
+        + STEP_SIZE**2 * (D_B.mT @ D_B)
     )
-    B_dense = B_dense - GAM_T * db_d - RHO_T * (B_dense @ c_t)
-    A_dense = A_dense - GAM_T * da_d
-    c_after = B_dense.mT @ B_dense - I_R
-    err_gram = max(err_gram, float(torch.linalg.matrix_norm(c_after - c_rec)))
+    B_dense = spd.stiefel_landing(B_dense, RHO) - STEP_SIZE * D_B
+    A_dense = A_dense - STEP_SIZE * D_A
+    err_gram = max(err_gram, torch.dist(gram_error(B_dense), C_next))
 
-    B_thin, A_thin, _, L_h, R_h = proland_thin_step(
-        B_thin,
-        A_thin,
-        B_thin.mT @ G_step,
-        G_step @ A_thin.mT,
-        L_h,
-        R_h,
-        gam=GAM_T,
-        rho=RHO_T,
+    g_a, g_b = B_thin.mT @ G_step, G_step @ A_thin.mT
+    B_thin, A_thin, thin_momentum = proland_thin_step(
+        B_thin, A_thin, g_a, g_b, thin_momentum, STEP_SIZE, RHO
     )
-    diff_ba = float(torch.linalg.matrix_norm(B_dense - B_thin)) + float(
-        torch.linalg.matrix_norm(A_dense - A_thin)
-    )
-    err_core = max(err_core, diff_ba)
+    gap = torch.dist(B_dense, B_thin) + torch.dist(A_dense, A_thin)
+    err_core = max(err_core, gap)
 
 assert err_ortho < 1e-14 and err_gram < 1e-14 and err_core < 1e-13
 
-# Illustration with prescribed orthonormal directions (no objective, no A):
-# d_orth obeys B^T D = 0; d_unp adds a component along B.
-gammas = [0.004, 0.008, 0.016, 0.032, 0.064]
-viol_orth, viol_unproj = [], []
-U_fix = stiefel_(torch.empty(M_D, M_D, dtype=dt))
-for gm in gammas:
-    b_o = U_fix[:, :R_D].clone()
-    b_u = U_fix[:, :R_D].clone()
+U_fix = stiefel_(torch.empty(M_D, M_D))
+
+
+def violation_floor(step_size, along_b):
+    """Violation after 100 updates along prescribed orthonormal directions.
+
+    There is no objective and no A. With along_b = 0 the directions obey
+    B^T D = 0; otherwise they also have a component along B.
+    """
+    b_t = U_fix[:, :R_D]
     for k in range(100):
         ref_col = torch.roll(U_fix, shifts=k, dims=1)[:, R_D : 2 * R_D]
-        pb_o = b_o @ torch.linalg.pinv(b_o)
-        d_orth, _ = torch.linalg.qr(ref_col - pb_o @ ref_col, mode="reduced")
-        b_o = b_o - gm * d_orth - 0.15 * (b_o @ (b_o.mT @ b_o - I_R))
-        pb_u = b_u @ torch.linalg.pinv(b_u)
-        q_u, _ = torch.linalg.qr(ref_col - pb_u @ ref_col, mode="reduced")
-        d_unp = 0.6 * b_u + 0.8 * q_u
-        b_u = b_u - gm * d_unp - 0.15 * (b_u @ (b_u.mT @ b_u - I_R))
-    v_o = torch.linalg.matrix_norm(b_o.mT @ b_o - I_R, ord=2).item()
-    v_u = torch.linalg.matrix_norm(b_u.mT @ b_u - I_R, ord=2).item()
-    viol_orth.append(float(v_o))
-    viol_unproj.append(float(v_u))
+        p_b = b_t @ torch.linalg.pinv(b_t)
+        d_orth = torch.linalg.qr(ref_col - p_b @ ref_col).Q
+        d_b = along_b * b_t + (1.0 - along_b**2) ** 0.5 * d_orth
+        b_t = spd.stiefel_landing(b_t, RHO) - step_size * d_b
+    return torch.linalg.matrix_norm(gram_error(b_t), ord=2).item()
+
+
+gammas = [0.004, 0.008, 0.016, 0.032, 0.064]
+viol_orth = [violation_floor(gamma, along_b=0.0) for gamma in gammas]
+viol_unproj = [violation_floor(gamma, along_b=0.6) for gamma in gammas]
 
 log_v = np.log(viol_orth[-1] / viol_orth[0])
 slope_orth = log_v / np.log(gammas[-1] / gammas[0])
@@ -506,43 +488,41 @@ plt.show()
 #    <summary class="sd-summary-title sd-card-header">Python for the synthetic BiMap adapter comparison</summary>
 
 M_CH, P_SUB, R_AD, N_STEP = 12, 6, 3, 100
-I_AD = torch.eye(R_AD, dtype=dt)
 
 
 def adapt_bimap_lora(seed, method, lr):
     """Return loss and violation at all N_STEP + 1 states, and the final W."""
     torch.manual_seed(seed)
-    w_0 = stiefel_(torch.empty(M_CH, P_SUB, dtype=dt))
-    b_gt = stiefel_(torch.empty(M_CH, R_AD, dtype=dt))
-    a_gt = 0.45 * torch.randn(R_AD, P_SUB, dtype=dt)
-    c_ep = spd.real_covariance(torch.randn(24, M_CH, 40, dtype=dt))
-    c_ep = c_ep + 0.1 * torch.eye(M_CH, dtype=dt)
-    y_ep = spd.bimap_transform(c_ep, w_0 + b_gt @ a_gt)
-    b_f = stiefel_(torch.empty(M_CH, R_AD, dtype=dt))
-    a_f = 0.05 * torch.randn(R_AD, P_SUB, dtype=dt)
-    lh = torch.zeros((M_CH, 1), dtype=dt)
-    rh = torch.zeros((P_SUB, 1), dtype=dt)
-    ha, hb = torch.zeros_like(a_f), torch.zeros_like(b_f)
+    w_0 = stiefel_(torch.empty(M_CH, P_SUB))
+    b_star = stiefel_(torch.empty(M_CH, R_AD))
+    a_star = 0.45 * torch.randn(R_AD, P_SUB)
+    covs = spd.real_covariance(torch.randn(24, M_CH, 40))
+    covs = covs + 0.1 * torch.eye(M_CH)
+    targets = spd.bimap_transform(covs, w_0 + b_star @ a_star)
+    b_t = stiefel_(torch.empty(M_CH, R_AD))
+    a_t = 0.05 * torch.randn(R_AD, P_SUB)
+    momentum = (torch.zeros(M_CH, 1), torch.zeros(P_SUB, 1))
+    m_a, m_b = torch.zeros_like(a_t), torch.zeros_like(b_t)
     hist = []
     for t in range(N_STEP + 1):
-        w_eff = (w_0 + b_f @ a_f).requires_grad_(True)
-        y_hat = spd.bimap_transform(c_ep, w_eff)
-        loss = (spd.airm_distance(y_hat, y_ep) ** 2).mean()
-        viol = torch.linalg.matrix_norm(b_f.mT @ b_f - I_AD, ord=2)
-        hist.append((loss.item(), viol.item()))
+        w_t = (w_0 + b_t @ a_t).requires_grad_(True)
+        outputs = spd.bimap_transform(covs, w_t)
+        loss = (spd.airm_distance(outputs, targets) ** 2).mean()
+        violation = torch.linalg.matrix_norm(gram_error(b_t), ord=2)
+        hist.append((loss.item(), violation.item()))
         if t == N_STEP:
-            return np.array(hist).T, w_eff.detach()
-        (g_w,) = torch.autograd.grad(loss, w_eff)
-        gam = lr * min(1.0, (N_STEP - t - 1) / 40.0)
-        g_a, g_b = b_f.mT @ g_w, g_w @ a_f.mT
+            return np.array(hist).T, w_t.detach()
+        (g_w,) = torch.autograd.grad(loss, w_t)
+        step_size = lr * min(1.0, (N_STEP - t - 1) / 40.0)
+        g_a, g_b = b_t.mT @ g_w, g_w @ a_t.mT
         if method == "Per-factor Muon":
-            ha, hb = 0.85 * ha + 0.15 * g_a, 0.85 * hb + 0.15 * g_b
-            a_f = a_f - gam * compact_polar(0.85 * ha + 0.15 * g_a)
-            b_f = b_f - gam * compact_polar(0.85 * hb + 0.15 * g_b)
+            m_a, m_b = 0.85 * m_a + 0.15 * g_a, 0.85 * m_b + 0.15 * g_b
+            a_t = a_t - step_size * compact_polar(0.85 * m_a + 0.15 * g_a)
+            b_t = b_t - step_size * compact_polar(0.85 * m_b + 0.15 * g_b)
         else:
             rho = 0.12 if method == "ProLand" else 0.0
-            b_f, a_f, _, lh, rh = proland_thin_step(
-                b_f, a_f, g_a, g_b, lh, rh, gam=gam, rho=rho, beta=0.85
+            b_t, a_t, momentum = proland_thin_step(
+                b_t, a_t, g_a, g_b, momentum, step_size, rho, beta=0.85
             )
 
 
@@ -555,24 +535,24 @@ def final_loss(seed, method, lr):
 
 
 LR_GRID = (0.0125, 0.025, 0.05, 0.1, 0.2)
-runs, lr_best, summary = {}, {}, []
+runs, summary = {}, []
 for name in ("ProLand", "No Landing", "Per-factor Muon"):
     tune = [[final_loss(s, name, lr) for s in range(5)] for lr in LR_GRID]
-    lr_best[name] = LR_GRID[int(np.argmin(np.median(tune, axis=1)))]
-    out = [adapt_bimap_lora(s, name, lr_best[name]) for s in range(100, 110)]
+    lr_best = LR_GRID[np.argmin(np.median(tune, axis=1))]
+    out = [adapt_bimap_lora(s, name, lr_best) for s in range(100, 110)]
     runs[name] = np.stack([hist for hist, _ in out])
     peak = runs[name][:, 1].max(axis=1)
-    q_l, q_v = np.median(runs[name][:, :, -1], axis=0)
+    final = runs[name][:, :, -1]
+    median_final_loss, median_final_violation = np.median(final, axis=0)
     w_fin = torch.stack([w for _, w in out])
-    w_gram = w_fin.mT @ w_fin - torch.eye(P_SUB, dtype=dt)
-    w_viol = torch.linalg.matrix_norm(w_gram, ord=2).numpy()
+    w_viol = torch.linalg.matrix_norm(gram_error(w_fin), ord=2).numpy()
     s_min = torch.linalg.svdvals(w_fin).min().item()
     summary.append(
-        f"{name}: lr {lr_best[name]}, final loss {q_l:.1e}, "
+        f"{name}: lr {lr_best}, final loss {median_final_loss:.1e}, "
         f"diverged in tuning: {np.isinf(tune).sum()}\n"
         f"  ||B'B - I||: peak {np.median(peak):.2f} "
         f"(above 1 in {(peak > 1).sum()} of 10 runs), "
-        f"final {q_v:.1e}\n"
+        f"final {median_final_violation:.1e}\n"
         f"  ||W'W - I||: final {np.median(w_viol):.2f} | "
         f"smallest singular value of any W: {s_min:.2f}"
     )

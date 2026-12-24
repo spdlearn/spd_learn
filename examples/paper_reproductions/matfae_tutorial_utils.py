@@ -2,10 +2,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Figures and interactive explorer for the MatFAE paper walkthrough."""
 
-import json
-
-from uuid import uuid4
-
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -16,7 +12,7 @@ from gevd_tutorial_utils import (
     SPD_ORANGE,
     SPD_PURPLE,
     _ellipse_svg_path,
-    _widget_card,
+    _slider_card,
     spd_ellipse,
     style_axes,
 )
@@ -51,7 +47,6 @@ def plot_activated_pooling(X1_heads, X2_le, X3_le, X3_lc, alpha):
 
 def activated_pooling_explorer(frames):
     """Keyboard-operated SVG slider sweeping geodesic shrinkage alpha in (0, 1]."""
-    uid = f"matfae_{uuid4().hex[:10]}"
     cx, cy, sc = 135.0, 104.0, 31.0
     id_path = _ellipse_svg_path(np.eye(2), cx, cy, sc)
     data = []
@@ -81,42 +76,27 @@ def activated_pooling_explorer(frames):
       <text x="54" y="15" font-size="10.5" fill="{SPD_BLUE}"
             font-weight="600">— LE X₃(α)</text>
       <text x="134" y="15" font-size="10.5" fill="{SPD_ORANGE}">-- LC X₃(α)</text>"""
-    controls = f"""
-      <style>@media print {{ #{uid} [data-c] {{ display:none }} }}</style>
-      <div data-c hidden style="margin-bottom:8px;">
-        <label for="{uid}_s" style="font-weight:600;display:block;margin-bottom:4px;">
-          Geodesic shrinkage α = <span data-a>{f0["a"]}</span></label>
-        <input id="{uid}_s" type="range" min="0" max="{len(data) - 1}" value="{mid}"
-               aria-valuetext="alpha {f0["a"]}" style="width:100%;accent-color:{SPD_BLUE};">
-      </div>
-      <div aria-live="polite" aria-atomic="true"
-           style="padding:8px 10px;border-radius:6px;background:#F9FAFB;
-                  font-family:ui-monospace,monospace;font-size:11.5px;">
+    readout = f"""
         <div>LE dist d_LE(I₂, X₃): <strong data-dle style="color:{SPD_BLUE};">{f0["dle"]}</strong></div>
         <div>LC dist d_LC(I₂, X₃): <strong data-dlc style="color:{SPD_ORANGE};">{f0["dlc"]}</strong></div>
-        <div>LE condition κ(X₃): <strong data-kap style="color:{SPD_PURPLE};">{f0["kap"]}</strong></div>
-      </div>"""
-    script = f"""
-      const r = document.getElementById("{uid}");
-      const s = r.querySelector("input");
-      const F = {json.dumps(data, separators=(",", ":"))};
-      s.addEventListener("input", () => {{
-        const f = F[+s.value];
+        <div>LE condition κ(X₃): <strong data-kap style="color:{SPD_PURPLE};">{f0["kap"]}</strong></div>"""
+    update = """
         r.querySelector("[data-le]").setAttribute("d", f.le);
         r.querySelector("[data-lc]").setAttribute("d", f.lc);
         ["a", "dle", "dlc", "kap"].forEach(k =>
-          r.querySelector(`[data-${{k}}]`).textContent = f[k]);
-        s.setAttribute("aria-valuetext", "alpha " + f.a);
-      }});
-      r.querySelector("[data-c]").hidden = false;"""
-    return _widget_card(
-        uid,
+          r.querySelector(`[data-${k}]`).textContent = f[k]);
+        s.setAttribute("aria-valuetext", "alpha " + f.a);"""
+    return _slider_card(
         "Interactive Activated Pooling: Geodesic Shrinkage α ∈ [0.10, 1.00]",
         "Slide α from 0.10 (strong contraction toward I₂) to 1.00 (unshrunk Fréchet mean): "
         "d_LE(I₂, X₃) and d_LC(I₂, X₃) scale linearly with α and κ(X₃) grows with α.",
         svg,
-        controls,
-        script,
+        frames=data,
+        start=mid,
+        label=f"Geodesic shrinkage α = <span data-a>{f0['a']}</span>",
+        value_text=f"alpha {f0['a']}",
+        readout=readout,
+        update=update,
         svg_w=270,
         svg_h=194,
     )
