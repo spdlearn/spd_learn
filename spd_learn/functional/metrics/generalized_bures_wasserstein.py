@@ -366,7 +366,7 @@ def bw_attention_mean(
         check_spd=check_spd,
     )
     for _ in range(n_iter):
-        # ponytail: one eigh for both roots of the same mean - matrix_sqrt_inv
+        # one eigh for both roots of the same mean - matrix_sqrt_inv
         # is matrix_sqrt and matrix_inv_sqrt sharing one decomposition
         try:
             root, inv = matrix_sqrt_inv.apply(mean)

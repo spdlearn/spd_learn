@@ -548,7 +548,8 @@ class SPDBatchNormMeanVar(nn.Module):
                 tangent_ref = torch.zeros_like(tangent[:1])
                 batch_var = tangent_space_variance(tangent, tangent_ref)
             else:
-                # ponytail: uses running_var at batch_size=1, use GroupNorm for B=1
+                # ponytail: one matrix has no dispersion, so reuse running_var. Centred
+                # at itself, it becomes the identity for any input: use batch_size > 1
                 batch_var = self.running_var.clone()
 
             norm_mean = batch_mean
