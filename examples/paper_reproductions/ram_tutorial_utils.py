@@ -2,10 +2,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Figures and interactive explorer for the Riemannian Associative Memory tutorial."""
 
-import json
-
-from uuid import uuid4
-
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -15,7 +11,7 @@ from gevd_tutorial_utils import (
     SPD_GREY,
     SPD_ORANGE,
     SPD_PURPLE,
-    _widget_card,
+    _slider_card,
     style_axes,
 )
 
@@ -70,7 +66,6 @@ def plot_curvature_profiles(u_grid, de_geo, de_sph, de_spd, u_shell):
 
 def curvature_energy_explorer(frames):
     """Keyboard-operated SVG slider sweeping inverse bandwidth beta across beta*=62/3."""
-    uid = f"ram_{uuid4().hex[:10]}"
     x0, x1, y0, y1 = 36.0, 256.0, 156.0, 32.0
 
     def _poly(xs, ys, y_min, y_max):
@@ -130,29 +125,12 @@ def curvature_energy_explorer(frames):
             font-weight="600">— SPD(128) E_vc</text>
       <text x="{(x0 + x1) / 2:.0f}" y="184" font-size="10" text-anchor="middle"
             fill="#4B5563">Normalized geodesic distance r / h</text>"""
-    controls = f"""
-      <style>@media print {{ #{uid} [data-c] {{ display:none }} }}</style>
-      <div data-c hidden style="margin-bottom:8px;">
-        <label for="{uid}_s" style="font-weight:600;display:block;margin-bottom:4px;">
-          Inverse bandwidth β = <span data-b>{f0["b"]}</span>
-          (S⁶³ threshold β* = 20.7)</label>
-        <input id="{uid}_s" type="range" min="0" max="{len(data) - 1}" value="{init}"
-               aria-valuetext="beta {f0["b"]}" style="width:100%;accent-color:{SPD_BLUE};">
-      </div>
-      <div aria-live="polite" aria-atomic="true"
-           style="padding:8px 10px;border-radius:6px;background:#F9FAFB;
-                  font-family:ui-monospace,monospace;font-size:11.5px;">
+    readout = f"""
         <div>S⁶³ center: <strong data-st style="color:{SPD_ORANGE};">{f0["st"]}</strong></div>
         <div>S⁶³ Hess coeff (1 − 62/3β)/(1 + ε): <strong data-hs>{f0["hs"]}</strong></div>
         <div>S⁶³ min radius: <strong data-rs>{f0["rs"]}</strong></div>
-        <div>SPD(128) center: <strong style="color:{SPD_BLUE};">Stable (r = 0.00h)</strong></div>
-      </div>"""
-    script = f"""
-      const r = document.getElementById("{uid}");
-      const s = r.querySelector("input");
-      const F = {json.dumps(data, separators=(",", ":"))};
-      s.addEventListener("input", () => {{
-        const f = F[+s.value];
+        <div>SPD(128) center: <strong style="color:{SPD_BLUE};">Stable (r = 0.00h)</strong></div>"""
+    update = """
         r.querySelector("[data-geo]").setAttribute("d", f.geo);
         r.querySelector("[data-sph]").setAttribute("d", f.sph);
         r.querySelector("[data-spd]").setAttribute("d", f.spd);
@@ -160,21 +138,20 @@ def curvature_energy_explorer(frames):
         c.setAttribute("cx", f.sx);
         c.setAttribute("cy", f.sy);
         ["b", "st", "rs", "hs"].forEach(k =>
-          r.querySelector(`[data-${{k}}]`).textContent = f[k]);
-        s.setAttribute("aria-valuetext", "beta " + f.b);
-      }});
-      r.querySelector("[data-c]").hidden = false;"""
-    return _widget_card(
-        uid,
+          r.querySelector(`[data-${k}]`).textContent = f[k]);
+        s.setAttribute("aria-valuetext", "beta " + f.b);"""
+    return _slider_card(
         "Interactive Ricci Threshold Explorer: S⁶³ Erasure vs. SPD(128) Reinforcement",
         "Sweep β across β* = 62/3 ≈ 20.7: below β*, S⁶³ E_vc flips its memory center "
         "unstable (orange dot moves off-center); at β* the center is degenerate. "
         "SPD(128) stays stable at r = 0.",
         svg,
-        controls,
-        script,
-        svg_w=272,
-        svg_h=192,
+        frames=data,
+        start=init,
+        label=f"Inverse bandwidth β = <span data-b>{f0['b']}</span> (S⁶³ threshold β* = 20.7)",
+        value_text=f"beta {f0['b']}",
+        readout=readout,
+        update=update,
     )
 
 

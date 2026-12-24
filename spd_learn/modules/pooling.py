@@ -9,6 +9,8 @@ them to classification features.
 
 The implementations follow the Riemannian High-Order Pooling (RHOP) framework
 proposed by Hu et al. :cite:p:`hu2026rhop` (ICLR 2026) for brain foundation models.
+:class:`ActivatedPooling` pools the heads of a :class:`~spd_learn.modules.BiMap`
+instead of sequence tokens :cite:p:`singh2027matfae`.
 """
 
 from typing import Optional
@@ -18,12 +20,13 @@ import torch
 from torch import nn
 
 from ..functional import (
+    matrix_exp,
     matrix_log,
     matrix_power,
     sample_covariance,
     trace_normalization,
 )
-from ..functional.metrics import cholesky_log
+from ..functional.metrics import cholesky_exp, cholesky_log
 from .utils import Vech
 
 
@@ -384,3 +387,90 @@ class RHOP(nn.Module):
             fused = token_mean + rhop_feat
 
         return fused
+
+
+class ActivatedPooling(nn.Module):
+    r"""Activated Pooling: Fréchet mean of SPD heads, shrunk toward the identity.
+
+    This is the activated-pooling layer of MatFAE :cite:p:`singh2027matfae`. It
+    pools the outputs of a multi-head :class:`~spd_learn.modules.BiMap` and also
+    replaces the activation, such as :class:`~spd_learn.modules.ReEig`:
+
+    .. math::
+
+        Y = \phi^{-1}\Bigl(\frac{\alpha}{H} \sum_{h=1}^H \phi(X_h)\Bigr)
+
+    where :math:`\phi` is the matrix logarithm for the Log-Euclidean metric and
+    the log-Cholesky map for the Log-Cholesky metric. This moves the Fréchet mean
+    of the heads toward the identity: the distance between the two is multiplied
+    by :math:`\alpha`.
+
+    Parameters
+    ----------
+    alpha : float, default=0.5
+        Shrinkage factor :math:`\alpha` in (0, 1]. With 1, the layer returns the
+        Fréchet mean.
+    metric : str, default="LEM"
+        Riemannian metric. Options: ``"LEM"`` (Log-Euclidean Metric) and
+        ``"LCM"`` (Log-Cholesky Metric).
+    device : torch.device, optional
+        Not used: the layer has no parameters.
+    dtype : torch.dtype, optional
+        Not used: the layer has no parameters.
+
+    See Also
+    --------
+    :class:`~spd_learn.modules.BiMap` : Gives several heads with ``depthwise``.
+    :class:`~spd_learn.modules.ReEig` : Activation by eigenvalue rectification.
+
+    Examples
+    --------
+    >>> import torch
+    >>> from spd_learn.modules import ActivatedPooling, BiMap
+    >>> X = torch.eye(8).expand(16, 1, 8, 8)
+    >>> heads = BiMap(8, 4, depthwise=3)(X)
+    >>> heads.shape
+    torch.Size([16, 3, 4, 4])
+    >>> ActivatedPooling(alpha=0.5)(heads).shape
+    torch.Size([16, 4, 4])
+    """
+
+    # Maps from SPD matrices to the space where the mean is an average, and back
+    _MAPS = {"LEM": (matrix_log, matrix_exp), "LCM": (cholesky_log, cholesky_exp)}
+
+    def __init__(
+        self,
+        alpha: float = 0.5,
+        metric: str = "LEM",
+        device: Optional[torch.device] = None,
+        dtype: Optional[torch.dtype] = None,
+    ) -> None:
+        super().__init__()
+        if not 0 < alpha <= 1:
+            raise ValueError(f"alpha must be in (0, 1], got {alpha}")
+        if metric not in self._MAPS:
+            raise ValueError(
+                f"Unsupported metric '{metric}'. Supported metrics: 'LEM', 'LCM'."
+            )
+        self.alpha = alpha
+        self.metric = metric
+
+    def forward(self, X: torch.Tensor) -> torch.Tensor:
+        r"""Pool the heads of each sample.
+
+        Parameters
+        ----------
+        X : torch.Tensor
+            SPD matrices of shape `(..., n_heads, n, n)`.
+
+        Returns
+        -------
+        torch.Tensor
+            SPD matrices of shape `(..., n, n)`.
+        """
+        log_map, exp_map = self._MAPS[self.metric]
+        mean_of_heads = log_map.apply(X).mean(dim=-3)
+        return exp_map.apply(self.alpha * mean_of_heads)
+
+    def extra_repr(self) -> str:
+        return f"alpha={self.alpha}, metric={self.metric!r}"

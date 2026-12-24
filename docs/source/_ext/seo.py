@@ -192,7 +192,7 @@ def _load_citation() -> dict | None:
 
         return yaml.safe_load(CITATION.read_text())
     except (ImportError, OSError, ValueError) as error:
-        # ponytail: JSON-LD just loses the author list; build must not fail on it
+        # JSON-LD just loses the author list; build must not fail on it
         print(f"seo: CITATION.cff not used ({error})")
         return None
 

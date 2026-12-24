@@ -147,129 +147,126 @@ from gevd_tutorial_utils import enable_style
 
 import spd_learn.functional as spd
 
+from spd_learn.modules import LogEig, ReEig
+
 
 enable_style()
-dt = torch.float64
+torch.set_default_dtype(torch.float64)
 sym = spd.ensure_sym
 
 
 def spd_ricci_operator(g_nodes, src, dst, beta=2.5):
-    """Compute matrix-valued AIRM graph Ricci tensor Ric_i(G) on all nodes."""
-    _, inv_rt = spd.matrix_sqrt_inv.apply(g_nodes[src])
-    r_log = spd.matrix_log.apply(sym(inv_rt @ g_nodes[dst] @ inv_rt))
-    d2 = (r_log * r_log).sum(dim=(-1, -2))
-    w_edge = torch.exp(-beta * d2)
-    flux = torch.zeros_like(g_nodes)
-    flux.index_add_(0, src, r_log * w_edge[:, None, None])
-    return sym(-0.5 * (g_nodes @ flux + flux @ g_nodes)), d2
+    """Compute the AIRM Ricci tensors Ric_i(G) and the edge weights w_ij."""
+    inv_rt = spd.matrix_inv_sqrt.apply(g_nodes[src])
+    relative_log = spd.matrix_log.apply(sym(inv_rt @ g_nodes[dst] @ inv_rt))
+    squared_distance = relative_log.pow(2).sum(dim=(-2, -1), keepdim=True)
+    w_edge = torch.exp(-beta * squared_distance)
+    flux = torch.zeros_like(g_nodes).index_add_(0, src, w_edge * relative_log)
+    return -0.5 * sym(g_nodes @ flux + flux @ g_nodes), w_edge
 
 
 def dirichlet_energy_airm(g_nodes, src, dst, beta):
     """Evaluate bounded AIRM graph potential E_beta(G)."""
-    d2 = spd.airm_distance(g_nodes[src], g_nodes[dst]) ** 2
+    squared_distance = spd.airm_distance(g_nodes[src], g_nodes[dst]) ** 2
     if beta < 1e-8:
-        return float((0.25 * d2.sum()).item())
-    return float(((1.0 - torch.exp(-beta * d2)).sum() / (4.0 * beta)).item())
+        return 0.25 * squared_distance.sum()
+    return (1.0 - torch.exp(-beta * squared_distance)).sum() / (4.0 * beta)
 
 
-def evolve_metrics(g_init, src, dst, beta, eps=0.06, n_steps=20):
+def evolve_metrics(g_nodes, src, dst, beta, eps=0.06, n_steps=20):
     """Run discrete SPD Ricci flow and record energy + class distances."""
-    gt = g_init.clone()
-    es, in_d, cr_d = [], [], []
-    n_nodes = len(gt)
-    cls = torch.arange(n_nodes) >= n_nodes // 2
+    n_nodes = len(g_nodes)
     p_i, p_j = torch.triu_indices(n_nodes, n_nodes, offset=1)
-    within = cls[p_i] == cls[p_j]
+    same_class = cls_v[p_i] == cls_v[p_j]
+    energy, within, between = [], [], []
     for step in range(n_steps + 1):
         if step > 0:
-            ric, _ = spd_ricci_operator(gt, src, dst, beta=beta)
-            gt = spd.clamp_eigvals.apply(sym(gt - eps * ric), 1e-4)
-        es.append(dirichlet_energy_airm(gt, src, dst, beta))
-        d_all = spd.airm_distance(gt[p_i], gt[p_j])
-        in_d.append(float(d_all[within].mean().item()))
-        cr_d.append(float(d_all[~within].mean().item()))
-    return gt, np.array(es), np.array(in_d), np.array(cr_d)
+            ric, _ = spd_ricci_operator(g_nodes, src, dst, beta)
+            g_nodes = spd.clamp_eigvals.apply(sym(g_nodes - eps * ric), 1e-4)
+        energy.append(dirichlet_energy_airm(g_nodes, src, dst, beta).item())
+        distance = spd.airm_distance(g_nodes[p_i], g_nodes[p_j])
+        within.append(distance[same_class].mean().item())
+        between.append(distance[~same_class].mean().item())
+    return g_nodes, np.array(energy), np.array(within), np.array(between)
+
+
+def sample_graph(labels, p_within, p_between, seed):
+    """Draw undirected edges and return each one in both directions."""
+    n_nodes = len(labels)
+    i, j = torch.triu_indices(n_nodes, n_nodes, offset=1)
+    p_edge = torch.where(labels[i] == labels[j], p_within, p_between)
+    draws = np.random.default_rng(seed).uniform(size=len(i))
+    adjacency = torch.zeros(n_nodes, n_nodes, dtype=torch.bool)
+    adjacency[i, j] = torch.tensor(draws) < p_edge
+    return torch.where(adjacency | adjacency.mT)
 
 
 # Build a disassortative 16-node graph (cross-edge p=0.55 > within p=0.35)
-rng_h = np.random.default_rng(7)
 N_V, D_M = 16, 4
-cls_v = np.array([0] * 8 + [1] * 8)
-edge_pairs = []
-for i in range(N_V):
-    for j in range(i + 1, N_V):
-        p_ij = 0.35 if cls_v[i] == cls_v[j] else 0.55
-        if rng_h.uniform() < p_ij:
-            edge_pairs.extend([(i, j), (j, i)])
-src_v = torch.tensor([e[0] for e in edge_pairs], dtype=torch.long)
-dst_v = torch.tensor([e[1] for e in edge_pairs], dtype=torch.long)
+cls_v = torch.arange(2).repeat_interleave(N_V // 2)
+src_v, dst_v = sample_graph(cls_v, p_within=0.35, p_between=0.55, seed=7)
 
 torch.manual_seed(3)
-U_a = sym(
-    torch.tensor(
-        [
-            [0.7, 0.2, 0.0, 0.0],
-            [0.2, -0.5, 0.1, 0.0],
-            [0.0, 0.1, 0.3, 0.0],
-            [0.0, 0.0, 0.0, -0.5],
-        ],
-        dtype=dt,
-    )
-)
-U_a = U_a / torch.linalg.matrix_norm(U_a)
-V_orth = sym(torch.diag(torch.tensor([0.5, 0.5, -0.5, -0.5], dtype=dt)))
-G_init = torch.stack(
+U_a = torch.tensor(
     [
-        spd.matrix_exp.apply(
-            (1.05 * U_a if cls_v[i] == 0 else -1.05 * U_a)
-            + 0.30 * sym(torch.randn(D_M, D_M, dtype=dt))
-        )
-        for i in range(N_V)
+        [0.7, 0.2, 0.0, 0.0],
+        [0.2, -0.5, 0.1, 0.0],
+        [0.0, 0.1, 0.3, 0.0],
+        [0.0, 0.0, 0.0, -0.5],
     ]
 )
+U_a = U_a / torch.linalg.matrix_norm(U_a)
+V_diag = torch.diag(torch.tensor([0.5, 0.5, -0.5, -0.5]))
+class_sign = 1 - 2 * cls_v[:, None, None]
+noise = sym(torch.randn(N_V, D_M, D_M))
+G_init = spd.matrix_exp.apply(1.05 * class_sign * U_a + 0.30 * noise)
 
-g_ric, e_ric, in_ric, cr_ric = evolve_metrics(G_init, src_v, dst_v, beta=2.5)
-_, e_iso, in_iso, cr_iso = evolve_metrics(G_init, src_v, dst_v, beta=0.0)
-assert bool(np.all(np.diff(e_ric) <= 1e-9))
-assert bool(np.all(np.diff(e_iso) <= 1e-9))
-assert bool((torch.linalg.eigvalsh(g_ric) > 0).all())
-bridge = torch.tensor(cls_v)[src_v] != torch.tensor(cls_v)[dst_v]
-d_bridge = spd.airm_distance(g_ric[src_v[bridge]], g_ric[dst_v[bridge]])
+g_ricci, energy_ricci, within_ricci, between_ricci = evolve_metrics(
+    G_init, src_v, dst_v, beta=2.5
+)
+_, energy_isotropic, within_isotropic, between_isotropic = evolve_metrics(
+    G_init, src_v, dst_v, beta=0.0
+)
+assert (np.diff([energy_ricci, energy_isotropic]) <= 1e-9).all()
+assert (torch.linalg.eigvalsh(g_ricci) > 0).all()
+bridge = cls_v[src_v] != cls_v[dst_v]
+d_bridge = spd.airm_distance(g_ricci[src_v[bridge]], g_ricci[dst_v[bridge]])
 
 # Check the continuous-time identity dE/dt = -sum tr(G^½ Φ G^-½ Φ) at t = 0
 beta_c = 2.5
 g_req = G_init.clone().requires_grad_(True)
-d2_req = spd.airm_distance(g_req[src_v], g_req[dst_v]) ** 2
-e_req = (1.0 - torch.exp(-beta_c * d2_req)).sum() / (4.0 * beta_c)
-(grad_e,) = torch.autograd.grad(e_req, g_req)
-ric_0, _ = spd_ricci_operator(G_init, src_v, dst_v, beta=beta_c)
+energy = dirichlet_energy_airm(g_req, src_v, dst_v, beta_c)
+(grad_e,) = torch.autograd.grad(energy, g_req)
+ric_0, _ = spd_ricci_operator(G_init, src_v, dst_v, beta_c)
 de_dt = -(grad_e * ric_0).sum()
 rt, inv_rt = spd.matrix_sqrt_inv.apply(G_init)
 whitened = inv_rt[src_v] @ G_init[dst_v] @ inv_rt[src_v]
-r_edge = spd.matrix_log.apply(sym(whitened))
-w_edge = torch.exp(-beta_c * d2_req.detach())[:, None, None]
-phi = torch.zeros_like(G_init).index_add_(0, src_v, w_edge * r_edge)
+relative_log = spd.matrix_log.apply(sym(whitened))
+w_edge = torch.exp(-beta_c * relative_log.pow(2).sum((-2, -1), keepdim=True))
+phi = torch.zeros_like(G_init).index_add_(0, src_v, w_edge * relative_log)
 rate = -torch.einsum("nab,nbc,ncd,nda->", rt, phi, inv_rt, phi)
 assert torch.isclose(de_dt, rate) and rate <= -(phi**2).sum()
 
 # Two limits: a long run at moderate beta, and an oversized Euler step
-_, _, _, cr_long = evolve_metrics(G_init, src_v, dst_v, 1.2, n_steps=200)
-_, e_big, _, _ = evolve_metrics(G_init, src_v, dst_v, 0.0, eps=0.4)
+*_, between_long = evolve_metrics(G_init, src_v, dst_v, 1.2, n_steps=200)
+_, energy_big, _, _ = evolve_metrics(G_init, src_v, dst_v, 0.0, eps=0.4)
 print(
-    f"β=2.5: E_β {e_ric[0]:.2f} -> {e_ric[-1]:.2f} | "
-    f"within {in_ric[0]:.2f} -> {in_ric[-1]:.2f}\n"
-    f"  cross {cr_ric[0]:.2f} -> {cr_ric[-1]:.2f}\n"
-    f"β=0.0: E_0 {e_iso[0]:.1f} -> {e_iso[-1]:.2f} | "
-    f"within {in_iso[0]:.2f} -> {in_iso[-1]:.2f}\n"
-    f"  cross {cr_iso[0]:.2f} -> {cr_iso[-1]:.2f}\n"
+    f"β=2.5: E_β {energy_ricci[0]:.2f} -> {energy_ricci[-1]:.2f} | "
+    f"within {within_ricci[0]:.2f} -> {within_ricci[-1]:.2f}\n"
+    f"  cross {between_ricci[0]:.2f} -> {between_ricci[-1]:.2f}\n"
+    f"β=0.0: E_0 {energy_isotropic[0]:.1f} -> {energy_isotropic[-1]:.2f} | "
+    f"within {within_isotropic[0]:.2f} -> {within_isotropic[-1]:.2f}\n"
+    f"  cross {between_isotropic[0]:.2f} -> {between_isotropic[-1]:.2f}\n"
     f"β=2.5, closest cross-class edge after 20 steps: {d_bridge.min():.2f}\n"
     f"β=2.5, dE/dt at t=0: {de_dt:.4f} (formula {rate:.4f})\n"
     f"β=1.2, cross after 20 / 200 steps: "
-    f"{cr_long[20]:.2f} / {cr_long[-1]:.2f}\n"
-    f"β=0.0, ε=0.4: E_0 {e_big[0]:.0f} -> {e_big[1]:.0f} in one step"
+    f"{between_long[20]:.2f} / {between_long[-1]:.2f}\n"
+    f"β=0.0, ε=0.4: E_0 {energy_big[0]:.0f} -> {energy_big[1]:.0f} "
+    f"in one step"
 )
+steps = np.arange(len(between_ricci))
 figures.plot_metric_evolution_vs_oversmoothing(
-    np.arange(len(cr_ric)), cr_ric, in_ric, cr_iso, in_iso
+    steps, between_ricci, within_ricci, between_isotropic, within_isotropic
 )
 plt.show()
 
@@ -292,31 +289,29 @@ plt.show()
 #    <details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
 #    <summary class="sd-summary-title sd-card-header">Python for sweeping AIRM curvature-gating sharpness β in the interactive explorer</summary>
 
+directions = torch.stack([U_a, V_diag])
 beta_frames = []
-for b_cur in (0.0, 0.4, 1.2, 2.5, 4.0, 6.0):
-    bf = float(b_cur)
-    g_end, e_tr, in_tr, cr_tr = evolve_metrics(G_init, src_v, dst_v, beta=bf)
-    logs_end = spd.matrix_log.apply(g_end)
-    x_proj = (logs_end * U_a).sum(dim=(-1, -2)).numpy()
-    y_proj = (logs_end * V_orth).sum(dim=(-1, -2)).numpy()
-    pts_2d = np.column_stack([x_proj, y_proj])
-    if cr_tr[-1] < 0.5 * cr_tr[0]:
-        reg = "Both classes merged"
-    elif in_tr[-1] < 0.9 * in_tr[0]:
-        reg = "Within-class smoothing, gap kept"
+for beta in (0.0, 0.4, 1.2, 2.5, 4.0, 6.0):
+    g_20, energy, within, between = evolve_metrics(G_init, src_v, dst_v, beta)
+    log_g = spd.matrix_log.apply(g_20)
+    points = torch.einsum("nab,kab->nk", log_g, directions).numpy().round(3)
+    if between[-1] < 0.5 * between[0]:
+        regime = "Both classes merged"
+    elif within[-1] < 0.9 * within[0]:
+        regime = "Within-class smoothing, gap kept"
     else:
-        reg = "Nearly frozen (gate shuts diffusion)"
+        regime = "Nearly frozen (gate shuts diffusion)"
     beta_frames.append(
         dict(
-            beta=bf,
-            c0=np.round(pts_2d[:8], 3).tolist(),
-            c1=np.round(pts_2d[8:], 3).tolist(),
-            e_start=float(e_tr[0]),
-            e_end=float(e_tr[-1]),
-            within_0=float(in_tr[0]),
-            within_d=float(in_tr[-1]),
-            cross_d=float(cr_tr[-1]),
-            regime=reg,
+            beta=beta,
+            c0=points[:8].tolist(),
+            c1=points[8:].tolist(),
+            e_start=energy[0],
+            e_end=energy[-1],
+            within_0=within[0],
+            within_d=within[-1],
+            cross_d=between[-1],
+            regime=regime,
         )
     )
 
@@ -367,9 +362,9 @@ figures.spd_ricci_beta_explorer(beta_frames)
 def tgrelu_spd(mat, floor=1e-4, delta=0.2):
     """Tangent-spaced SPD rectifier spreading clamped eigenvalues apart."""
     ev, vc = torch.linalg.eigh(sym(mat))
-    lg = ev.clamp_min(floor).log()
-    ladder = delta * torch.arange(mat.shape[-1], dtype=mat.dtype)
-    ev_out = torch.where(lg > 0.0, lg, ladder.expand_as(lg)).exp()
+    log_eig = ev.clamp_min(floor).log()
+    ladder = delta * torch.arange(mat.shape[-1])
+    ev_out = torch.where(log_eig > 0.0, log_eig, ladder).exp()
     return sym((vc * ev_out.unsqueeze(-2)) @ vc.mT)
 
 
@@ -381,14 +376,11 @@ def tgrelu_spd(mat, floor=1e-4, delta=0.2):
 
 torch.manual_seed(5)
 N_L, D_L = 8, 3
-adj_l = torch.zeros((N_L, N_L), dtype=dt)
-for i in range(N_L):
-    for off in (1, 2):
-        j = (i + off) % N_L
-        adj_l[i, j] = adj_l[j, i] = 1.0
+# Ring graph: node i is linked to i ± 1 and i ± 2
+adj_l = sum(torch.eye(N_L).roll(off, dims=1) for off in (-2, -1, 1, 2))
 src_l, dst_l = torch.where(adj_l > 0)
 L_lap = torch.diag(adj_l.sum(1)) - adj_l
-H_pert = sym(torch.randn(N_L, D_L, D_L, dtype=dt))
+H_pert = sym(torch.randn(N_L, D_L, D_L))
 LH_heat = torch.einsum("ij,jab->iab", L_lap, H_pert)
 
 etas = [0.006, 0.012, 0.025, 0.050, 0.100]
@@ -396,45 +388,35 @@ lin_errs = []
 for et in etas:
     g_et = spd.matrix_exp.apply(et * H_pert)
     ric_et, _ = spd_ricci_operator(g_et, src_l, dst_l, beta=2.0)
-    lin_errs.append(float(torch.linalg.norm(ric_et - et * LH_heat).item()))
+    lin_errs.append(torch.linalg.norm(ric_et - et * LH_heat).item())
 
 slope_dt = np.log(lin_errs[2] / lin_errs[0]) / np.log(etas[2] / etas[0])
 assert 1.93 < slope_dt < 2.08
 
-Q_rot = spd.orthogonal_polar_factor(torch.randn(4, 4, dtype=dt))
-M_sub = spd.matrix_exp.apply(
-    torch.diag(torch.tensor([-0.7, -0.4, -0.1, 1.25], dtype=dt))
-)
-X_deg = sym(Q_rot @ M_sub @ Q_rot.mT)
+Q_rot = spd.orthogonal_polar_factor(torch.randn(4, 4))
+log_eigenvalues = torch.tensor([-0.7, -0.4, -0.1, 1.25])
+X_distinct = sym(Q_rot @ torch.diag(log_eigenvalues.exp()) @ Q_rot.mT)
 deltas = [0.05, 0.10, 0.20, 0.30, 0.40, 0.50, 0.625, 0.70, 0.80]
-gaps_tg, gaps_re = [], []
-ev_raw, _ = torch.linalg.eigh(X_deg)
+out_tg = torch.stack([tgrelu_spd(X_distinct, delta=d) for d in deltas])
+gaps_tg = torch.linalg.eigh(out_tg).eigenvalues.diff().amin(-1).tolist()
 # ReEig with threshold 1 clamps where TGReLU does, at log-eigenvalue 0
-ev_re = torch.linalg.eigvalsh(spd.clamp_eigvals.apply(X_deg, 1.0))
-gap_re_val = float(torch.pdist(ev_re.unsqueeze(1)).min().item())
-for dl in deltas:
-    out_tg = tgrelu_spd(X_deg, delta=dl)
-    ev_t, _ = torch.linalg.eigh(out_tg)
-    gaps_tg.append(float(torch.pdist(ev_t.unsqueeze(1)).min().item()))
-    gaps_re.append(gap_re_val)
+reeig = ReEig(threshold=1.0)
+gap_re = torch.linalg.eigvalsh(reeig(X_distinct)).diff().min().item()
+gaps_re = [gap_re] * len(deltas)
 
 
 # Compare backward passes on distinct and on repeated *input* eigenvalues
 def grad_norm(rectify, mat):
     x_req = mat.clone().requires_grad_(True)
     (rectify(x_req) * G_init[0]).sum().backward()
-    return float(torch.linalg.norm(x_req.grad).item())
+    return torch.linalg.norm(x_req.grad).item()
 
 
-def reeig_at_one(mat):
-    return spd.clamp_eigvals.apply(mat, 1.0)
-
-
-X_rep = torch.diag(torch.tensor([0.5, 0.5, 2.0, 3.0], dtype=dt))
-g_tg = [grad_norm(tgrelu_spd, x) for x in (X_deg, X_rep)]
-g_re = [grad_norm(reeig_at_one, x) for x in (X_deg, X_rep)]
+X_repeated = torch.diag(torch.tensor([0.5, 0.5, 2.0, 3.0]))
+g_tg = [grad_norm(tgrelu_spd, x) for x in (X_distinct, X_repeated)]
+g_re = [grad_norm(reeig, x) for x in (X_distinct, X_repeated)]
 assert np.isfinite([*g_re, g_tg[0]]).all() and not np.isfinite(g_tg[1])
-assert gap_re_val < 1e-12 and gaps_tg[deltas.index(0.625)] < 1e-12
+assert gap_re < 1e-12 and gaps_tg[deltas.index(0.625)] < 1e-12
 
 ######################################################################
 # .. raw:: html
@@ -445,7 +427,7 @@ print(
     f"Heat-limit linearization slope: {slope_dt:.3f} (theory = 2.000)\n"
     f"Min output gap: TGReLU = {gaps_tg[2]:.4f} (Δ=0.2), "
     f"{gaps_tg[6]:.0e} (Δ=0.625)\n"
-    f"  ReEig (threshold 1) = {gap_re_val:.1e}\n"
+    f"  ReEig (threshold 1) = {gap_re:.1e}\n"
     f"Gradient norm, distinct inputs: TGReLU {g_tg[0]:.2f} | "
     f"ReEig {g_re[0]:.2f}\n"
     f"Gradient norm, repeated inputs: TGReLU {g_tg[1]} | ReEig {g_re[1]:.2f}"
@@ -478,7 +460,8 @@ plt.show()
 # :math:`\mathbf{W}_\ell = \mathbf{I}_d + \delta_{\max}\tanh(\boldsymbol{\Theta}_\ell)`
 # via :func:`~spd_learn.functional.bimap_transform`, evolves one AIRM Ricci +
 # ``TGReLU`` step, pulls back via :math:`\mathbf{W}_\ell^{-1}`, and classifies
-# log-tangent coordinates (:func:`~spd_learn.functional.matrix_log` +
+# log-tangent coordinates (:class:`~spd_learn.modules.LogEig`:
+# :func:`~spd_learn.functional.matrix_log` +
 # :func:`~spd_learn.functional.sym_to_upper`).
 #
 # The frame matters because :math:`\operatorname{Ric}` commutes with rotations
@@ -500,131 +483,136 @@ plt.show()
 #    <details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
 #    <summary class="sd-summary-title sd-card-header">Python for training 2-layer SPD Ricci Flow, its no-message control, isotropic SPD and GCN</summary>
 
-rng_w = np.random.default_rng(17)
 N_N, N_CL, F_DIM, D_S = 60, 3, 12, 4
-cls_rep = np.repeat(np.arange(N_CL), N_N // N_CL)
-y_lbl = torch.tensor(cls_rep, dtype=torch.long)
-e_web, same_e, tot_e = [], 0, 0
-for i in range(N_N):
-    for j in range(i + 1, N_N):
-        is_same = int(y_lbl[i] == y_lbl[j])
-        if rng_w.uniform() < (0.05 if is_same else 0.14):
-            e_web.extend([(i, j), (j, i)])
-            same_e += is_same
-            tot_e += 1
-hom_ratio = same_e / tot_e
-src_n = torch.tensor([e[0] for e in e_web], dtype=torch.long)
-dst_n = torch.tensor([e[1] for e in e_web], dtype=torch.long)
+y_lbl = torch.arange(N_CL).repeat_interleave(N_N // N_CL)
+src_n, dst_n = sample_graph(y_lbl, p_within=0.05, p_between=0.14, seed=17)
+same_n = (y_lbl[src_n] == y_lbl[dst_n]).double()
 
 tr_mask = torch.arange(0, N_N, 2)
 te_mask = torch.arange(1, N_N, 2)
 
 
 # Does the Ricci operator commute with a change of frame W?
-def frame_mismatch(w_g):
+def frame_mismatch(frame):
     ric_g, _ = spd_ricci_operator(G_init, src_v, dst_v)
-    g_w = spd.bimap_transform(G_init, w_g)
+    g_w = spd.bimap_transform(G_init, frame)
     ric_w, _ = spd_ricci_operator(g_w, src_v, dst_v)
-    pulled = spd.bimap_transform(ric_w, torch.linalg.inv(w_g))
+    pulled = spd.bimap_transform(ric_w, torch.linalg.inv(frame))
     norm = torch.linalg.norm
     return float(norm(pulled - ric_g) / norm(ric_g))
 
 
-W_shear = torch.eye(4, dtype=dt)
+W_shear = torch.eye(4)
 W_shear[0, 1] = 0.07
 err_rot, err_shear = frame_mismatch(Q_rot), frame_mismatch(W_shear)
 assert err_rot < 1e-10 and err_shear > 1e-3
 print(f"Ric mismatch: rotation {err_rot:.0e} | shear {100 * err_shear:.2f}%")
 
 
-def train_graph_model(seed, beta_val, eps=0.12, use_spd=True, epochs=70):
-    """Train on one feature/initialization seed; eps=0 sends no messages."""
-    torch.manual_seed(seed)
-    mu_cl = 1.15 * torch.randn(N_CL, F_DIM, dtype=dt)
-    X_node = mu_cl[y_lbl] + 0.85 * torch.randn(N_N, F_DIM, dtype=dt)
-    proj_in = nn.Linear(F_DIM, D_S * D_S, dtype=dt)
-    gauge_p = nn.Parameter(torch.zeros(2, D_S, D_S, dtype=dt))
-    n_hidden = D_S * (D_S + 1) // 2 if use_spd else D_S * D_S
-    clf = nn.Linear(n_hidden, N_CL, dtype=dt)
-    params = list(proj_in.parameters()) + [gauge_p] + list(clf.parameters())
-    opt = torch.optim.Adam(params, lr=0.04, weight_decay=5e-4)
-    i_d = torch.eye(D_S, dtype=dt)
-    a_gcn = torch.eye(N_N, dtype=dt)
-    a_gcn[src_n, dst_n] = 1.0
-    d_inv = a_gcn.sum(1).pow(-0.5)
-    p_gcn = d_inv[:, None] * a_gcn * d_inv[None, :]
-    te_accs, gates, n_indefinite, g_lat_last = [], [], 0, None
+class SPDRicciNet(nn.Module):
+    """Two framed Ricci steps with TGReLU between a lift and a readout."""
 
+    def __init__(self, beta, eps):
+        super().__init__()
+        self.beta, self.eps = beta, eps
+        self.lift = nn.Linear(F_DIM, D_S * D_S)
+        self.frame_params = nn.Parameter(torch.zeros(2, D_S, D_S))
+        self.logeig = LogEig()
+        self.classifier = nn.Linear(spd.triangular_dimension(D_S), N_CL)
+        # Records per step: largest edge weight, share of nodes off the cone
+        self.gates, self.off_cone = [], []
+
+    def forward(self, features):
+        tangent = self.lift(features).unflatten(-1, (D_S, D_S))
+        metrics = spd.matrix_exp.apply(sym(tangent))
+        for frame in torch.eye(D_S) + 0.08 * torch.tanh(self.frame_params):
+            framed = spd.bimap_transform(metrics, frame)
+            ric, w_edge = spd_ricci_operator(framed, src_n, dst_n, self.beta)
+            stepped = framed - self.eps * ric
+            self.gates.append(w_edge.max().item())
+            smallest = torch.linalg.eigvalsh(stepped.detach())[:, 0]
+            self.off_cone.append((smallest <= 0).double().mean().item())
+            rectified = tgrelu_spd(stepped, delta=0.2)
+            metrics = spd.bimap_transform(rectified, torch.linalg.inv(frame))
+        self.node_metrics = metrics.detach()
+        return self.classifier(self.logeig(metrics))
+
+
+class EuclideanGCN(nn.Module):
+    """Two propagation steps with the symmetrically normalized adjacency."""
+
+    def __init__(self):
+        super().__init__()
+        self.lift = nn.Linear(F_DIM, D_S * D_S)
+        self.classifier = nn.Linear(D_S * D_S, N_CL)
+        adjacency = torch.eye(N_N)
+        adjacency[src_n, dst_n] = 1.0
+        scale = adjacency.sum(1).pow(-0.5)
+        self.register_buffer("propagation", scale.outer(scale) * adjacency)
+
+    def forward(self, features):
+        hidden = F.relu(self.propagation @ self.lift(features))
+        return self.classifier(self.propagation @ hidden)
+
+
+def train_graph_model(seed, model_class, epochs=70, **settings):
+    """Train on one feature and initialization seed."""
+    torch.manual_seed(seed)
+    class_means = 1.15 * torch.randn(N_CL, F_DIM)
+    features = class_means[y_lbl] + 0.85 * torch.randn(N_N, F_DIM)
+    model = model_class(**settings)
+    opt = torch.optim.Adam(model.parameters(), lr=0.04, weight_decay=5e-4)
+    accuracies = []
     # Pass k evaluates the parameters after k updates, for k = 0, ..., epochs
     for epoch in range(epochs + 1):
         opt.zero_grad()
-        gate_max = 0.0
-        if use_spd:
-            t_0 = sym(proj_in(X_node).reshape(N_N, D_S, D_S))
-            g_cur = spd.matrix_exp.apply(t_0)
-            for l_i in range(2):
-                w_g = i_d + 0.08 * torch.tanh(gauge_p[l_i])
-                g_lat = spd.bimap_transform(g_cur, w_g)
-                ric_l, d2 = spd_ricci_operator(g_lat, src_n, dst_n, beta_val)
-                g_step = g_lat - eps * ric_l
-                gate_max = max(
-                    gate_max, float(torch.exp(-beta_val * d2.detach().min()))
-                )
-                ev_min = torch.linalg.eigvalsh(g_step.detach())[:, 0]
-                n_indefinite += int((ev_min <= 0).sum())
-                g_act = tgrelu_spd(g_step, delta=0.2)
-                g_cur = spd.bimap_transform(g_act, torch.linalg.inv(w_g))
-            g_lat_last = g_cur.detach()
-            logits = clf(spd.sym_to_upper(spd.matrix_log.apply(g_cur)))
-        else:
-            h_1 = F.relu(p_gcn @ proj_in(X_node))
-            logits = clf(p_gcn @ h_1)
-        pred_te = logits[te_mask].argmax(dim=-1)
-        acc = float((pred_te == y_lbl[te_mask]).float().mean().item())
-        te_accs.append(100.0 * acc)
-        gates.append(gate_max)
+        logits = model(features)
+        correct = logits[te_mask].argmax(dim=-1) == y_lbl[te_mask]
+        accuracies.append(100.0 * correct.float().mean().item())
         if epoch < epochs:
             loss = F.cross_entropy(logits[tr_mask], y_lbl[tr_mask])
             loss.backward()
             opt.step()
-    n_updates = 2 * N_N * (epochs + 1)  # two layers, every node, every pass
-    stats = dict(gate=gates, indefinite=100.0 * n_indefinite / n_updates)
-    return np.array(te_accs), g_lat_last, stats
+    return accuracies, model
+
+
+def train_on_seeds(model_class, **settings):
+    """Accuracy of each seed and epoch, and the trained models."""
+    runs = [train_graph_model(s, model_class, **settings) for s in SEEDS]
+    accuracies, models = zip(*runs)
+    return np.array(accuracies), models
 
 
 SEEDS = range(10)
-runs_ricci = [train_graph_model(s, 12.0) for s in SEEDS]
-runs_none = [train_graph_model(s, 12.0, eps=0.0) for s in SEEDS]
+acc_ricci, nets_ricci = train_on_seeds(SPDRicciNet, beta=12.0, eps=0.12)
+# With eps = 0 the same network sends no messages
+acc_none, nets_none = train_on_seeds(SPDRicciNet, beta=12.0, eps=0.0)
 ISO_STEPS = (0.12, 0.012, 0.0012, 0.00012)
 runs_iso = {}
-for e in ISO_STEPS:
-    runs_iso[e] = [train_graph_model(s, 0.0, eps=e) for s in SEEDS]
-runs_gcn = [train_graph_model(s, 0.0, use_spd=False) for s in SEEDS]
-acc_ricci = np.array([run[0] for run in runs_ricci])
-acc_none = np.array([run[0] for run in runs_none])
-acc_iso = np.array([run[0] for run in runs_iso[0.12]])
-acc_gcn = np.array([run[0] for run in runs_gcn])
+for eps in ISO_STEPS:
+    runs_iso[eps] = train_on_seeds(SPDRicciNet, beta=0.0, eps=eps)
+acc_iso, _ = runs_iso[0.12]
+acc_gcn, _ = train_on_seeds(EuclideanGCN)
 
 # Per-node homophilic neighbor fraction vs mean neighbor AIRM discrepancy
-deg_n = torch.bincount(src_n, minlength=N_N).to(dt)
-assert bool((deg_n > 0).all())
-same_n = (y_lbl[src_n] == y_lbl[dst_n]).to(dt)
+deg_n = torch.bincount(src_n, minlength=N_N)
+assert (deg_n > 0).all()
 
 
 def node_mean(edge_vals):
     """Average the values on the edges of each node."""
-    total = torch.zeros(N_N, dtype=dt).index_add_(0, src_n, edge_vals)
-    return (total / deg_n).numpy()
+    return (torch.bincount(src_n, weights=edge_vals) / deg_n).numpy()
 
 
-def neighbor_tension(g_learned):
-    return node_mean(spd.airm_distance(g_learned[src_n], g_learned[dst_n]))
+def neighbor_discrepancy(net):
+    metrics = net.node_metrics
+    return node_mean(spd.airm_distance(metrics[src_n], metrics[dst_n]))
 
 
 hom_node = node_mean(same_n)
 corr_ricci, corr_none = (
-    np.corrcoef([hom_node, *(neighbor_tension(r[1]) for r in runs)])[0, 1:]
-    for runs in (runs_ricci, runs_none)
+    np.corrcoef([hom_node, *map(neighbor_discrepancy, nets)])[0, 1:]
+    for nets in (nets_ricci, nets_none)
 )
 
 ######################################################################
@@ -637,13 +625,14 @@ def mean_sd(vals):
     return f"{np.mean(vals):.1f} ± {np.std(vals, ddof=1):.1f}%"
 
 
-def indefinite(runs):
-    return f"{np.mean([run[2]['indefinite'] for run in runs]):.0f}%"
+def off_cone(nets):
+    return f"{100.0 * np.mean([net.off_cone for net in nets]):.0f}%"
 
 
-gate_all = np.array([run[2]["gate"] for run in runs_ricci])
+# Largest edge weight of each seed, pass and step
+gate_all = np.reshape([net.gates for net in nets_ricci], (len(SEEDS), -1, 2))
 print(
-    f"Graph homophily = {hom_ratio:.3f}\n"
+    f"Graph homophily = {same_n.mean():.3f}\n"
     f"Final test accuracy, mean ± SD over {len(SEEDS)} seeds:\n"
     f"  SPD Ricci (β=12): {mean_sd(acc_ricci[:, -1])}\n"
     f"  Same network, no messages: {mean_sd(acc_none[:, -1])}\n"
@@ -651,18 +640,17 @@ print(
     f"  GCN: {mean_sd(acc_gcn[:, -1])}\n"
     f"Isotropic SPD by step size (updates off the cone in the whole run):"
 )
-for e, runs in runs_iso.items():
-    accs = [run[0][-1] for run in runs]
-    print(f"  ε={e}: {mean_sd(accs)} ({indefinite(runs)})")
+for eps, (acc, nets) in runs_iso.items():
+    print(f"  ε={eps}: {mean_sd(acc[:, -1])} ({off_cone(nets)})")
 print(
-    f"  Ricci, ε=0.12, for comparison: ({indefinite(runs_ricci)})\n"
+    f"  Ricci, ε=0.12, for comparison: ({off_cone(nets_ricci)})\n"
     f"Largest gap, Ricci vs no messages, in points:\n"
     f"  any epoch {np.abs(acc_ricci - acc_none).max():.1f} | "
     f"last epoch {np.abs(acc_ricci - acc_none)[:, -1].max():.1f}\n"
     f"Largest gate weight: {gate_all.max():.2f} in training, "
     f"{gate_all[:, 20:].max():.0e} after 20 updates,\n"
     f"  {gate_all[:, -1].max():.0e} in the trained networks\n"
-    f"Homophily vs tension r (seed 0: {corr_ricci[0]:.2f}):\n"
+    f"Homophily vs neighbor discrepancy r (seed 0: {corr_ricci[0]:.2f}):\n"
     f"  Ricci {corr_ricci.mean():.2f} "
     f"[{corr_ricci.min():.2f}, {corr_ricci.max():.2f}]\n"
     f"  No messages {corr_none.mean():.2f} "
@@ -675,16 +663,16 @@ figures.plot_heterophilic_classification(
     acc_iso,
     acc_gcn,
     hom_node,
-    neighbor_tension(runs_ricci[0][1]),
+    neighbor_discrepancy(nets_ricci[0]),
 )
 plt.show()
 
 ######################################################################
 # **Figure 3.** Left: Held-out accuracy on a disassortative 3-class graph
 # (homophily ``0.145``), mean and SD over ten seeds (band cut at 100%). After 70
-# updates, **SPD Ricci Flow** (:math:`\beta = 12`) reaches ``98.0 ± 2.3%``. The
-# same network without messages reaches ``97.7 ± 3.2%``; no seed differs by more
-# than ``3.3`` points, one test node. At the same step :math:`\epsilon = 0.12`,
+# updates, **SPD Ricci Flow** (:math:`\beta = 12`) and the same network without
+# messages both reach about 98%; no seed differs by more than ``3.3`` points, one
+# test node. At the same step :math:`\epsilon = 0.12`,
 # isotropic SPD diffusion reaches ``81.7 ± 8.6%``, and the Euclidean GCN
 # ``73.0 ± 9.7%``. Right: Mean neighbor AIRM discrepancy
 # :math:`\bar{\delta}_{\mathrm{AI}}(i)` against the same-class neighbor
@@ -692,8 +680,8 @@ plt.show()
 #
 # **The messages add almost nothing on this task.** The features alone separate
 # the classes. The gate lets some messages through early in training (weights up
-# to ``0.61``), but it is shut after 20 updates, and no edge weight exceeds
-# ``2e-29`` in the trained networks. The edges do carry label information
+# to ``0.61``), but it is shut after 20 updates, and every edge weight is below
+# ``1e-28`` in the trained networks. The edges do carry label information
 # (classes avoid each other), but it does not improve the accuracy here, so the
 # experiment shows that the gate can *ignore* neighbors, not that it learns from
 # them.
@@ -703,7 +691,7 @@ plt.show()
 # the SPD cone and must be repaired by ``TGReLU``, against ``0%`` for the gated
 # flow. With :math:`\epsilon = 0.012` isotropic diffusion reaches
 # ``94.3 ± 5.0%``. With :math:`\epsilon = 0.00012` no update leaves the cone, but
-# it hardly mixes neighbors, and it reaches ``98.0 ± 2.3%`` like the gated flow.
+# it hardly mixes neighbors, and it reaches about 98% like the gated flow.
 #
 # The discrepancy is a weak heterophily diagnostic: across seeds :math:`r`
 # averages ``-0.34`` with or without messages, and reaches only ``-0.04`` in the

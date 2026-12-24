@@ -24,7 +24,7 @@ from .manifold import (
     step_dynamic_trivialization,
 )
 from .modeig import ExpEig, LogEig, ReEig
-from .pooling import RHOP, GaussianSPD
+from .pooling import RHOP, ActivatedPooling, GaussianSPD
 from .regularize import Shrinkage, TraceNorm
 from .residual import LogEuclideanResidual
 from .rietrans import SPDRMLR, SPDLinear
@@ -75,6 +75,7 @@ __all__ = [
     "WaveletConv",
     "GaussianSPD",
     "RHOP",
+    "ActivatedPooling",
     "SPDRMLR",
     "SPDLinear",
     "SPDBatchNormHarmonic",

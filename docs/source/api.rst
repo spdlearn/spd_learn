@@ -286,6 +286,20 @@ Compute a norm-constrained update for a covariance parameter as in
    imuon_direction
 
 
+Optimization on the Stiefel Manifold
+------------------------------------
+Update matrices with orthonormal columns, such as the weights of
+:class:`~spd_learn.modules.BiMap` with ``parametrized=False``, without a
+retraction. The PLADOS (:ref:`tutorial-plados`) and ProLand
+(:ref:`tutorial-proland`) walkthroughs use them.
+
+.. autosummary::
+   :toctree: generated/stiefel
+
+   stiefel_tangent_projection
+   stiefel_landing
+
+
 Grassmann
 ---------
 Distances between linear subspaces, computed from principal angles.
@@ -702,6 +716,7 @@ Riemannian linear / MLR layers.
    GBWPatchCovariance
    GaussianSPD
    RHOP
+   ActivatedPooling
    SPDRMLR
    SPDLinear
 

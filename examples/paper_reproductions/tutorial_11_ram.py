@@ -77,12 +77,14 @@ energies (:math:`\epsilon > 0`):
 
 .. math::
 
-   E_{\mathrm{geo}}(x) = -\frac{1}{\beta}\log\!\left[
+   \begin{aligned}
+   E_{\mathrm{geo}}(x) &= -\frac{1}{\beta}\log\!\left[
      \epsilon + \sum_{i=1}^N \bigl(1 - \beta q_i(x)\bigr)_+
-   \right], \qquad
-   E_{\mathrm{vc}}(x) = -\frac{1}{\beta}\log\!\left[
+   \right], \\
+   E_{\mathrm{vc}}(x) &= -\frac{1}{\beta}\log\!\left[
      \epsilon + \sum_{i=1}^N a_i(x)\bigl(1 - \beta q_i(x)\bigr)_+
    \right] .
+   \end{aligned}
 
 Near any isolated pattern :math:`\xi_i` (:math:`d(\xi_i, \xi_j) > h` for all
 :math:`j \ne i`, with :math:`h` below the injectivity radius), normal
@@ -136,7 +138,7 @@ import spd_learn.functional as spd
 
 
 enable_style()
-dt = torch.float64
+torch.set_default_dtype(torch.float64)
 EPS = 1e-2
 
 
@@ -151,25 +153,26 @@ def radial_shifts(beta_val, m_sph=63, d_spd=128):
     a_sph = (r / np.sin(r)) ** (m_sph - 1)
     de_sph = -np.log(EPS + a_sph * ker) / beta_val - e0
     # Unit traceless AIRM ray on SPD(d): Ric(V, V) = -d / 4
-    ue = np.linspace(-1.0, 1.0, d_spd)
-    ue = ue / np.linalg.norm(ue)
-    gaps = np.abs(ue[:, None] - ue[None, :])[np.triu_indices(d_spd, 1)] * 0.5
-    rg = r[:, None] * gaps[None, :]
-    log_th = np.log(np.sinh(rg) / rg).sum(axis=1)
-    de_spd = -np.log(EPS + np.exp(-log_th) * ker) / beta_val - e0
+    ray_eigenvalues = np.linspace(-1.0, 1.0, d_spd)
+    ray_eigenvalues = ray_eigenvalues / np.linalg.norm(ray_eigenvalues)
+    j, k = np.triu_indices(d_spd, 1)
+    half_gaps = np.outer(r, ray_eigenvalues[k] - ray_eigenvalues[j]) / 2.0
+    log_volume_density = np.log(np.sinh(half_gaps) / half_gaps).sum(axis=1)
+    de_spd = -np.log(EPS + np.exp(-log_volume_density) * ker) / beta_val - e0
     return u, de_geo, de_sph, de_spd
 
 
-u_g, dg_10, dsph_10, dspd_10 = radial_shifts(10.0)
-u_shell = float(u_g[int(np.argmin(dsph_10))])
+profiles = radial_shifts(10.0)
+u, energy_shift_geo, energy_shift_sphere, energy_shift_spd = profiles
+u_shell = u[np.argmin(energy_shift_sphere)]
 # Theorem 2 below β*: the S^63 minimum leaves the center, SPD(128) keeps it
-assert u_shell > u_g[0] and np.argmin(dspd_10) == 0
-assert np.all(dspd_10 >= dg_10)
+assert u_shell > u[0] and np.argmin(energy_shift_spd) == 0
+assert np.all(energy_shift_spd >= energy_shift_geo)
 print(
     f"β = 10 (< β* = 20.67): S⁶³ E_vc min shifts to r = {u_shell:.2f}h\n"
     f"  SPD(128) min stays at r = 0.00h"
 )
-figures.plot_curvature_profiles(u_g, dg_10, dsph_10, dspd_10, u_shell)
+figures.plot_curvature_profiles(*profiles, u_shell)
 plt.show()
 
 ######################################################################
@@ -235,12 +238,12 @@ figures.curvature_energy_explorer(slider_frames)
 #
 # .. math::
 #
-#    A(\mathbf{X}) = \bigl\{i : \delta_{\mathrm{AI}}(\mathbf{X}, \boldsymbol{\Xi}_i) < h\bigr\},
-#    \quad
-#    \mathbf{V}(\mathbf{X}) = \frac{1}{|A(\mathbf{X})|}
-#      \sum_{i \in A(\mathbf{X})} \operatorname{Log}_{\mathbf{X}}(\boldsymbol{\Xi}_i),
-#    \quad
-#    T_t(\mathbf{X}) = \operatorname{Exp}_{\mathbf{X}}\bigl(t\,\mathbf{V}(\mathbf{X})\bigr) .
+#    \begin{aligned}
+#    A(\mathbf{X}) &= \bigl\{i : \delta_{\mathrm{AI}}(\mathbf{X}, \boldsymbol{\Xi}_i) < h\bigr\}, \\
+#    \mathbf{V}(\mathbf{X}) &= \frac{1}{|A(\mathbf{X})|}
+#      \sum_{i \in A(\mathbf{X})} \operatorname{Log}_{\mathbf{X}}(\boldsymbol{\Xi}_i), \\
+#    T_t(\mathbf{X}) &= \operatorname{Exp}_{\mathbf{X}}\bigl(t\,\mathbf{V}(\mathbf{X})\bigr) .
+#    \end{aligned}
 #
 # Three memory properties follow from that 3-operation rule:
 #
@@ -307,23 +310,23 @@ def mean_shift_spd(X, bank, h_rad, step=1.0, n_iter=30):
 
 # Construct a 3-pattern simplex on SPD(2) realizing all 2^3 - 1 = 7 modes.
 # The proof of Theorem 4 uses radius sqrt(2/3) h = 0.82 h; 0.72 h also works.
-I2 = torch.eye(2, dtype=dt)
-U1 = torch.tensor([[1.0, 0.0], [0.0, -1.0]], dtype=dt) / np.sqrt(2.0)
-U2 = torch.tensor([[0.0, 1.0], [1.0, 0.0]], dtype=dt) / np.sqrt(2.0)
-H_EM = 0.50
-R_SIM = 0.72 * H_EM
+I2 = torch.eye(2)
+U1 = torch.tensor([[1.0, 0.0], [0.0, -1.0]]) / np.sqrt(2.0)
+U2 = torch.tensor([[0.0, 1.0], [1.0, 0.0]]) / np.sqrt(2.0)
+SUPPORT_RADIUS = 0.50  # h
+SIMPLEX_RADIUS = 0.72 * SUPPORT_RADIUS
 angs = (0.0, 2.0 * np.pi / 3.0, 4.0 * np.pi / 3.0)
-v_sim = [R_SIM * (np.cos(a) * U1 + np.sin(a) * U2) for a in angs]
+v_sim = [SIMPLEX_RADIUS * (np.cos(a) * U1 + np.sin(a) * U2) for a in angs]
 bank_s = torch.stack([spd.exp_map_airm(I2, v) for v in v_sim])
 
 # Check exact 1-step singleton recall
-q_one = spd.exp_map_airm(bank_s[0], 0.18 * H_EM * U1)
+q_one = spd.exp_map_airm(bank_s[0], 0.18 * SUPPORT_RADIUS * U1)
 err_1step = spd.airm_distance(
-    mean_shift_spd(q_one, bank_s, H_EM, n_iter=1), bank_s[0]
+    mean_shift_spd(q_one, bank_s, SUPPORT_RADIUS, n_iter=1), bank_s[0]
 ).item()
 # The same recall holds after a change of units (µV² to V²)
 err_units = spd.airm_distance(
-    mean_shift_spd(1e-12 * q_one, 1e-12 * bank_s, H_EM, n_iter=1),
+    mean_shift_spd(1e-12 * q_one, 1e-12 * bank_s, SUPPORT_RADIUS, n_iter=1),
     1e-12 * bank_s[0],
 ).item()
 assert max(err_1step, err_units) < 1e-12
@@ -340,50 +343,39 @@ def chart_xy(mat):
     return np.array([(log_m * U1).sum().item(), (log_m * U2).sum().item()])
 
 
-orig_xy, pair_xy, tri_xy = [], [], None
+modes_xy = [[], [], []]  # Grouped by the number of active patterns
 for mask in range(1, 8):
     idx = [k for k in range(3) if (mask >> k) & 1]
-    logs = spd.log_map_airm(I2.expand(len(idx), 2, 2), bank_s[idx])
-    init = spd.exp_map_airm(I2, logs.mean(0))
-    mode = mean_shift_spd(init, bank_s, H_EM, n_iter=35)
-    d_mode = spd.airm_distance(mode.expand_as(bank_s), bank_s)
-    act = torch.where(d_mode < H_EM)[0].tolist()
-    assert act == idx
+    start = spd.mean_logeuclid(bank_s[idx])
+    mode = mean_shift_spd(start, bank_s, SUPPORT_RADIUS)
+    active = spd.airm_distance(mode, bank_s) < SUPPORT_RADIUS
+    assert active.nonzero().flatten().tolist() == idx
     # Balance equation: one more full step must not move the mode
-    nxt = mean_shift_spd(mode, bank_s, H_EM, n_iter=1)
+    nxt = mean_shift_spd(mode, bank_s, SUPPORT_RADIUS, n_iter=1)
     assert spd.airm_distance(mode, nxt).item() < 1e-10
-    xy = chart_xy(mode)
-    if len(idx) == 1:
-        orig_xy.append(xy)
-    elif len(idx) == 2:
-        pair_xy.append(xy)
-    else:
-        tri_xy = xy
-orig_xy, pair_xy = np.array(orig_xy), np.array(pair_xy)
+    modes_xy[len(idx) - 1].append(chart_xy(mode))
+orig_xy, pair_xy, (tri_xy,) = map(np.array, modes_xy)
 
 # Trace 18 blind queries (9 angles, 2 radii) in the tangent plane
 # to show attraction basins
-paths_xy = []
+paths = []
 for ang_q in np.linspace(0.15, 2.0 * np.pi - 0.25, 9):
+    direction = np.cos(ang_q) * U1 + np.sin(ang_q) * U2
     for rad_q in (0.20, 0.52):
-        cur = spd.exp_map_airm(
-            I2, rad_q * H_EM * (np.cos(ang_q) * U1 + np.sin(ang_q) * U2)
-        )
-        pts = [chart_xy(cur)]
+        X = spd.exp_map_airm(I2, rad_q * SUPPORT_RADIUS * direction)
+        pts = [chart_xy(X)]
         for _ in range(10):
-            nxt = mean_shift_spd(cur, bank_s, H_EM, step=0.65, n_iter=1)
-            pts.append(chart_xy(nxt))
-            cur = nxt
-        paths_xy.append(np.array(pts))
+            X = mean_shift_spd(X, bank_s, SUPPORT_RADIUS, step=0.65, n_iter=1)
+            pts.append(chart_xy(X))
+        paths.append(np.array(pts))
 
 # Asymmetric Fréchet center recovery on SPD(3): 16(+a V) + 10(-1.6a V) = 0
-I3 = torch.eye(3, dtype=dt)
-v_c = torch.tensor([0.6, -0.3, 0.2, 0.4, -0.25, -0.5], dtype=dt)
+I3 = torch.eye(3)
+v_c = torch.tensor([0.6, -0.3, 0.2, 0.4, -0.25, -0.5])
 C_true = spd.exp_map_airm(I3, spd.vec_to_sym(v_c))
-rt_c, _ = spd.matrix_sqrt_inv.apply(C_true)
-v_d = torch.tensor([0.7, 0.3, -0.2, -0.5, 0.2, -0.2], dtype=dt)
-S_d = spd.vec_to_sym(v_d)
-V_dir = rt_c @ (S_d / torch.linalg.matrix_norm(S_d)) @ rt_c
+v_d = torch.tensor([0.7, 0.3, -0.2, -0.5, 0.2, -0.2])
+unit_tangent = spd.vec_to_sym(v_d / v_d.norm())
+V_dir = spd.parallel_transport_airm(unit_tangent, I3, C_true)
 
 spreads = [0.2, 0.5, 0.8, 1.1]
 err_ai, err_eu = [], []
@@ -391,9 +383,10 @@ for a_sp in spreads:
     offs = [a_sp] * 16 + [-1.6 * a_sp] * 10
     b_asym = torch.stack([spd.exp_map_airm(C_true, o * V_dir) for o in offs])
     q_pt = spd.exp_map_airm(C_true, 0.12 * V_dir)
-    m_ai = mean_shift_spd(q_pt, b_asym, 2.6 * a_sp + 0.3, n_iter=30)
-    err_ai.append(spd.airm_distance(C_true, m_ai).item())
-    err_eu.append(spd.airm_distance(C_true, b_asym.mean(0)).item())
+    recovered_center = mean_shift_spd(q_pt, b_asym, 2.6 * a_sp + 0.3)
+    euclidean_center = spd.mean_euclid(b_asym)
+    err_ai.append(spd.airm_distance(C_true, recovered_center).item())
+    err_eu.append(spd.airm_distance(C_true, euclidean_center).item())
 assert max(err_ai) < 1e-12
 
 ######################################################################
@@ -407,7 +400,7 @@ print(
     f"  AIRM = {err_ai[-1]:.2e} vs. Ambient Euclidean = {err_eu[-1]:.3f}"
 )
 figures.plot_emergence_and_denoising(
-    orig_xy, pair_xy, tri_xy, paths_xy, H_EM, spreads, err_ai, err_eu
+    orig_xy, pair_xy, tri_xy, paths, SUPPORT_RADIUS, spreads, err_ai, err_eu
 )
 plt.show()
 
@@ -467,10 +460,10 @@ plt.show()
 N_TR, D_CH, T_FULL = 48, 8, 120
 
 
-def shrink_unit_det(sig):
-    cov = spd.sample_covariance(torch.tensor(sig, dtype=dt))
+def shrink_unit_det(signals):
+    cov = spd.sample_covariance(signals)
     cov = spd.shrinkage_covariance(cov, 0.05, D_CH)
-    return cov / torch.linalg.det(cov) ** (1.0 / D_CH)
+    return cov / torch.linalg.det(cov)[:, None, None] ** (1.0 / D_CH)
 
 
 def simulate_trials(rng, spectrum):
@@ -479,42 +472,32 @@ def simulate_trials(rng, spectrum):
     L_bg = Qb @ np.diag(np.sqrt(np.geomspace(spectrum, 1.0, D_CH)))
     raw_trials = []
     for _ in range(N_TR):
-        U_tr = rng.standard_normal((D_CH, D_CH)) * 0.096
-        ev, vc = np.linalg.eigh(0.5 * (U_tr + U_tr.T))
-        M_tr = L_bg @ (vc @ np.diag(np.exp(ev)) @ vc.T)
-        raw_trials.append(M_tr @ rng.standard_normal((D_CH, T_FULL)))
-    return raw_trials
+        U = torch.tensor(rng.standard_normal((D_CH, D_CH)))
+        deviation = spd.matrix_exp.apply(spd.ensure_sym(0.096 * U)).numpy()
+        noise = rng.standard_normal((D_CH, T_FULL))
+        raw_trials.append(L_bg @ deviation @ noise)
+    return torch.tensor(np.stack(raw_trials))
 
 
-def singleton_recall(bank_t, queries_t, dist_fn, keep=0.95):
-    n_b = len(bank_t)
-    d_bb = torch.zeros((n_b, n_b), dtype=dt)
-    for i in range(n_b):
-        d_bb[i] = dist_fn(bank_t[i].expand_as(bank_t), bank_t)
-        d_bb[i, i] = 1e9
-    # Largest radius that leaves at least ceil(keep * n_b) memories isolated
-    d_nn = d_bb.min(1).values
-    n_keep = int(np.ceil(keep * n_b))
-    h_cal = float(d_nn.sort().values[n_b - n_keep]) * (1.0 - 1e-9)
-    assert int((d_nn > h_cal).sum()) >= n_keep
-    hits = 0
-    for i in range(n_b):
-        d_qb = dist_fn(queries_t[i].expand_as(bank_t), bank_t)
-        act = torch.where(d_qb < h_cal)[0]
-        hits += int(len(act) == 1 and int(act[0]) == i)
-    return hits / n_b
+def singleton_recall(bank, queries, distance, keep=0.95):
+    """Return the share of queries that activate only their own trial."""
+    bank_distances = distance(bank[:, None], bank).fill_diagonal_(torch.inf)
+    nearest = bank_distances.min(1).values
+    # Largest radius that leaves at least ceil(keep * N) memories isolated
+    n_keep = int(np.ceil(keep * len(bank)))
+    calibrated_radius = nearest.sort().values[-n_keep] * (1.0 - 1e-9)
+    assert (nearest > calibrated_radius).sum() >= n_keep
+    active = distance(queries[:, None], bank) < calibrated_radius
+    hits = active.diagonal() & (active.sum(1) == 1)
+    return hits.sum().item() / len(bank)
 
 
-def frob_dist(A, B):
-    return torch.linalg.matrix_norm(A - B)
-
-
-metrics = (
-    ("ai", spd.airm_distance),
-    ("le", spd.log_euclidean_distance),
-    ("eu", frob_dist),
-)
-durs = [1.0, 2.0, 3.0]
+metrics = {
+    "ai": spd.airm_distance,
+    "le": spd.log_euclidean_distance,
+    "eu": spd.distance_euclid,
+}
+durations = [1.0, 2.0, 3.0]
 kappas = [1.0, 5.0, 25.0, 100.0]
 
 
@@ -522,57 +505,64 @@ def recall_curves(seed, spectrum=50.0):
     """Recall per metric against query duration, then against κ(A) at 2 s."""
     rng = np.random.default_rng(seed)
     raw_trials = simulate_trials(rng, spectrum)
-    bank_eeg = torch.stack([shrink_unit_det(s) for s in raw_trials])
-    rec_dur = {k: [] for k, _ in metrics}
-    for sec in durs:
+    bank_eeg = shrink_unit_det(raw_trials)
+    recall_by_duration = {key: [] for key in metrics}
+    for sec in durations:
         n_sub = int(T_FULL * (sec / 4.0))
-        qs = torch.stack([shrink_unit_det(s[:, :n_sub]) for s in raw_trials])
-        for key, fn in metrics:
-            rec_dur[key].append(singleton_recall(bank_eeg, qs, fn))
+        qs = shrink_unit_det(raw_trials[..., :n_sub])
+        for key, fn in metrics.items():
+            recall_by_duration[key].append(singleton_recall(bank_eeg, qs, fn))
 
-    n_half = T_FULL // 2
-    qs_2s = torch.stack([shrink_unit_det(s[:, :n_half]) for s in raw_trials])
+    qs_2s = shrink_unit_det(raw_trials[..., : T_FULL // 2])
     Qo, _ = np.linalg.qr(rng.standard_normal((D_CH, D_CH)))
-    Qo_t = torch.tensor(Qo, dtype=dt)
-    rec_kap = {k: [] for k, _ in metrics}
+    recall_by_condition_number = {key: [] for key in metrics}
     for kap in kappas:
         half_log = 0.5 * np.log10(kap)
-        sv = torch.logspace(-half_log, half_log, D_CH, dtype=dt)
-        A_ch = torch.diag(sv) @ Qo_t
+        sv = torch.logspace(-half_log, half_log, D_CH)
+        A_ch = torch.diag(sv) @ torch.tensor(Qo)
         b_tr, q_tr = A_ch @ bank_eeg @ A_ch.mT, A_ch @ qs_2s @ A_ch.mT
-        for key, fn in metrics:
-            rec_kap[key].append(singleton_recall(b_tr, q_tr, fn))
+        for key, fn in metrics.items():
+            recall = singleton_recall(b_tr, q_tr, fn)
+            recall_by_condition_number[key].append(recall)
     # Affine invariance of AIRM is an identity, so recall cannot change
-    assert max(rec_kap["ai"]) == min(rec_kap["ai"])
-    return rec_dur, rec_kap
+    assert len(set(recall_by_condition_number["ai"])) == 1
+    return recall_by_duration, recall_by_condition_number
+
+
+def stack_seeds(curves):
+    return {key: np.array([c[key] for c in curves]) for key in metrics}
 
 
 SEEDS = range(10)
 runs = [recall_curves(seed) for seed in SEEDS]
-rec_dur = {k: np.array([r[0][k] for r in runs]) for k, _ in metrics}
-rec_kap = {k: np.array([r[1][k] for r in runs]) for k, _ in metrics}
+recall_by_duration, recall_by_condition_number = map(stack_seeds, zip(*runs))
 # Same seeds with a much more anisotropic background (2500:1)
 aniso = [recall_curves(seed, spectrum=2500.0)[0] for seed in SEEDS]
-rec_aniso = {k: np.array([r[k] for r in aniso]) for k, _ in metrics}
+recall_anisotropic = stack_seeds(aniso)
 
 ######################################################################
 # .. raw:: html
 #
 #    </details>
 
-for name, rec in (("50:1", rec_dur), ("2500:1", rec_aniso)):
-    for key, lab in (("ai", "AIRM"), ("le", "LE"), ("eu", "Frob")):
-        vals = " / ".join(f"{v:.3f}" for v in rec[key].mean(0))
-        print(f"{name:>6} spectrum, 1 / 2 / 3 s recall, {lab:<4}: {vals}")
-gap = rec_dur["ai"][:, 1] - rec_dur["le"][:, 1]
+
+def print_recall(title, recall):
+    for key, label in (("ai", "AIRM"), ("le", "LE"), ("eu", "Frob")):
+        means = " / ".join(f"{mean:.3f}" for mean in recall[key].mean(0))
+        print(f"{title}, {label:<4}: {means}")
+
+
+print_recall("  50:1 spectrum, 1 / 2 / 3 s recall", recall_by_duration)
+print_recall("2500:1 spectrum, 1 / 2 / 3 s recall", recall_anisotropic)
+gap = recall_by_duration["ai"][:, 1] - recall_by_duration["le"][:, 1]
 print(
     f"AIRM - LE at 2 s: mean {gap.mean():+.3f}, "
     f"range {gap.min():+.3f} to {gap.max():+.3f} over {len(gap)} seeds"
 )
-for key, lab in (("ai", "AIRM"), ("le", "LE"), ("eu", "Frob")):
-    vals = " / ".join(f"{v:.3f}" for v in rec_kap[key].mean(0))
-    print(f"κ = 1/5/25/100, recall at 2 s, {lab:<4}: {vals}")
-figures.plot_eeg_retrieval(durs, rec_dur, kappas, rec_kap)
+print_recall("κ = 1/5/25/100, recall at 2 s", recall_by_condition_number)
+figures.plot_eeg_retrieval(
+    durations, recall_by_duration, kappas, recall_by_condition_number
+)
 plt.show()
 
 ######################################################################

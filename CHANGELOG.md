@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   biases with `step_dynamic_trivialization(model, optimizer)`, preserving
   effective parameters and restarting only their optimizer state.
   TensorCSPNet can opt in to orthogonal BiMaps with `parametrized=True`.
+- Add `stiefel_tangent_projection` and `stiefel_landing` to update matrices with
+  orthonormal columns without a retraction, and the `ActivatedPooling` layer,
+  which merges the heads of a multi-head `BiMap`. The PLADOS, ProLand and MatFAE
+  walkthroughs use them.
 - Add `grassmann_distance` between subspaces (geodesic, chordal, Fubini-Study
   and Binet-Cauchy metrics), and the `BiMap.subspace_projector`,
   `BiMap.leverage_scores`, `SPDNet.leverage_scores` and `SPDNet.diversity`

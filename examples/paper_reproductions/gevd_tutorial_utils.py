@@ -437,6 +437,51 @@ def _widget_card(
     return _HTMLWidget(html)
 
 
+def _slider_card(
+    title: str,
+    caption: str,
+    svg_body: str,
+    *,
+    frames: list[dict[str, Any]],
+    start: int,
+    label: str,
+    value_text: str,
+    readout: str,
+    update: str,
+    svg_w: int = 272,
+    svg_h: int = 192,
+) -> _HTMLWidget:
+    """Card with a slider over precomputed frames.
+
+    `update` is the JavaScript that shows frame `f` in the card `r`; `s` is the
+    slider. Without JavaScript, the card shows the frame `start` and no slider.
+    """
+    uid = f"slider_{uuid4().hex[:10]}"
+    controls = f"""
+      <style>@media print {{ #{uid} [data-c] {{ display:none }} }}</style>
+      <div data-c hidden style="margin-bottom:8px;">
+        <label for="{uid}_s" style="font-weight:600;display:block;margin-bottom:4px;">
+          {label}</label>
+        <input id="{uid}_s" type="range" min="0" max="{len(frames) - 1}" value="{start}"
+               aria-valuetext="{value_text}" style="width:100%;accent-color:{SPD_BLUE};">
+      </div>
+      <div aria-live="polite" aria-atomic="true"
+           style="padding:8px 10px;border-radius:6px;background:#F9FAFB;
+                  font-family:ui-monospace,monospace;font-size:11.5px;">{readout}
+      </div>"""
+    script = f"""
+      const r = document.getElementById("{uid}");
+      const s = r.querySelector("input");
+      const F = {json.dumps(frames, separators=(",", ":"))};
+      s.addEventListener("input", () => {{
+        const f = F[+s.value];{update}
+      }});
+      r.querySelector("[data-c]").hidden = false;"""
+    return _widget_card(
+        uid, title, caption, svg_body, controls, script, svg_w=svg_w, svg_h=svg_h
+    )
+
+
 def _btn_html(idx: int, label: str, color: str = SPD_MUTED, bold: bool = False) -> str:
     extra = f"color:{color};font-weight:600;" if bold else f"color:{SPD_INK};"
     style = (

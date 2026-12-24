@@ -257,6 +257,7 @@ from .spdtransnet import (
     spd_to_log_tokens,
     triangular_dimension,
 )
+from .stiefel import stiefel_landing, stiefel_tangent_projection
 from .utils import ensure_sym, unvec_batch, vec_batch
 from .wavelet import compute_gabor_wavelet
 
@@ -287,6 +288,9 @@ __all__ = [
     "exp_map_airm",
     "log_map_airm",
     "imuon_direction",
+    # Stiefel manifold
+    "stiefel_landing",
+    "stiefel_tangent_projection",
     # Log-Euclidean metric
     "log_euclidean_distance",
     "log_euclidean_geodesic",
