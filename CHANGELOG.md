@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `BiMap.leverage_scores`, `SPDNet.leverage_scores` and `SPDNet.diversity`
   methods to analyze learned subspaces.
 - Add `matrix_polar`, the orthogonal polar factor of a matrix as a `SpectralOp`.
+- Add `SPDMonitor` to record eigenvalue statistics of the SPD layers during
+  training, with a how-to guide.
 
 ### Changed
 

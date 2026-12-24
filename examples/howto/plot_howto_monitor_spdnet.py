@@ -8,7 +8,7 @@ How to Monitor SPDNet During Training
 =====================================
 
 The :class:`~spd_learn.SPDMonitor` can help during training by capturing
-the statistics of each SPD layer at the end of every epoch. It can report
+the statistics of each SPD layer over every epoch. It can report
 pre-defined metrics such as the minimum eigenvalue and condition number,
 as well as custom metrics.
 
@@ -52,7 +52,7 @@ def mix_channels(weight):
 # Adding a Custom metric
 # -------------------------------
 #
-# Let us construct a metric that test whether two channels carry the same signal.
+# Let us construct a metric that tests whether two channels carry the same signal.
 # For this we can compute the largest absolute correlation between distinct
 # channels in each trial.
 #
@@ -102,12 +102,13 @@ with SPDMonitor(model, every_n_steps=2, metrics=metrics, verbose=True) as monito
 # Plot the changes across epochs
 # ------------------------------
 #
-# Each snapshot is set as ``(phase, module_path, dim)``, and unavailable
+# Each snapshot has keys ``(phase, layer, dimension)``, and unavailable
 # metrics are ``None`` (for example, layers without a rectification floor
-# report no rectification rate).
+# report no rectification rate). The dotted line marks the start of the fault.
 
 history = monitor.history
-print(history[-1]["train", "cov", 3])
+for name, value in history[-1]["train", "cov", 3].items():
+    print(f"{name}: {value}")
 
 
 def series(layer, metric):

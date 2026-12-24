@@ -1139,6 +1139,8 @@ and return the modified tensor for convenience.
 Monitoring
 ==========
 
+Record eigenvalue statistics of the SPD layers while a model trains.
+
 .. currentmodule:: spd_learn
 
 .. autosummary::

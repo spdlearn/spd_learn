@@ -55,7 +55,7 @@ def _metrics(metrics):
 
 
 def _record(counts, key, values):
-    counts["sum", key] += values.double().sum().item()
+    counts["sum", key] += values.cpu().double().sum().item()
     counts["n", key] += values.numel()
 
 
@@ -83,7 +83,8 @@ class SPDMonitor:
         Model or standalone SPD layer to monitor.
     every_n_steps : int, default=1
         Sample every Nth model forward, counting training and evaluation
-        calls together. The first sample occurs on call N.
+        calls together. The first sample occurs on call N. If N is a multiple
+        of the calls per epoch, only the last call of an epoch is ever sampled.
     metrics : iterable of str or callable, optional
         Defaults to ``min_eigenvalue``, ``condition_number``, ``effective_rank``
         and ``rectification_rate``. Optional counts are ``nonfinite``,
@@ -92,7 +93,7 @@ class SPDMonitor:
         shape ``(n, d, d)`` and return one real value per matrix. The names of
         built-in metrics and ``sampled`` are reserved.
     max_samples : int, default=16
-        Maximum number of matrices per sampled layer invocation.
+        Maximum number of matrices per sampled layer invocation, drawn at random.
     verbose : bool, default=False
         Print the running epoch summary after each sampled forward.
 
@@ -112,6 +113,14 @@ class SPDMonitor:
     dimension times machine epsilon for the observed dtype. Custom
     callables run directly on the valid sampled matrices and are averaged over
     finite outputs.
+
+    Subclasses of the layers above are not observed. Matrices that are not finite
+    or not symmetric are left out of all means, singular ones out of the
+    condition number, and indefinite ones out of the condition number and
+    effective rank. The optional counts show how many. ``invalid_inputs`` counts
+    the inputs left out of the rectification rate. Effective rank is the
+    exponential of the entropy of the normalized eigenvalues. Call ``detach()``
+    before copying the model: the copy would keep its own monitor.
 
     Examples
     --------
@@ -221,19 +230,25 @@ class SPDMonitor:
         # Ignore helper calls and checkpoint replay outside the model forward.
         self._sample = False
         if self.verbose and output is not None and self._calls:
-            print(self.summary())
+            try:
+                print(self.summary())
+            except UnicodeEncodeError:  # the output cannot encode Greek letters
+                print(self.summary().encode("ascii", "replace").decode())
 
     def _matrices(self, x, solve):
         d = x.size(-1)
         total = math.prod(x.shape[:-2])
         x = x.detach()
         if total > self.max_samples:
-            idx = torch.arange(self.max_samples, device=x.device)
-            idx = idx * total // self.max_samples
+            # A regular stride would always pick the same band or patch.
+            rng = torch.Generator("cpu").manual_seed(self._step)
+            idx = torch.randperm(total, generator=rng, device="cpu")
+            idx = idx[: self.max_samples].to(x.device)
             x = x[idx] if x.ndim == 3 else x[torch.unravel_index(idx, x.shape[:-2])]
         else:
             x = x.reshape(total, d, d)
-        symmetry_tol = max(d, 4) * torch.finfo(x.dtype).eps
+        # A BiMap output carries the rounding error of its larger input.
+        symmetry_tol = torch.finfo(x.dtype).eps ** 0.5
         finite = x[x.isfinite().all((-2, -1))]
         error = (finite - finite.mT).abs().amax((-2, -1))
         valid = finite[error <= symmetry_tol * finite.abs().amax((-2, -1))]
@@ -247,7 +262,7 @@ class SPDMonitor:
             try:
                 values = eigvalsh(valid * 0.5 + valid.mT * 0.5).cpu()
                 s = values[values.isfinite().all(-1)]
-            except (torch.linalg.LinAlgError, NotImplementedError):
+            except RuntimeError:  # LinAlgError, or a dtype without a solver
                 pass
             counts["solver_failures"] = len(valid) - len(s)
         return valid, s, counts

@@ -1,6 +1,9 @@
 # Copyright (c) 2024-now SPD Learn Developers
 # SPDX-License-Identifier: BSD-3-Clause
-from unittest.mock import Mock
+import io
+
+from contextlib import redirect_stdout
+from unittest.mock import Mock, patch
 
 import pytest
 import torch
@@ -140,3 +143,66 @@ def test_checkpoint_replay():
     with SPDMonitor(Net(ReEig())) as mon:
         mon.model(torch.eye(2, requires_grad=True)).sum().backward()
     assert sum(row["sampled"] for row in mon.statistics().values()) == 1
+
+
+def test_sampling_reaches_every_matrix():
+    # 16 trials with 4 bands: matrix k is k times the identity.
+    x = torch.eye(2) * torch.arange(64.0).reshape(16, 4, 1, 1)
+    seen = set()
+
+    def scale(x):
+        seen.update(x[:, 0, 0].tolist())
+        return x[:, 0, 0]
+
+    with SPDMonitor(SPDDropout().eval(), metrics=[scale]) as mon:
+        for _ in range(50):
+            mon.model(x)
+    assert len(seen) == 64
+
+
+def test_float32_tolerances_and_default_floor():
+    x = torch.diag_embed(torch.tensor([[-1e-8, 1.0], [1e-4, 1.0]]))
+    x[1, 0, 1] = 1e-5  # rounding error of a BiMap, not an asymmetric matrix
+    metrics = ["asymmetric", "indefinite", "near_singular"]
+    with SPDMonitor(LogEig(), metrics=metrics) as mon:
+        mon.model(x)
+    row = mon.statistics()["train", "LogEig [input]", 2]
+    assert row == dict(zip(["sampled", *metrics], [2, 0, 0, 1]))
+    with SPDMonitor(ReEig()) as mon:
+        mon.model(x)
+    assert mon.statistics()["train", "ReEig", 2]["rectification_rate"] == 0.5
+
+
+def test_solver_failures_are_counted():
+    metrics = ["min_eigenvalue", "solver_failures", "invalid_inputs"]
+    # Before torch 2.8, a dtype without a solver raises a plain RuntimeError.
+    solver = patch("torch.linalg.eigvalsh", side_effect=RuntimeError)
+    with solver, SPDMonitor(ReEig(), metrics=metrics) as mon:
+        mon.model(torch.eye(2))
+    row = mon.statistics()["train", "ReEig", 2]
+    assert row == dict(zip(["sampled", *metrics], [1, None, 1, 1]))
+
+
+def test_callable_gets_a_copy_and_reset_restarts_sampling():
+    def erase(x):
+        x.zero_()
+        return torch.tensor([3.0, torch.nan])
+
+    x = torch.eye(2).repeat(2, 1, 1)
+    metrics = [erase, torch.linalg.det]
+    with SPDMonitor(ReEig(), every_n_steps=2, metrics=metrics) as mon:
+        mon.model(x)
+        mon.reset()
+        mon.model(x)
+        assert not mon.statistics()
+        mon.model(x)
+    row = mon.statistics()["train", "ReEig", 2]
+    assert row["erase"] == 3 and row[torch.linalg.det.__name__] == pytest.approx(1)
+
+
+def test_verbose_on_a_console_without_greek_letters():
+    console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    with redirect_stdout(console), SPDMonitor(ReEig(), verbose=True) as mon:
+        mon.model(torch.eye(2))
+    console.flush()
+    assert b"?min" in console.buffer.getvalue()
