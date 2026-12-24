@@ -47,7 +47,7 @@ def stiefel_(
     :math:`W \in \mathbb{R}^{n \times k}` with orthonormal columns:
     :math:`W^\top W = I_k`.
 
-    The orthogonal polar factor is computed as:
+    The orthogonal polar factor is:
 
     .. math::
 

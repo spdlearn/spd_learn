@@ -736,6 +736,118 @@ class matrix_sqrt_inv(SpectralOp):
         return U @ total_eig @ U.mT
 
 
+class matrix_polar(SpectralOp):
+    r"""Orthogonal polar factor of a matrix.
+
+    This function keeps the singular vectors of a matrix :math:`W` and sets
+    its singular values to one. Given the thin singular value decomposition:
+
+    .. math::
+
+        W = U \Sigma V^\top
+
+    the orthogonal polar factor is:
+
+    .. math::
+
+        W_{\perp} = U V^\top
+
+    Unlike the other matrix functions, it does not need a symmetric matrix.
+
+    Parameters
+    ----------
+    W : torch.Tensor
+        Matrix of shape `(..., n, k)`.
+
+    Returns
+    -------
+    torch.Tensor
+        Orthogonal polar factor of `W`, with shape `(..., n, k)`.
+
+    Notes
+    -----
+    Let :math:`G` be the gradient of the loss with respect to the output, and
+    :math:`M = U^\top G V`. For :math:`n \geq k`, the gradient with respect to
+    :math:`W` is:
+
+    .. math::
+
+        U K V^\top + (I - U U^\top) \, G V \Sigma^{-1} V^\top,
+        \quad K_{ij} = \frac{M_{ij} - M_{ji}}{\sigma_i + \sigma_j}
+
+    This is the derivative of the polar factor :cite:p:`gawlik2017iterative`
+    applied to :math:`G`. For :math:`n < k`, the second term is
+    :math:`U \Sigma^{-1} U^\top G \, (I - V V^\top)`. For a complex :math:`W`,
+    the transposes and :math:`M_{ji}` are conjugated.
+
+    The denominators are sums of singular values, so equal singular values are
+    allowed. The gradient of :func:`torch.linalg.svd` divides by differences
+    and is nan in that case.
+
+    Singular values up to :math:`\sqrt{nk} \, \varepsilon \, \sigma_{\max}`
+    count as zero, where :math:`\varepsilon` is the machine precision, and so do
+    sums of two up to twice this level. A term that would divide by such a
+    singular value or sum is set to zero.
+
+    See Also
+    --------
+    :func:`orthogonal_polar_factor` : Function that applies this operator.
+    :class:`matrix_inv_sqrt` : Inverse square root of a symmetric matrix.
+    """
+
+    @staticmethod
+    def forward(ctx, W):
+        U, s, Vh = torch.linalg.svd(W, full_matrices=False)
+        ctx.save_for_backward(W, U, s, Vh)
+        # For an infinite W, svd can return nan singular values with finite
+        # singular vectors. Return nan too, not a factor that looks valid.
+        is_finite = s.isfinite().all(dim=-1)[..., None, None]
+        return torch.where(is_finite, U @ Vh, torch.nan)
+
+    @staticmethod
+    def backward(ctx, grad_output):
+        W, U, s, Vh = ctx.saved_tensors
+        if torch.is_grad_enabled():
+            # create_graph=True: autograd treats the saved factors as constants.
+            # Decompose W again, so that second derivatives see them change.
+            U, s, Vh = torch.linalg.svd(W.to(U.dtype), full_matrices=False)
+        # Not .mH: with it, torch.compile of PyTorch 2.3 and 2.4 mixes up U and Vh.
+        Uh, V = U.adjoint(), Vh.adjoint()
+        n_rows, n_cols = W.shape[-2:]
+
+        # Autocast may return a reduced-precision matrix while svd runs in float32.
+        grad_output = grad_output.to(U.dtype)
+        grad_left_basis = Uh @ grad_output
+        grad_singular_basis = grad_left_basis @ V  # M in the docstring
+
+        # Singular values up to the noise level are rounding errors of svd. The usual
+        # factor max(n, k) would also remove real ones for a very tall W. The root is
+        # taken on a tensor: PyTorch 2.3 cannot compile the root of a dynamic size.
+        sqrt_n_entries = s.new_full((), n_rows * n_cols).sqrt()
+        noise_level = sqrt_n_entries * torch.finfo(s.dtype).eps * s[..., :1, None]
+        pairwise_sums = s.unsqueeze(-1) + s.unsqueeze(-2)
+        # Pick subgradient 0 where W is numerically rank deficient.
+        inv_pairwise_sums = torch.where(
+            pairwise_sums <= 2 * noise_level, 0.0, pairwise_sums.reciprocal()
+        )
+
+        # In the basis of the singular vectors, a symmetric change of W does not move
+        # its polar factor: only the antisymmetric part of the gradient counts.
+        antisymmetric_grad = grad_singular_basis - grad_singular_basis.mH
+        grad_W = U @ (antisymmetric_grad * inv_pairwise_sums) @ Vh
+
+        # A tall W can also move out of the span of U, and a wide W out of the span of
+        # V. A square W cannot: there, this would only add rounding errors.
+        inv_s = torch.where(s <= noise_level.squeeze(-1), 0.0, s.reciprocal())
+        if n_rows > n_cols:
+            grad_outside_U = grad_output - U @ grad_left_basis
+            grad_W = grad_W + (grad_outside_U @ V * inv_s.unsqueeze(-2)) @ Vh
+        elif n_rows < n_cols:
+            grad_outside_V = grad_left_basis - grad_singular_basis @ Vh
+            grad_W = grad_W + U @ (inv_s.unsqueeze(-1) * grad_outside_V)
+        return grad_W
+
+
 def sym_to_upper(X, preserve_norm=True, upper=True):
     r"""Vectorizes symmetric matrices by extracting triangular elements.
 
@@ -917,43 +1029,6 @@ def clamp_complex(x: torch.Tensor, min_mag: float) -> torch.Tensor:
     return x * (mag_clamped / safe_mag)
 
 
-class _OrthogonalPolarFactor(Function):
-    """Polar factor from an SVD, with a gradient that allows equal singular values."""
-
-    @staticmethod
-    def forward(ctx, W):
-        U, s, Vh = torch.linalg.svd(W, full_matrices=False)
-        ctx.save_for_backward(W, U, s, Vh)
-        # For an infinite W, svd can return nan in s only: pass it on.
-        return (U + 0 * s.unsqueeze(-2)) @ Vh
-
-    @staticmethod
-    def backward(ctx, *grad_outputs):
-        W, U, s, Vh = ctx.saved_tensors
-        if torch.is_grad_enabled():  # create_graph=True: make the factors depend on W
-            U, s, Vh = torch.linalg.svd(W, full_matrices=False)
-        # torch.compile of PyTorch 2.3 and 2.4 mixes up U.mH and Vh.mH, not .adjoint()
-        Uh, V = U.adjoint(), Vh.adjoint()
-        n, k = W.shape[-2:]
-        # Autocast may return a reduced-precision factor while svd runs in float32.
-        G = grad_outputs[0].to(U.dtype)
-        UhG = Uh @ G
-        M = UhG @ V
-        sums = s.unsqueeze(-1) + s.unsqueeze(-2)
-        cutoff = 2 * (n * k) ** 0.5 * torch.finfo(s.dtype).eps * s[..., :1, None]
-        # pick subgradient 0 where W is numerically rank deficient
-        inv_sums = torch.where(sums <= cutoff, 0.0, sums.reciprocal())
-        inv_s = 2 * inv_sums.diagonal(dim1=-2, dim2=-1)
-        grad = U @ (inv_sums * (M - M.adjoint())) @ Vh
-        # Part of G outside the span of U or V. For square W there is none, and
-        # computing it would only amplify rounding errors.
-        if n > k:
-            grad = grad + ((G - U @ UhG) @ V * inv_s.unsqueeze(-2)) @ Vh
-        elif n < k:
-            grad = grad + U @ (inv_s.unsqueeze(-1) * (UhG - M @ Vh))
-        return grad
-
-
 def orthogonal_polar_factor(W: torch.Tensor) -> torch.Tensor:
     r"""Compute the orthogonal polar factor of a matrix.
 
@@ -964,8 +1039,8 @@ def orthogonal_polar_factor(W: torch.Tensor) -> torch.Tensor:
 
         W_{\perp} = W (W^\top W)^{-1/2}
 
-    This is the unique matrix with orthonormal columns that is closest to
-    :math:`W` in Frobenius norm.
+    For a full-rank :math:`W`, this is the unique matrix with orthonormal
+    columns that is closest to :math:`W` in Frobenius norm.
 
     Parameters
     ----------
@@ -980,13 +1055,14 @@ def orthogonal_polar_factor(W: torch.Tensor) -> torch.Tensor:
 
     Notes
     -----
-    The factor is computed as :math:`U V^\top` from the thin singular value
-    decomposition :math:`W = U \Sigma V^\top`. Forming :math:`W^\top W` would
-    square the condition number of :math:`W`.
+    The factor is computed by :class:`matrix_polar` as :math:`U V^\top`, from
+    the thin singular value decomposition :math:`W = U \Sigma V^\top`. Forming
+    :math:`W^\top W` would square the condition number of :math:`W`.
 
     If :math:`W` is rank deficient, the factor is not unique: the result still
     has orthonormal columns, and undefined gradient terms are set to zero.
-    Second derivatives need distinct singular values.
+    Second derivatives need a full-rank :math:`W` with clearly distinct singular
+    values, and eager mode: :func:`torch.compile` can drop them without an error.
 
     Examples
     --------
@@ -1000,7 +1076,7 @@ def orthogonal_polar_factor(W: torch.Tensor) -> torch.Tensor:
 
     See Also
     --------
-    :class:`~spd_learn.functional.matrix_inv_sqrt` : Matrix inverse square root.
+    :class:`~spd_learn.functional.matrix_polar` : Operator behind this function.
     :func:`~spd_learn.init.stiefel_` : In-place Stiefel initialization.
     """
-    return _OrthogonalPolarFactor.apply(W)
+    return matrix_polar.apply(W)
