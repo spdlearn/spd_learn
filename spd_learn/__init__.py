@@ -63,12 +63,15 @@ from .modules import (
     Vech,
     WaveletConv,
 )
+from .monitoring import SPDMonitor
 from .version import __version__
 
 
 __all__ = [
     # Version
     "__version__",
+    # Monitoring
+    "SPDMonitor",
     # Initialization (like torch.nn.init)
     "init",
     # Models

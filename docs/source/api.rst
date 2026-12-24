@@ -1134,3 +1134,16 @@ and return the modified tensor for convenience.
 
    stiefel_
    spd_identity_
+
+
+Monitoring
+==========
+
+Record eigenvalue statistics of the SPD layers while a model trains.
+
+.. currentmodule:: spd_learn
+
+.. autosummary::
+   :toctree: generated/monitoring
+
+   SPDMonitor
