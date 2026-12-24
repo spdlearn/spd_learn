@@ -440,8 +440,9 @@ def test_training_needs_two_matrices(layer_class):
     one_matrix = two_matrices[:1]
     statistics = {name: value.clone() for name, value in layer.named_buffers()}
 
-    with pytest.raises(ValueError, match="at least 2 matrices"):
-        layer(one_matrix)
+    for batch in (one_matrix, two_matrices[:0]):
+        with pytest.raises(ValueError, match="at least 2 matrices"):
+            layer(batch)
     for name, value in layer.named_buffers():  # refused before any update
         assert torch.equal(value, statistics[name])
 
