@@ -37,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and remove `BiMap`'s `seed` argument. Use `torch.manual_seed` for reproducible
   initialization, or pass a `torch.Generator` directly to `stiefel_`.
 - Skip matrix-log clamping warnings for CUDA inputs requiring gradients.
+- Raise a `ValueError` when an SPD batch normalization layer trains on a single
+  matrix, as `torch.nn.BatchNorm1d` does. Its output was the same for any input,
+  without a warning. If the last batch of an epoch can hold one trial, use
+  `drop_last=True` in the `DataLoader`.
 
 ### Fixed
 

@@ -37,6 +37,17 @@ from .numerical import get_epsilon
 from .utils import ensure_sym
 
 
+def _require_two_matrices(X: torch.Tensor) -> None:
+    """Refuse a training batch of one matrix: centered at itself, it is the identity."""
+    n_matrices = X[..., 0, 0].numel()
+    if n_matrices < 2:
+        raise ValueError(
+            "SPD batch normalization needs at least 2 matrices in training mode, got "
+            f"{n_matrices} (input shape {tuple(X.shape)}). Use a larger batch, "
+            "drop_last=True in the DataLoader, or eval mode."
+        )
+
+
 def karcher_mean_iteration(
     X: torch.Tensor,
     current_mean: torch.Tensor,

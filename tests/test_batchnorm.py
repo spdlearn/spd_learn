@@ -420,3 +420,31 @@ def test_tangent_space_variance_complex_hermitian(dtype):
 
     assert not var.is_complex()
     assert torch.allclose(var, expected)
+
+
+@pytest.mark.parametrize(
+    "layer_class",
+    [
+        SPDBatchNormMean,
+        SPDBatchNormMeanVar,
+        SPDBatchNormHarmonic,
+        SPDBatchNormBW,
+        SPDBatchNormCholesky,
+        SPDBatchNormLie,
+    ],
+)
+def test_training_needs_two_matrices(layer_class):
+    """One matrix is centered at itself, so the output would not depend on it."""
+    layer = layer_class(3)
+    two_matrices = torch.diag_embed(torch.tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]))
+    one_matrix = two_matrices[:1]
+    statistics = {name: value.clone() for name, value in layer.named_buffers()}
+
+    with pytest.raises(ValueError, match="at least 2 matrices"):
+        layer(one_matrix)
+    for name, value in layer.named_buffers():  # refused before any update
+        assert torch.equal(value, statistics[name])
+
+    # Every leading dimension counts: here one trial with two matrices
+    assert torch.isfinite(layer(two_matrices.unsqueeze(0))).all()
+    assert torch.isfinite(layer.eval()(one_matrix)).all()
