@@ -22,6 +22,7 @@ from ..functional import (
 )
 from ..functional.backend import use_kernel_forward_from_hub
 from ..functional.batchnorm import (
+    _require_two_matrices,
     frechet_mean,
     spd_centering,
     spd_rebiasing,
@@ -226,7 +227,7 @@ class SPDBatchNormMean(nn.Module):
         input : torch.Tensor
             Input tensor of shape `(batch_size, ..., n, n)`, where each
             `n x n` slice is an SPD matrix and all leading dimensions share
-            normalization statistics.
+            normalization statistics. Training mode needs at least two matrices.
 
         Returns
         -------
@@ -236,6 +237,7 @@ class SPDBatchNormMean(nn.Module):
         """
         input = ensure_sym(input)
         if self.training:
+            _require_two_matrices(input)
             mean = self._compute_batch_mean(input)
             with torch.no_grad():
                 self._update_running_mean(mean.detach())
@@ -525,7 +527,7 @@ class SPDBatchNormMeanVar(nn.Module):
         input : torch.Tensor
             Input tensor of shape `(batch_size, ..., n, n)`, where each
             `n x n` slice is an SPD matrix and all leading dimensions share
-            normalization statistics.
+            normalization statistics. Training mode needs at least two matrices.
 
         Returns
         -------
@@ -535,21 +537,18 @@ class SPDBatchNormMeanVar(nn.Module):
         """
         input = ensure_sym(input)
         if self.training:
+            _require_two_matrices(input)
             input_flat = input.reshape(-1, self.num_features, self.num_features)
             batch_mean = ensure_sym(frechet_mean(input_flat, max_iter=self.n_iter))
 
-            if input_flat.shape[0] > 1:
-                # Scalar dispersion: mean squared Frobenius norm of log at the mean (a single scalar, not variance matrix)
-                mean_inv_sqrt = matrix_inv_sqrt.apply(batch_mean)
-                centered = ensure_sym(spd_centering(input_flat, mean_inv_sqrt))
-                # Kobler et al. (Eq. 6): P2 L166-175
-                tangent = matrix_log.apply(centered)
-                # At the Fréchet mean, the tangent mean is zero (use zeros explicitly)
-                tangent_ref = torch.zeros_like(tangent[:1])
-                batch_var = tangent_space_variance(tangent, tangent_ref)
-            else:
-                # ponytail: uses running_var at batch_size=1, use GroupNorm for B=1
-                batch_var = self.running_var.clone()
+            # Scalar dispersion: mean squared Frobenius norm of log at the mean (a single scalar, not variance matrix)
+            mean_inv_sqrt = matrix_inv_sqrt.apply(batch_mean)
+            centered = ensure_sym(spd_centering(input_flat, mean_inv_sqrt))
+            # Kobler et al. (Eq. 6): P2 L166-175
+            tangent = matrix_log.apply(centered)
+            # At the Fréchet mean, the tangent mean is zero (use zeros explicitly)
+            tangent_ref = torch.zeros_like(tangent[:1])
+            batch_var = tangent_space_variance(tangent, tangent_ref)
 
             norm_mean = batch_mean
             norm_var = batch_var
@@ -581,11 +580,9 @@ class SPDBatchNormMeanVar(nn.Module):
                     self.running_mean, batch_mean.detach(), self.momentum
                 )
                 self.running_mean.copy_(run_mean.detach())
-                if input_flat.shape[0] > 1:
-                    self.running_var.lerp_(
-                        batch_var.detach().to(dtype=self.running_var.dtype),
-                        self.momentum,
-                    )
+                self.running_var.lerp_(
+                    batch_var.detach().to(dtype=self.running_var.dtype), self.momentum
+                )
 
         return output
 
@@ -922,26 +919,24 @@ class SPDBatchNormCholesky(nn.Module):
         Z = cholesky_log.apply(ensure_sym(input) + self.eps * eye)
 
         if self.training:
+            _require_two_matrices(input)
             dims = tuple(range(Z.ndim - 2))
             mu_Z = Z.mean(dim=dims).reshape(1, self.num_features, self.num_features)
             with torch.no_grad():
                 self.running_mean.lerp_(
                     mu_Z.detach().to(dtype=self.running_mean.dtype), self.momentum
                 )
-            if Z[..., 0, 0].numel() > 1:
-                var_Z = (
-                    Z.var(dim=dims, unbiased=False).reshape(
-                        1, self.num_features, self.num_features
-                    )
-                    + self.eps
+            var_Z = (
+                Z.var(dim=dims, unbiased=False).reshape(
+                    1, self.num_features, self.num_features
                 )
-                with torch.no_grad():
-                    self.running_var.lerp_(
-                        var_Z.detach().to(dtype=self.running_var.dtype), self.momentum
-                    )
-                norm_mean, norm_var = mu_Z, var_Z
-            else:
-                norm_mean, norm_var = mu_Z, self.running_var + self.eps
+                + self.eps
+            )
+            with torch.no_grad():
+                self.running_var.lerp_(
+                    var_Z.detach().to(dtype=self.running_var.dtype), self.momentum
+                )
+            norm_mean, norm_var = mu_Z, var_Z
         else:
             norm_mean, norm_var = (
                 self.running_mean,

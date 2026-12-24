@@ -31,6 +31,7 @@ from spd_learn.functional import (
     matrix_inv_softplus,
     matrix_inv_sqrt,
     matrix_log,
+    matrix_polar,
     matrix_power,
     matrix_softplus,
     matrix_sqrt,
@@ -142,6 +143,7 @@ def test_backend_context_global_and_threads():
         (matrix_inv_sqrt, ()),
         (matrix_softplus, ()),
         (matrix_inv_softplus, ()),
+        (matrix_polar, ()),
     ],
 )
 def test_spectral_ops_gradcheck_and_backend_override(op, args):

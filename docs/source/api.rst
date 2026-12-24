@@ -57,6 +57,7 @@ or clamping eigenvalues.
    matrix_sqrt
    matrix_inv_sqrt
    matrix_sqrt_inv
+   matrix_polar
    clamp_eigvals
    abs_eigvals
    ensure_sym
@@ -283,6 +284,20 @@ Compute a norm-constrained update for a covariance parameter as in
    :toctree: generated/optimization
 
    imuon_direction
+
+
+Optimization on the Stiefel Manifold
+------------------------------------
+Update matrices with orthonormal columns, such as the weights of
+:class:`~spd_learn.modules.BiMap` with ``parametrized=False``, without a
+retraction. The PLADOS (:ref:`tutorial-plados`) and ProLand
+(:ref:`tutorial-proland`) walkthroughs use them.
+
+.. autosummary::
+   :toctree: generated/stiefel
+
+   stiefel_tangent_projection
+   stiefel_landing
 
 
 Grassmann
@@ -701,6 +716,7 @@ Riemannian linear / MLR layers.
    GBWPatchCovariance
    GaussianSPD
    RHOP
+   ActivatedPooling
    SPDRMLR
    SPDLinear
 

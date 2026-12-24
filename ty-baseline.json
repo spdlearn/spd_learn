@@ -63,6 +63,12 @@
                 "lineCount": 1
             },
             {
+                "rule": "incompatible-method-override",
+                "startColumn": 8,
+                "endColumn": 34,
+                "lineCount": 1
+            },
+            {
                 "rule": "invalid-assignment",
                 "startColumn": 18,
                 "endColumn": 39,

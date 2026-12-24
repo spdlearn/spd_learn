@@ -542,7 +542,7 @@ class SPDLinear(nn.Module):
         if self.return_tangent:
             return Y_tan
         if self.metric == "LCM":
-            # ponytail: [-8, 8] log-Cholesky clamp, widen if κ > exp(16) needed
+            # ponytail: [-8, 8] log-Cholesky clamp, widen for outputs with κ > exp(32)
             log_diag = torch.diagonal(Y_tan, dim1=-2, dim2=-1).clamp(min=-8.0, max=8.0)
             Y_safe = Y_tan.tril(-1) + torch.diag_embed(log_diag)
             eps = get_epsilon(Y_tan.dtype, "eigval_log")

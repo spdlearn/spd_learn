@@ -26,6 +26,7 @@ from ..functional import (
     matrix_sqrt,
 )
 from ..functional.batchnorm import (
+    _require_two_matrices,
     frechet_mean,
     lie_group_variance,
     spd_centering,
@@ -390,20 +391,13 @@ class SPDBatchNormLie(nn.Module):
         bias_def = self._deform(self.bias)
 
         if self.training:
+            _require_two_matrices(X)
             batch_mean = self._frechet_mean(X_def)
             X_centered = self._translate(X_def, batch_mean, inverse=True)
-            if X_def[..., 0, 0].numel() > 1:
-                batch_var = lie_group_variance(
-                    X_centered.detach(),
-                    self.metric,
-                    self.alpha,
-                    self.beta,
-                    self.theta,
-                )
-                X_scaled = self._scale(X_centered, batch_var)
-            else:
-                batch_var = self.running_var.clone()
-                X_scaled = X_centered
+            batch_var = lie_group_variance(
+                X_centered.detach(), self.metric, self.alpha, self.beta, self.theta
+            )
+            X_scaled = self._scale(X_centered, batch_var)
             self._update_running_stats(batch_mean.detach(), batch_var.detach())
         else:
             X_centered = self._translate(X_def, self.running_mean, inverse=True)

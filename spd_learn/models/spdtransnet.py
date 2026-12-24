@@ -228,7 +228,8 @@ class SPDTransNet(nn.Module):
             raise ValueError("Empty inputs are not supported by SPDTransNet")
         b, c, t = x.shape
         x_zm = x - x.mean(dim=-1, keepdim=True)
-        # ponytail: avg_pool1d pseudo-bands for 3D EEG, use SosFiltbank with sfreq
+        # ponytail: avg_pool1d pseudo-bands for 3D EEG, use band-pass filters once
+        # the model takes sfreq
         band_list = [x_zm]
         prev = x_zm
         for b_idx in range(1, self.n_bands):

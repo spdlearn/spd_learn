@@ -21,10 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   biases with `step_dynamic_trivialization(model, optimizer)`, preserving
   effective parameters and restarting only their optimizer state.
   TensorCSPNet can opt in to orthogonal BiMaps with `parametrized=True`.
+- Add `stiefel_tangent_projection` and `stiefel_landing` to update matrices with
+  orthonormal columns without a retraction, and the `ActivatedPooling` layer,
+  which merges the heads of a multi-head `BiMap`. The PLADOS, ProLand and MatFAE
+  walkthroughs use them.
 - Add `grassmann_distance` between subspaces (geodesic, chordal, Fubini-Study
   and Binet-Cauchy metrics), and the `BiMap.subspace_projector`,
   `BiMap.leverage_scores`, `SPDNet.leverage_scores` and `SPDNet.diversity`
   methods to analyze learned subspaces.
+- Add `matrix_polar`, the orthogonal polar factor of a matrix as a `SpectralOp`.
 
 ### Changed
 
@@ -32,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and remove `BiMap`'s `seed` argument. Use `torch.manual_seed` for reproducible
   initialization, or pass a `torch.Generator` directly to `stiefel_`.
 - Skip matrix-log clamping warnings for CUDA inputs requiring gradients.
+- Raise a `ValueError` when an SPD batch normalization layer trains on a single
+  matrix, as `torch.nn.BatchNorm1d` does. Its output was the same for any input,
+  without a warning. If the last batch of an epoch can hold one trial, use
+  `drop_last=True` in the `DataLoader`.
 
 ### Fixed
 
@@ -45,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SPDBatchNormMeanVar`, and `SPDBatchNormLie`.
 - Improve Stiefel initialization accuracy by computing the polar decomposition
   in float64 before converting back to the input dtype.
+- Compute `orthogonal_polar_factor` from an SVD. For ill-conditioned or small
+  inputs, its columns were silently not orthonormal and its gradient was wrong.
 
 ### Performance
 
