@@ -45,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SPDBatchNormMeanVar`, and `SPDBatchNormLie`.
 - Improve Stiefel initialization accuracy by computing the polar decomposition
   in float64 before converting back to the input dtype.
+- Compute `orthogonal_polar_factor` from an SVD. For ill-conditioned or small
+  inputs, its columns were silently not orthonormal and its gradient was wrong.
 
 ### Performance
 

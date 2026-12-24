@@ -917,6 +917,43 @@ def clamp_complex(x: torch.Tensor, min_mag: float) -> torch.Tensor:
     return x * (mag_clamped / safe_mag)
 
 
+class _OrthogonalPolarFactor(Function):
+    """Polar factor from an SVD, with a gradient that allows equal singular values."""
+
+    @staticmethod
+    def forward(ctx, W):
+        U, s, Vh = torch.linalg.svd(W, full_matrices=False)
+        ctx.save_for_backward(W, U, s, Vh)
+        # For an infinite W, svd can return nan in s only: pass it on.
+        return (U + 0 * s.unsqueeze(-2)) @ Vh
+
+    @staticmethod
+    def backward(ctx, *grad_outputs):
+        W, U, s, Vh = ctx.saved_tensors
+        if torch.is_grad_enabled():  # create_graph=True: make the factors depend on W
+            U, s, Vh = torch.linalg.svd(W, full_matrices=False)
+        # torch.compile of PyTorch 2.3 and 2.4 mixes up U.mH and Vh.mH, not .adjoint()
+        Uh, V = U.adjoint(), Vh.adjoint()
+        n, k = W.shape[-2:]
+        # Autocast may return a reduced-precision factor while svd runs in float32.
+        G = grad_outputs[0].to(U.dtype)
+        UhG = Uh @ G
+        M = UhG @ V
+        sums = s.unsqueeze(-1) + s.unsqueeze(-2)
+        cutoff = 2 * (n * k) ** 0.5 * torch.finfo(s.dtype).eps * s[..., :1, None]
+        # pick subgradient 0 where W is numerically rank deficient
+        inv_sums = torch.where(sums <= cutoff, 0.0, sums.reciprocal())
+        inv_s = 2 * inv_sums.diagonal(dim1=-2, dim2=-1)
+        grad = U @ (inv_sums * (M - M.adjoint())) @ Vh
+        # Part of G outside the span of U or V. For square W there is none, and
+        # computing it would only amplify rounding errors.
+        if n > k:
+            grad = grad + ((G - U @ UhG) @ V * inv_s.unsqueeze(-2)) @ Vh
+        elif n < k:
+            grad = grad + U @ (inv_s.unsqueeze(-1) * (UhG - M @ Vh))
+        return grad
+
+
 def orthogonal_polar_factor(W: torch.Tensor) -> torch.Tensor:
     r"""Compute the orthogonal polar factor of a matrix.
 
@@ -943,8 +980,13 @@ def orthogonal_polar_factor(W: torch.Tensor) -> torch.Tensor:
 
     Notes
     -----
-    This function uses the matrix inverse square root computed via
-    eigendecomposition for numerical stability.
+    The factor is computed as :math:`U V^\top` from the thin singular value
+    decomposition :math:`W = U \Sigma V^\top`. Forming :math:`W^\top W` would
+    square the condition number of :math:`W`.
+
+    If :math:`W` is rank deficient, the factor is not unique: the result still
+    has orthonormal columns, and undefined gradient terms are set to zero.
+    Second derivatives need distinct singular values.
 
     Examples
     --------
@@ -961,4 +1003,4 @@ def orthogonal_polar_factor(W: torch.Tensor) -> torch.Tensor:
     :class:`~spd_learn.functional.matrix_inv_sqrt` : Matrix inverse square root.
     :func:`~spd_learn.init.stiefel_` : In-place Stiefel initialization.
     """
-    return W @ matrix_inv_sqrt.apply(W.mT @ W)
+    return _OrthogonalPolarFactor.apply(W)

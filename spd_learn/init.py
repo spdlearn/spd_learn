@@ -72,7 +72,7 @@ def stiefel_(
     then casts the result to the input dtype. For MPS tensors, the
     decomposition runs on CPU because MPS does not support float64.
 
-    If the eigendecomposition fails (rare), falls back to QR decomposition.
+    If the SVD fails (rare), falls back to QR decomposition.
 
     Examples
     --------
@@ -100,7 +100,7 @@ def stiefel_(
         stiefel_W = orthogonal_polar_factor(work)
     except torch.linalg.LinAlgError as e:
         logger.warning(
-            f"Stiefel initialization via eigh failed ({e}). "
+            f"Stiefel initialization via SVD failed ({e}). "
             "Falling back to QR decomposition for orthogonalization."
         )
         stiefel_W, _ = torch.linalg.qr(work, mode="reduced")
