@@ -275,6 +275,9 @@ figures.plados_contraction_explorer(explorer_frames)
 #
 # Write :math:`P_{\mathbf{X}}(\mathbf{U}) = \mathbf{U} - \mathbf{X}\operatorname{sym}(\mathbf{X}^\top\mathbf{U})`
 # with :math:`\operatorname{sym}(\mathbf{A}) = \tfrac{1}{2}(\mathbf{A} + \mathbf{A}^\top)`.
+# When :math:`\mathbf{X}` has orthonormal columns, this is the projection onto the
+# tangent space. PLADOS uses the same formula at its iterates, although they can
+# leave the manifold.
 # At iteration :math:`k`, each node :math:`i` evaluates its local mini-batch
 # Euclidean gradient :math:`\widehat{\nabla}f_i(\mathbf{X}_{i,k})`, projects it
 # via :math:`\mathbf{S}_{i,k} = P_{\mathbf{X}_{i,k}}\widehat{\nabla}f_i(\mathbf{X}_{i,k})`
@@ -322,7 +325,7 @@ figures.plados_contraction_explorer(explorer_frames)
 def plados_step(x_nodes, gradient, gossip_matrix, alpha):
     """One decentralized retraction-free PLADOS update (gamma = 1/3)."""
     tangent_gradient = spd.stiefel_tangent_projection(x_nodes, gradient)
-    landed_nodes = spd.stiefel_landing(x_nodes, step_size=1.0 / 3.0)
+    landed_nodes = spd.stiefel_landing(x_nodes, 1.0 / 3.0)
     averaged = torch.einsum("ij,j...->i...", gossip_matrix, landed_nodes)
     return averaged - alpha * tangent_gradient
 

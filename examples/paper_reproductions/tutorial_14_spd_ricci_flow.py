@@ -519,23 +519,21 @@ class SPDRicciNet(nn.Module):
         self.frame_params = nn.Parameter(torch.zeros(2, D_S, D_S))
         self.logeig = LogEig()
         self.classifier = nn.Linear(spd.triangular_dimension(D_S), N_CL)
-        # Records: largest edge weight per pass, share of updates off the cone
+        # Records per step: largest edge weight, share of nodes off the cone
         self.gates, self.off_cone = [], []
 
     def forward(self, features):
         tangent = self.lift(features).unflatten(-1, (D_S, D_S))
         metrics = spd.matrix_exp.apply(sym(tangent))
-        gates = []
         for frame in torch.eye(D_S) + 0.08 * torch.tanh(self.frame_params):
             framed = spd.bimap_transform(metrics, frame)
             ric, w_edge = spd_ricci_operator(framed, src_n, dst_n, self.beta)
             stepped = framed - self.eps * ric
-            gates.append(w_edge.max().item())
+            self.gates.append(w_edge.max().item())
             smallest = torch.linalg.eigvalsh(stepped.detach())[:, 0]
             self.off_cone.append((smallest <= 0).double().mean().item())
             rectified = tgrelu_spd(stepped, delta=0.2)
             metrics = spd.bimap_transform(rectified, torch.linalg.inv(frame))
-        self.gates.append(max(gates))
         self.node_metrics = metrics.detach()
         return self.classifier(self.logeig(metrics))
 
@@ -550,7 +548,7 @@ class EuclideanGCN(nn.Module):
         adjacency = torch.eye(N_N)
         adjacency[src_n, dst_n] = 1.0
         scale = adjacency.sum(1).pow(-0.5)
-        self.propagation = scale[:, None] * adjacency * scale[None, :]
+        self.register_buffer("propagation", scale.outer(scale) * adjacency)
 
     def forward(self, features):
         hidden = F.relu(self.propagation @ self.lift(features))
@@ -606,14 +604,14 @@ def node_mean(edge_vals):
     return (torch.bincount(src_n, weights=edge_vals) / deg_n).numpy()
 
 
-def neighbor_tension(net):
+def neighbor_discrepancy(net):
     metrics = net.node_metrics
     return node_mean(spd.airm_distance(metrics[src_n], metrics[dst_n]))
 
 
 hom_node = node_mean(same_n)
 corr_ricci, corr_none = (
-    np.corrcoef([hom_node, *map(neighbor_tension, nets)])[0, 1:]
+    np.corrcoef([hom_node, *map(neighbor_discrepancy, nets)])[0, 1:]
     for nets in (nets_ricci, nets_none)
 )
 
@@ -631,7 +629,8 @@ def off_cone(nets):
     return f"{100.0 * np.mean([net.off_cone for net in nets]):.0f}%"
 
 
-gate_all = np.array([net.gates for net in nets_ricci])
+# Largest edge weight of each seed, pass and step
+gate_all = np.reshape([net.gates for net in nets_ricci], (len(SEEDS), -1, 2))
 print(
     f"Graph homophily = {same_n.mean():.3f}\n"
     f"Final test accuracy, mean ± SD over {len(SEEDS)} seeds:\n"
@@ -651,7 +650,7 @@ print(
     f"Largest gate weight: {gate_all.max():.2f} in training, "
     f"{gate_all[:, 20:].max():.0e} after 20 updates,\n"
     f"  {gate_all[:, -1].max():.0e} in the trained networks\n"
-    f"Homophily vs tension r (seed 0: {corr_ricci[0]:.2f}):\n"
+    f"Homophily vs neighbor discrepancy r (seed 0: {corr_ricci[0]:.2f}):\n"
     f"  Ricci {corr_ricci.mean():.2f} "
     f"[{corr_ricci.min():.2f}, {corr_ricci.max():.2f}]\n"
     f"  No messages {corr_none.mean():.2f} "
@@ -664,7 +663,7 @@ figures.plot_heterophilic_classification(
     acc_iso,
     acc_gcn,
     hom_node,
-    neighbor_tension(nets_ricci[0]),
+    neighbor_discrepancy(nets_ricci[0]),
 )
 plt.show()
 

@@ -207,7 +207,8 @@ print(
 #       = \alpha\, d_g\bigl(\mathbf{I}, \mathbf{X}_2(t)\bigr) .
 #
 #    The :class:`~spd_learn.modules.ActivatedPooling` layer computes
-#    :math:`\mathbf{X}_3(t)` for both charts.
+#    :math:`\mathbf{X}_3(t)` in the LE chart, or in the LC chart with
+#    ``metric="LCM"`` (Log-Cholesky metric).
 #
 # Let us find one average that no single ``BiMap`` can produce, one scale gap
 # of ``ReEig``, and inspect the contraction contours on
@@ -232,12 +233,10 @@ v_demo = [1.4, 0.55, 0.35, 0.25, 1.1, 0.45, -0.35, 0.95, 0.30, 0.80]
 X_in = spd.matrix_exp.apply(spd.vec_to_sym(torch.tensor(v_demo)))
 head_outputs = spd.bimap_transform(X_in, W_demo.mT)
 ALPHA = 0.5
-mean_log = spd.matrix_log.apply(head_outputs).mean(0)
-X2_le = spd.matrix_exp.apply(mean_log)
-X3_le = spd.matrix_exp.apply(ALPHA * mean_log)
-mean_log_chol = spd.cholesky_log.apply(head_outputs).mean(0)
-X2_lc = spd.cholesky_exp.apply(mean_log_chol)
-X3_lc = spd.cholesky_exp.apply(ALPHA * mean_log_chol)
+X2_le = ActivatedPooling(1.0)(head_outputs)
+X3_le = ActivatedPooling(ALPHA)(head_outputs)
+X2_lc = ActivatedPooling(1.0, metric="LCM")(head_outputs)
+X3_lc = ActivatedPooling(ALPHA, metric="LCM")(head_outputs)
 
 I2 = torch.eye(2)
 d_le3 = spd.log_euclidean_distance(I2, X3_le)
@@ -344,10 +343,14 @@ figures.activated_pooling_explorer(pool_frames)
 # :math:`\mathbf{W}_1` only and the roughness and size of the encoder weights
 # only. Widths, penalty weights, learning rates and epochs are our choices.
 #
-# Euclidean weights update with Adam while Stiefel weights
-# (:math:`\mathbf{W}_1^h, \mathbf{W}_4^h, \mathbf{M}_2`) follow the Riemannian
-# tangent gradient :math:`\Delta = \mathbf{D} - \frac{1}{2}\mathbf{M}(\mathbf{M}^\top\mathbf{D} + \mathbf{D}^\top\mathbf{M})`
-# retracted via signed thin QR.
+# Euclidean weights update with Adam. The other weights are matrices
+# :math:`\mathbf{M}` with orthonormal columns: :math:`\mathbf{M}_2`,
+# :math:`(\mathbf{W}_1^h)^\top` and :math:`(\mathbf{W}_4^h)^\top`, because
+# :class:`~spd_learn.modules.BiMap` stores the transposed heads. From the
+# Euclidean gradient :math:`\mathbf{D}`,
+# :func:`~spd_learn.functional.stiefel_tangent_projection` computes the tangent
+# gradient :math:`\Delta = \mathbf{D} - \frac{1}{2}\mathbf{M}(\mathbf{M}^\top\mathbf{D} + \mathbf{D}^\top\mathbf{M})`.
+# Each step moves along :math:`-\Delta` and retracts with a signed thin QR.
 #
 # Let us build a compact PyTorch ``MatFAE`` and test it on our own simulation,
 # inspired by **Rung A** of the paper (Appendix G.3: 100 trajectories,
@@ -384,9 +387,10 @@ class CompactMatFAE(nn.Module):
     def __init__(self, n_heads=3, alpha=0.5, use_func=True):
         super().__init__()
         self.use_func = use_func
+        self.register_buffer("basis", B_mat)
         p_in = n_heads * spd.triangular_dimension(LOG_DIM)
         p_out = spd.triangular_dimension(P_DEC)
-        # Plain weights with orthonormal columns: stiefel_step updates them
+        # Plain parameters: stiefel_step, not BiMap, keeps them orthonormal
         plain = dict(parametrized=False, init_method="stiefel")
         self.first_heads = BiMap(M, POOLED_DIM, n_heads, **plain)
         self.pooling = ActivatedPooling(alpha)
@@ -407,20 +411,20 @@ class CompactMatFAE(nn.Module):
 
     def forward(self, X):
         y = self.f_module(X)
-        W_t = torch.einsum("qk,koi->qoi", B_mat, self.C_enc)
+        W_t = torch.einsum("qk,koi->qoi", self.basis, self.C_enc)
         y_in = y if self.use_func else y.mean(1, keepdim=True).expand_as(y)
         integ = torch.einsum("qoi,nqi->no", W_t, y_in) / N_WINDOWS
         z = self.enc_mlp(nn.functional.elu(integ + self.b_enc))
         hd = nn.functional.elu(self.dec_mlp(z))
-        y_hat = torch.einsum("qk,kpo,no->nqp", B_mat, self.C_dec, hd)
+        y_hat = torch.einsum("qk,kpo,no->nqp", self.basis, self.C_dec, hd)
         tangent = spd.vec_to_sym(y_hat)
         log_reconstruction = self.M2_lift @ tangent @ self.M2_lift.mT
         return z, log_reconstruction, y, W_t
 
 
-def stiefel_step(M_col, G_col, lr=0.08):
-    tangent = spd.stiefel_tangent_projection(M_col, G_col)
-    return qr_rows((M_col - lr * tangent).mT).mT
+def stiefel_step(weight, gradient, lr=0.08):
+    tangent = spd.stiefel_tangent_projection(weight, gradient)
+    return qr_rows((weight - lr * tangent).mT).mT
 
 
 def fit_matfae(X, n_heads=3, use_func=True, epochs=80, seed=7):

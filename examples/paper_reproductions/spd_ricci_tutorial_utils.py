@@ -174,9 +174,9 @@ def plot_deturck_and_tgrelu(etas, lin_errs, deltas, gaps_tg, gaps_re):
 
 
 def plot_heterophilic_classification(
-    epochs, acc_ricci, acc_none, acc_iso, acc_gcn, hom_frac, tension_vals
+    epochs, acc_ricci, acc_none, acc_iso, acc_gcn, hom_frac, discrepancy
 ):
-    """Plot accuracy over seeds (mean, SD band) and tension vs homophily."""
+    """Plot accuracy over seeds (mean, SD band) and neighbor discrepancy."""
     _, (ax1, ax2) = plt.subplots(1, 2, figsize=(8.6, 3.6), layout="constrained")
     for acc, style, color, lw in (
         (acc_ricci, "-", SPD_BLUE, 3.4),
@@ -204,14 +204,14 @@ def plot_heterophilic_classification(
 
     ax2.scatter(
         hom_frac,
-        tension_vals,
+        discrepancy,
         c=SPD_BLUE,
         s=32,
         alpha=0.80,
         edgecolors="white",
         linewidths=0.5,
     )
-    coef = np.polyfit(hom_frac, tension_vals, 1)
+    coef = np.polyfit(hom_frac, discrepancy, 1)
     xs = np.linspace(float(np.min(hom_frac)), float(np.max(hom_frac)), 50)
     ax2.plot(xs, np.polyval(coef, xs), "--", color=SPD_ORANGE, lw=1.9)
     ax2.text(
