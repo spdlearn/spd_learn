@@ -4,7 +4,7 @@
 import pytest
 import torch
 
-from torch.autograd import gradcheck
+from torch.autograd import gradcheck, gradgradcheck
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
@@ -630,3 +630,134 @@ def test_grassmann_distance_ignores_autocast():
     with torch.autocast("cpu", dtype=torch.bfloat16):
         d = grassmann_distance(U, V)
     assert d.dtype == torch.float32 and d < 1e-5
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize("smallest_singular_value", [1.0, 1e-3])
+@pytest.mark.parametrize("scale", [1e-9, 1.0])
+def test_orthogonal_polar_factor_properties(dtype, smallest_singular_value, scale):
+    """W = QP, with orthonormal columns in Q and P = Q^T W symmetric PSD."""
+    from spd_learn.functional import orthogonal_polar_factor
+
+    torch.manual_seed(0)
+    U = torch.linalg.qr(torch.randn(2, 3, 8, 4, dtype=torch.double)).Q
+    V = torch.linalg.qr(torch.randn(2, 3, 4, 4, dtype=torch.double)).Q
+    s = torch.linspace(1.0, smallest_singular_value, 4, dtype=torch.double)
+    W = (U * s @ V.mT).to(dtype)
+
+    Q = orthogonal_polar_factor(scale * W)
+    P = Q.mT @ W
+    atol = 50 * torch.finfo(dtype).eps
+    eye = torch.eye(4, dtype=dtype).expand_as(P)
+    torch.testing.assert_close(Q @ P, W, atol=atol, rtol=0)
+    torch.testing.assert_close(Q.mT @ Q, eye, atol=atol, rtol=0)
+    torch.testing.assert_close(P, P.mT, atol=atol, rtol=0)
+    assert torch.linalg.eigvalsh(P).min() > -atol
+
+
+@pytest.mark.parametrize("shape", [(5, 3), (4, 4), (3, 5), (2, 5, 3)])
+@pytest.mark.parametrize("repeated", [False, True])
+@pytest.mark.parametrize("dtype", [torch.double, torch.cdouble])
+def test_orthogonal_polar_factor_gradient(shape, repeated, dtype):
+    from spd_learn.functional import orthogonal_polar_factor
+
+    torch.manual_seed(0)
+    W = torch.randn(shape, dtype=dtype)
+    if repeated:  # all singular values are 1
+        W = torch.eye(*shape[-2:], dtype=W.dtype).expand(shape).clone()
+    W.requires_grad_()
+    assert gradcheck(orthogonal_polar_factor, W, check_batched_grad=True)
+    if not repeated:  # second derivatives need distinct singular values
+        assert gradgradcheck(orthogonal_polar_factor, W)
+
+
+@pytest.mark.parametrize(
+    "shape, max_error",
+    [
+        ((8, 4), 1e-3),
+        ((4, 4), 1e-5),  # square: never divides by the smallest singular value alone
+        ((20000, 4), 1e-3),  # a cutoff with max(n, k) would remove that value
+    ],
+)
+def test_orthogonal_polar_factor_gradient_ill_conditioned(shape, max_error):
+    """The float32 gradient matches float64 when two columns are almost equal."""
+    from spd_learn.functional import orthogonal_polar_factor
+
+    torch.manual_seed(0)
+    W, G = torch.randn(2, *shape)
+    W[:, -1] = W[:, 0] + 1e-3 * W[:, -1]
+    single, double = W.clone().requires_grad_(), W.double().requires_grad_()
+    (orthogonal_polar_factor(single) * G).sum().backward()
+    (orthogonal_polar_factor(double) * G).sum().backward()
+    error = (single.grad.double() - double.grad).norm() / double.grad.norm()
+    assert error < max_error
+
+
+def test_orthogonal_polar_factor_gradient_independent_of_batch_scale():
+    """An unrelated high-scale matrix must not change this matrix's derivative."""
+    from spd_learn.functional import orthogonal_polar_factor
+
+    torch.manual_seed(0)
+    W, G = torch.randn(2, 5, 3)
+    batch = torch.stack([W, 1e16 * W]).requires_grad_()
+    (orthogonal_polar_factor(batch) * G).sum().backward()
+    W.requires_grad_()
+    (orthogonal_polar_factor(W) * G).sum().backward()
+    torch.testing.assert_close(batch.grad[0], W.grad)
+
+
+@pytest.mark.parametrize("shape", [(5, 3), (4, 4), (3, 5)])
+def test_orthogonal_polar_factor_compiled_gradient(shape):
+    from spd_learn.functional import orthogonal_polar_factor
+
+    torch.manual_seed(0)
+    W, G = torch.randn(2, *shape)
+    W.requires_grad_()
+    compiled = torch.compile(orthogonal_polar_factor, backend="aot_eager")
+    (actual,) = torch.autograd.grad((compiled(W) * G).sum(), W)
+    (expected,) = torch.autograd.grad((orthogonal_polar_factor(W) * G).sum(), W)
+    torch.testing.assert_close(actual, expected)
+
+
+@pytest.mark.parametrize("shape", [(5, 3), (4, 4)])
+@pytest.mark.parametrize("scale", [0.0, 1e-9, 1e9])
+def test_orthogonal_polar_factor_rank_deficient(shape, scale):
+    from spd_learn.functional import orthogonal_polar_factor
+
+    torch.manual_seed(0)
+    n, k = shape
+    left, right = torch.randn(n, 1).double(), torch.randn(1, k).double()
+    W = (scale * left @ right).requires_grad_()
+    Q = orthogonal_polar_factor(W)
+    torch.testing.assert_close(Q.mT @ Q, torch.eye(shape[-1], dtype=torch.double))
+    Q[0, 0].backward()
+    assert torch.isfinite(W.grad).all()
+    # The gradient scales as 1 / W: rounding errors must not be inverted.
+    assert (scale * W.grad).abs().max() < 1
+
+
+@pytest.mark.parametrize("create_graph", [False, True])
+def test_orthogonal_polar_factor_autocast_backward(create_graph):
+    """The input is in half precision, like the output of a layer under autocast."""
+    from spd_learn.functional import orthogonal_polar_factor
+
+    torch.manual_seed(0)
+    X = torch.randn(6, 3, requires_grad=True)
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        W = X @ torch.eye(3)
+        Q = orthogonal_polar_factor(W)
+    assert W.dtype == torch.bfloat16
+    (grad,) = torch.autograd.grad(Q.sum(), X, create_graph=create_graph)
+    assert grad.dtype == X.dtype and torch.isfinite(grad).all()
+
+
+def test_orthogonal_polar_factor_does_not_hide_infinite_input():
+    from spd_learn.functional import orthogonal_polar_factor
+
+    W = torch.eye(4).repeat(2, 1, 1)  # square: with MKL, svd raises for a small tall W
+    W[1, 1, 1] = float("inf")
+    try:
+        Q = orthogonal_polar_factor(W)
+    except torch.linalg.LinAlgError:
+        return
+    assert torch.isfinite(Q[0]).all() and not torch.isfinite(Q[1]).all()

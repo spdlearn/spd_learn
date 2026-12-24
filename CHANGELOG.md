@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and Binet-Cauchy metrics), and the `BiMap.subspace_projector`,
   `BiMap.leverage_scores`, `SPDNet.leverage_scores` and `SPDNet.diversity`
   methods to analyze learned subspaces.
+- Add `matrix_polar`, the orthogonal polar factor of a matrix as a `SpectralOp`.
 
 ### Changed
 
@@ -45,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SPDBatchNormMeanVar`, and `SPDBatchNormLie`.
 - Improve Stiefel initialization accuracy by computing the polar decomposition
   in float64 before converting back to the input dtype.
+- Compute `orthogonal_polar_factor` from an SVD. For ill-conditioned or small
+  inputs, its columns were silently not orthonormal and its gradient was wrong.
 
 ### Performance
 

@@ -57,6 +57,7 @@ or clamping eigenvalues.
    matrix_sqrt
    matrix_inv_sqrt
    matrix_sqrt_inv
+   matrix_polar
    clamp_eigvals
    abs_eigvals
    ensure_sym
