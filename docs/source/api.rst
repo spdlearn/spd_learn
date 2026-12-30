@@ -816,6 +816,7 @@ building blocks from :py:mod:`spd_learn.modules`.
     GyroAtt
     GyroSPD
     MAtt
+    MENDR
     PhaseSPDNet
     RCEEGNet
     SPDMetaFormer
@@ -925,6 +926,11 @@ Use this table to choose the right model for your application:
      - Raw EEG
      - MetaFormer token mixers on SPD patches
      - Medium
+   * - :class:`MENDR`
+     - Channel-agnostic EEG foundation modeling
+     - Raw EEG (any channel count)
+     - Sinc filter bank + Log-Euclidean SPD tokens + Transformer
+     - High
    * - :class:`SPDTransNet`
      - Multi-epoch sequences (sleep staging)
      - Sequence of raw EEG epochs
