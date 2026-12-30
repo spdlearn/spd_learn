@@ -10,6 +10,7 @@ from .green import Green
 from .gyroatt import GyroAtt, GyroSPDAttention, SymSPDAttention  # noqa: F401
 from .gyrospd import GyroSPD, GyroSPDLayer  # noqa: F401
 from .matt import AttentionManifold, MAtt  # noqa: F401  (AttentionManifold re-exported)
+from .mendr import FILTER_PLANS, MENDR  # noqa: F401
 from .phase_spdnet import (  # noqa: F401  (PhaseDelay re-exported)
     PhaseDelay,
     PhaseSPDNet,
@@ -55,6 +56,7 @@ __all__ = [
     "SPDMetaFormer",
     "CorAtt",
     "CorNet",
+    "MENDR",
 ]
 
 __filter_bank_models__ = ["TensorCSPNet", "GraphCSPNet"]

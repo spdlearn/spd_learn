@@ -10,6 +10,7 @@ from . import init
 
 # Models
 from .models import (
+    MENDR,
     SPNN,
     CorAtt,
     CorNet,
@@ -121,6 +122,7 @@ __all__ = [
     "SPMultiheadAttention",
     "CorAtt",
     "CorNet",
+    "MENDR",
     "SPDBatchNormBW",
     "SPDBatchNormCholesky",
     "SPDBatchNormHarmonic",
